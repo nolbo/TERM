@@ -1824,6 +1824,44 @@ class ToolbarUiTest {
         }
     }
 
+    @Test fun handleClicksToggleDefaultAndHiddenWhileDraggingCanExpand() {
+        val mode = mutableStateOf(ToolbarSheetMode.Default)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContent {
+                DroidTheme { TerminalHapticFeedbackProvider {
+                    TerminalToolbarLayout(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize()) { Text("Terminal canvas") }
+                        TerminalToolbar(ToolbarConfig(tools = listOf(SESSIONS_TOOL)), mode.value,
+                            { mode.value = it }, 400.dp, TerminalChromeColors(Color.Black)) { _, _ ->
+                            Text("Toolbar page", Modifier.fillMaxSize())
+                        }
+                    }
+                } }
+            } }
+            settle()
+            val defaultHandle = bounds(handle())
+            repeat(3) {
+                click(handle())
+                assertEquals("Handle clicks hide the default toolbar without expanding it", ToolbarSheetMode.Hidden, mode.value)
+                click(handle())
+                assertEquals("Handle clicks restore the default toolbar", ToolbarSheetMode.Default, mode.value)
+                assertEquals(defaultHandle, bounds(handle()))
+            }
+            drag(defaultHandle.exactCenterX(), defaultHandle.exactCenterY(), 0f, -800f)
+            assertEquals("Handle dragging still expands the toolbar", ToolbarSheetMode.Expanded, mode.value)
+            assertTrue(bounds(handle()).top < defaultHandle.top)
+            click(handle())
+            assertEquals("Clicking the expanded handle hides the toolbar", ToolbarSheetMode.Hidden, mode.value)
+            click(handle())
+            assertEquals(ToolbarSheetMode.Default, mode.value)
+            action(label(R.string.toolbar_expand))
+            assertEquals("Accessibility expansion remains available", ToolbarSheetMode.Expanded, mode.value)
+            action(label(R.string.toolbar_default))
+            assertEquals(ToolbarSheetMode.Default, mode.value)
+            assertEquals(defaultHandle, bounds(handle()))
+        }
+    }
+
     @Test fun newSessionHandleHasNoHoverIndicationAndStillDismissesByDragging() {
         val visible = mutableStateOf(true)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

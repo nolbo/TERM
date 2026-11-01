@@ -62,6 +62,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.terminal.view.TerminalView
 import dev.terminal.app.ui.TerminalToolbar
+import dev.terminal.app.ui.TerminalToolbarLayout
 import dev.terminal.app.ui.ToolbarHotkeys
 import dev.terminal.app.ui.ToolbarHistoryTool
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -844,46 +845,48 @@ class MainActivity : TerminalActivity() {
         ) { scaffoldPadding -> Box(Modifier.fillMaxSize().padding(scaffoldPadding).imePadding()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val toolbarMaxHeight = (maxHeight * 0.6f).coerceAtMost(480.dp)
-                Column(Modifier.fillMaxSize()) {
-                    dev.terminal.app.ui.AvfImageInstallationUi(avfImageInstallations)
-                    if (activeSessionId == null) {
-                        Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets)) {
-                            TerminalEmptyState(runtimeMessage)
+                TerminalToolbarLayout(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        dev.terminal.app.ui.AvfImageInstallationUi(avfImageInstallations)
+                        if (activeSessionId == null) {
+                            Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets)) {
+                                TerminalEmptyState(runtimeMessage)
+                            }
+                        } else if (sessions.firstOrNull { it.id == activeSessionId }?.pendingLaunch == true) {
+                            val loadingSession = sessions.first { it.id == activeSessionId }
+                            dev.terminal.app.ui.AvfSessionLaunchPane(loadingSession,
+                                Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets))
+                        } else {
+                            val paneComposition = androidx.compose.runtime.rememberCompositionContext()
+                            val paneHaptics = androidx.compose.runtime.rememberUpdatedState(dev.terminal.app.ui.LocalTerminalHaptics.current)
+                            AndroidView(
+                                factory = { context ->
+                                    TerminalPaneLayout(context, ::createTerminalPane, ::attachRenderer,
+                                        ::releaseTerminalPane, ::focusTerminalPane,
+                                        { fraction -> applyPaneState(paneState.copy(fraction = fraction)) },
+                                        parentCompositionContext = paneComposition,
+                                        onDirection = { applyPaneState(paneState.copy(direction = it)) },
+                                        onUnsplit = { applyPaneState(paneState.unsplit()) },
+                                        onCollapseThreshold = { paneHaptics.value.performHapticFeedback(
+                                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm) },
+                                        onCollapse = { survivor ->
+                                            if (paneState.split) applyPaneState(paneState.copy(focus = survivor).unsplit())
+                                        })
+                                        .also { terminalPaneLayout = it }
+                                },
+                                update = { layout ->
+                                    layout.update(paneState,
+                                        terminalPaddingPixels,
+                                        terminalTopInset, terminalChromeColors.divider.toArgb(),
+                                        terminalChromeColors.sheetBackground.toArgb())
+                                },
+                                onRelease = { layout ->
+                                    layout.release()
+                                    if (terminalPaneLayout === layout) terminalPaneLayout = null
+                                },
+                                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                            )
                         }
-                    } else if (sessions.firstOrNull { it.id == activeSessionId }?.pendingLaunch == true) {
-                        val loadingSession = sessions.first { it.id == activeSessionId }
-                        dev.terminal.app.ui.AvfSessionLaunchPane(loadingSession,
-                            Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets))
-                    } else {
-                        val paneComposition = androidx.compose.runtime.rememberCompositionContext()
-                        val paneHaptics = androidx.compose.runtime.rememberUpdatedState(dev.terminal.app.ui.LocalTerminalHaptics.current)
-                        AndroidView(
-                            factory = { context ->
-                                TerminalPaneLayout(context, ::createTerminalPane, ::attachRenderer,
-                                    ::releaseTerminalPane, ::focusTerminalPane,
-                                    { fraction -> applyPaneState(paneState.copy(fraction = fraction)) },
-                                    parentCompositionContext = paneComposition,
-                                    onDirection = { applyPaneState(paneState.copy(direction = it)) },
-                                    onUnsplit = { applyPaneState(paneState.unsplit()) },
-                                    onCollapseThreshold = { paneHaptics.value.performHapticFeedback(
-                                        androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm) },
-                                    onCollapse = { survivor ->
-                                        if (paneState.split) applyPaneState(paneState.copy(focus = survivor).unsplit())
-                                    })
-                                    .also { terminalPaneLayout = it }
-                            },
-                            update = { layout ->
-                                layout.update(paneState,
-                                    terminalPaddingPixels,
-                                    terminalTopInset, terminalChromeColors.divider.toArgb(),
-                                    terminalChromeColors.sheetBackground.toArgb())
-                            },
-                            onRelease = { layout ->
-                                layout.release()
-                                if (terminalPaneLayout === layout) terminalPaneLayout = null
-                            },
-                            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
-                        )
                     }
                     val toolbarSessionId = activeSessionId
                     TerminalToolbar(

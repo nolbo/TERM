@@ -145,10 +145,11 @@ internal fun TerminalToolbar(
         if (expandedPx > normalPx) ((-state.requireOffset() - normalPx) / (expandedPx - normalPx)).coerceIn(0f, 1f)
         else 0f
     } }
+    fun sheetHeightPixels() = ((-state.requireOffset()).coerceIn(hiddenPx, expandedPx) +
+        with(density) { noticeHeight.toPx() }).coerceAtMost(expandedPx).roundToInt()
     val sheetHeight = Modifier.layout { measurable, constraints ->
         // Read animated pixels during measurement, keeping composition out of each height frame.
-        val height = constraints.constrainHeight(((-state.requireOffset()).coerceIn(hiddenPx, expandedPx) +
-            noticeHeight.toPx()).coerceAtMost(expandedPx).roundToInt())
+        val height = constraints.constrainHeight(sheetHeightPixels())
         val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
         layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
     }
@@ -164,7 +165,15 @@ internal fun TerminalToolbar(
     fun settle(target: ToolbarSheetMode) { scope.launch { state.animateTo(target, motion) } }
     val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
-        Column(Modifier.fillMaxWidth().drawBehind {
+        Column(Modifier.fillMaxWidth().then(ToolbarContentInset { measuredHeight ->
+            val defaultHeight = (normalPx + with(density) { noticeHeight.toPx() }).roundToInt()
+            val visibleSheetHeight = minOf(measuredHeight, sheetHeightPixels())
+            // A spring settling from Expanded can briefly undershoot Default; keep the terminal fixed.
+            val restoringDefault = state.isAnimationRunning && state.settledValue == ToolbarSheetMode.Expanded &&
+                state.targetValue == ToolbarSheetMode.Default
+            val contentHeight = if (restoringDefault) defaultHeight else minOf(visibleSheetHeight, defaultHeight)
+            measuredHeight - visibleSheetHeight + contentHeight
+        }).drawBehind {
             // Draw before clipping so each cutout continues the canvas directly above it.
             drawRect(cornerColors.left)
             drawRect(cornerColors.right, topLeft = Offset(size.width / 2f, 0f),
@@ -181,8 +190,7 @@ internal fun TerminalToolbar(
                             indication = ripple(enableHoverIndication = false)) {
                             settle(when (state.settledValue) {
                                 ToolbarSheetMode.Hidden -> ToolbarSheetMode.Default
-                                ToolbarSheetMode.Default -> ToolbarSheetMode.Expanded
-                                ToolbarSheetMode.Expanded -> ToolbarSheetMode.Hidden
+                                ToolbarSheetMode.Default, ToolbarSheetMode.Expanded -> ToolbarSheetMode.Hidden
                             })
                         }.semantics {
                             contentDescription = handleLabel
