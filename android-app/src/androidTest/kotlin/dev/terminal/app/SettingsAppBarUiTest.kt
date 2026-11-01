@@ -221,6 +221,15 @@ class SettingsAppBarUiTest {
             await { bounds(checkNotNull(find { it.contentDescription?.toString() == viewport })) == initialViewport }
             scrollDistance(screen, (initialViewport.top - smallTop).toFloat())
             assertSmallTitle()
+            val smallTitleBounds = bounds(checkNotNull(find { it.text?.toString() == title }))
+            // The row label can appear behind the title's start while content scrolls underneath.
+            val smallTitleSample = Rect(smallTitleBounds).apply { left = centerX() }
+            fun smallTitleBrightness(): Int {
+                val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+                try { return titleBrightness(screenshot, smallTitleSample) }
+                finally { screenshot.recycle() }
+            }
+            val opaqueTitleBrightness = smallTitleBrightness()
             val smallViewport = bounds(checkNotNull(find { it.contentDescription?.toString() == viewport }))
             assertEquals("First stage retains a complete small app bar", smallTop.toFloat(), smallViewport.top.toFloat(), 2f * density)
             assertEquals(initialBack, bounds(back()))
@@ -235,7 +244,7 @@ class SettingsAppBarUiTest {
                 assertSmallTitle()
             }
             scrollDistance(screen, 2f * density)
-            assertNull("Scrolling beyond 4dp fades out the small title", find { it.text?.toString() == title })
+            assertSmallTitle()
             val transparentScreenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
             try {
                 assertTrue("Content is visible through the small app bar before all top space is removed",
@@ -252,9 +261,31 @@ class SettingsAppBarUiTest {
                 bounds(checkNotNull(find { it.contentDescription?.toString() == viewport })))
             assertEquals("Rows do not scroll automatically after collapsing", fadedRow,
                 bounds(checkNotNull(find { it.text?.toString() == "Setting 0" })))
-            scrollDistance(screen, (fadedViewport.top - screen.top).toFloat())
+            val fadeDistance = smallViewport.top - screen.top - 4f * density
+            val halfwayScroll = 4f * density + fadeDistance / 2f
+            scrollDistance(screen, halfwayScroll - 6f * density)
+            assertSmallTitle()
+            val halfwayBrightness = smallTitleBrightness()
+            assertTrue("Small title is partially transparent halfway through the remaining header space " +
+                "(halfway=$halfwayBrightness, opaque=$opaqueTitleBrightness)",
+                halfwayBrightness < opaqueTitleBrightness - 40 &&
+                    halfwayBrightness > android.graphics.Color.red(pageBackground) + 20)
+            val halfwayViewport = bounds(checkNotNull(find { it.contentDescription?.toString() == viewport }))
+            SystemClock.sleep(500)
+            assertEquals("Title opacity stays fixed when scrolling stops", halfwayBrightness.toFloat(),
+                smallTitleBrightness().toFloat(), 2f)
+            assertEquals("Content stays fixed while title opacity is held", halfwayViewport,
+                bounds(checkNotNull(find { it.contentDescription?.toString() == viewport })))
+            scrollDistance(screen, fadeDistance / 4f)
+            assertTrue("More scrolling further reduces title opacity", smallTitleBrightness() < halfwayBrightness - 20)
+            scrollDistance(screen, -fadeDistance / 4f)
+            assertEquals("Reversing to the same scroll position restores the same opacity", halfwayBrightness.toFloat(),
+                smallTitleBrightness().toFloat(), 4f)
+            // Include a small margin so pixel-rounded accessibility bounds cannot stop short of full collapse.
+            scrollDistance(screen, halfwayViewport.top - screen.top + 2f * density)
             val collapsedViewport = bounds(checkNotNull(find { it.contentDescription?.toString() == viewport }))
             assertEquals("Content reaches the top window edge", screen.top, collapsedViewport.top)
+            assertNull("Title is hidden when all header space is removed", find { it.text?.toString() == title })
             val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
             try {
                 val middleFade = distanceFromContent(screenshot.getPixel(screen.width() * 3 / 4, initialBack.centerY()))

@@ -6,8 +6,6 @@ import android.app.Activity
 import android.view.KeyEvent
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -214,11 +212,6 @@ fun SettingsPageScaffold(
     val contentHeaderState = rememberTopAppBarState()
     val density = LocalDensity.current
     val fadeThreshold = with(density) { 4.dp.toPx() }
-    val floatingFraction by animateFloatAsState(
-        targetValue = if (contentHeaderState.heightOffset < -fadeThreshold) 1f else 0f,
-        animationSpec = tween(250),
-        label = "Settings small title fade",
-    )
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
         state = headerState, canScroll = { contentHeaderState.heightOffset == 0f })
     val contentScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
@@ -228,6 +221,9 @@ fun SettingsPageScaffold(
     val topInset = with(density) { systemInsets.getTop(this).toDp() }
     val smallHeaderHeight = TopAppBarDefaults.LargeAppBarCollapsedHeight + topInset
     val contentHeaderLimit = with(density) { -smallHeaderHeight.toPx() }
+    // Keep the first 4dp opaque, then fade in proportion to the remaining header space.
+    val floatingFraction = ((-contentHeaderState.heightOffset - fadeThreshold) /
+        (-contentHeaderLimit - fadeThreshold)).coerceIn(0f, 1f)
     SideEffect {
         contentHeaderState.heightOffsetLimit = contentHeaderLimit
         contentHeaderState.heightOffset = contentHeaderState.heightOffset.coerceIn(contentHeaderLimit, 0f)
