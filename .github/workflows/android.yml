@@ -16,9 +16,9 @@ on:
           - main
           - dev
       notify:
-        description: 'Announce the published app release to Discord (enabled by default)'
+        description: 'Deprecated compatibility input; published app releases always notify Discord'
         type: boolean
-        required: true
+        required: false
         default: true
 
 permissions:
@@ -234,7 +234,8 @@ jobs:
 
   notify-release:
     needs: build-and-unit-test
-    if: github.repository == 'nolbo/TERM' && needs.build-and-unit-test.outputs.release_tag != '' && (github.event_name != 'workflow_dispatch' || inputs.notify)
+    # Every published app release is announced, including manual publications.
+    if: github.repository == 'nolbo/TERM' && needs.build-and-unit-test.outputs.release_tag != ''
     permissions:
       contents: read
     uses: ./.github/workflows/discord-release.yml

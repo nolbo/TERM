@@ -3,14 +3,59 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import textwrap
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/discord-release.yml"
 SCRIPT = textwrap.dedent(WORKFLOW.read_text().split("          python3 - <<'PY'\n", 1)[1].rsplit("          PY", 1)[0])
+APP_WORKFLOW = WORKFLOW.with_name("android.yml")
+
+
+class AppNotificationRoutingTest(unittest.TestCase):
+    def setUp(self):
+        workflow = APP_WORKFLOW.read_text()
+        self.job = re.split(r"\n  \S", workflow.split("\n  notify-release:\n", 1)[1], maxsplit=1)[0]
+        condition = next(line.strip()[4:] for line in self.job.splitlines() if line.strip().startswith("if: "))
+        # Evaluate the workflow's boolean condition with GitHub-like contexts.
+        self.condition = condition.replace("&&", " and ").replace("||", " or ") \
+            .replace("needs.build-and-unit-test", "needs.build")
+
+    def should_notify(self, event, tag, notify="", repository="nolbo/TERM"):
+        contexts = dict(
+            github=SimpleNamespace(repository=repository, event_name=event),
+            needs=SimpleNamespace(build=SimpleNamespace(outputs=SimpleNamespace(release_tag=tag))),
+            inputs=SimpleNamespace(notify=notify),
+        )
+        return eval(self.condition, {"__builtins__": {}}, contexts)
+
+    def test_every_published_app_channel_notifies_even_with_legacy_false_input(self):
+        for channel in ("main", "dev"):
+            for event in ("push", "workflow_dispatch"):
+                for notify in ("", False, True):
+                    with self.subTest(channel=channel, event=event, notify=notify):
+                        self.assertTrue(self.should_notify(event, channel + "-" + "1" * 40, notify))
+
+    def test_legacy_notify_input_is_still_accepted_by_manual_dispatch(self):
+        dispatch = APP_WORKFLOW.read_text().split("  workflow_dispatch:\n", 1)[1].split("\npermissions:", 1)[0]
+        legacy_input = dispatch.split("      notify:\n", 1)[1]
+        self.assertIn("        type: boolean\n", legacy_input)
+
+    def test_runs_without_a_published_tag_and_other_repositories_do_not_notify(self):
+        for event in ("push", "workflow_dispatch", "pull_request"):
+            for notify in (False, True):
+                with self.subTest(event=event, notify=notify):
+                    self.assertFalse(self.should_notify(event, "", notify))
+                    self.assertFalse(self.should_notify(event, "main-" + "1" * 40, notify, "fork/TERM"))
+
+    def test_notification_waits_for_publication_and_forwards_its_exact_tag(self):
+        self.assertIn("    needs: build-and-unit-test\n", self.job)
+        self.assertIn("    uses: ./.github/workflows/discord-release.yml\n", self.job)
+        self.assertIn("      release_tag: ${{ needs.build-and-unit-test.outputs.release_tag }}", self.job)
 
 
 class Response(io.BytesIO):
@@ -65,11 +110,15 @@ class DiscordNotificationTest(unittest.TestCase):
                 self.assertEqual(payload["allowed_mentions"], {"parse": []})
 
     def test_published_release_event_still_sends_its_notes(self):
-        release = self.release()
-        calls, error = self.notify({"release": release})
-        self.assertIsNone(error)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(json.loads(calls[0].data)["embeds"][0]["description"], release["body"])
+        for channel in ("main", "dev"):
+            with self.subTest(channel=channel):
+                release = self.release(channel)
+                calls, error = self.notify({"release": release})
+                self.assertIsNone(error)
+                self.assertEqual(len(calls), 1)
+                embed = json.loads(calls[0].data)["embeds"][0]
+                self.assertEqual(embed["description"], release["body"])
+                self.assertEqual(embed["title"], ("[Pre-release] " if channel == "dev" else "") + release["name"])
 
     def test_draft_or_mismatched_release_is_rejected_before_discord(self):
         for change in ({"draft": True}, {"tag_name": "another-tag"}):
