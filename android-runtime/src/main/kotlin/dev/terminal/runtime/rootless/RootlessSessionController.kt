@@ -236,7 +236,7 @@ class RootlessSessionController(
             val ended = runInterruptible(Dispatchers.IO) {
                 entry.exited.await(UE2_TERMINATE_GRACE_MS, TimeUnit.MILLISECONDS)
             }
-            if (!ended) entry.process.terminate(SIGKILL)
+            if (!ended) killUe2Session(entry.process)
         } else entry.process.terminate(signal)
         usbBroker?.unregister(sessionId)
         entries.remove(sessionId, entry)
@@ -249,11 +249,26 @@ class RootlessSessionController(
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UE2_TERMINATE_GRACE_MS)
             entries.values.forEach { it.exited.await(maxOf(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS) }
         }
-        entries.values.forEach { usbBroker?.unregister(it.descriptor.id); it.process.terminate(SIGKILL); it.process.close(); it.shares.forEach { share -> share.close() } }
+        entries.values.forEach {
+            usbBroker?.unregister(it.descriptor.id)
+            if (engine is RootlessEngine.Ue2) killUe2Session(it.process) else it.process.terminate(SIGKILL)
+            it.process.close(); it.shares.forEach { share -> share.close() }
+        }
         entries.clear(); mutableConnection.value = SessionConnectionState.DISCONNECTED; scope.cancel()
         cacheClosed = true
         nssCache?.close()
         nssCache = null
+    }
+
+    /**
+     * Ends a ue2 session as PRoot's exit-kill would: every process still in it (daemons included,
+     * which the supervisor has adopted), then the supervisor. A SIGKILL to the supervisor alone
+     * would end only its first child.
+     */
+    private fun killUe2Session(process: dev.terminal.emulator.PtyProcess) {
+        val supervisor = process.runningProcessId()
+        if (supervisor > 0) Ue2SessionTree.killDescendants(supervisor, { android.os.Process.sendSignal(it, SIGKILL) })
+        process.terminate(SIGKILL)
     }
 
     private companion object {

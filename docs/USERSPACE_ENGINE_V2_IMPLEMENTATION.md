@@ -246,6 +246,7 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I22 | **소유권·mode는 `user.ue2.m` xattr(24바이트)에 기록하고 sticky 비트를 표지로 쓴다.** 표지가 없는 파일은 xattr를 읽지 않는다. 기록된 일반 파일의 host 권한은 `guest|01000|0600`, 디렉터리는 항상 `|0700` | stat 경로 비용 0. sticky는 일반 파일에서 의미가 없다. user xattr 변경에는 쓰기 권한이 필요하다(dpkg는 mode 0으로 만든 뒤 fchown) |
 | I23 | 공유 폴더 판정은 host 경로 접두사로, 메타데이터를 바꾸는 호출과 link에서만 한다 | 읽기 경로 비용 0. 공유 폴더에 기록을 남기면 다른 앱·Environment가 이상한 mode를 본다 |
 | I24 | `--supervise`의 자식 검색은 `children` 목록, 없으면 `/proc/*/stat` 부모 필드 | `CONFIG_PROC_CHILDREN`이 없는 커널이 있다 |
+| I25 | launcher는 `--rootfs`와 모든 bind 원본을 O_PATH로 열어 커널이 붙이는 이름(`/proc/self/fd` link)으로 바꾼 뒤 설정에 기록한다 | 엔진은 커널이 돌려주는 경로(getcwd, procfs link)를 접두사로 게스트 경로에 되돌린다. Android 앱의 data isolation에서는 `/data/user/0/<app>`이 `/data/data/<app>` mount로 보이므로, 제품 경로의 첫 설치에서 dpkg(systemd 설정)가 getcwd·`/etc/machine-id` 실패로 멈췄다(redroid 앱 실행에서 발견) |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
@@ -295,7 +296,7 @@ opt-in이며 P0 전까지는 로컬·플래그 빌드 전용이다. 사용자용
 | --- | --- | --- |
 | 빌드 | `rootlessEngineV2Payload`(절대 경로)가 있을 때만 `ue2`를 `lib/arm64-v8a/libue2.so`로 넣는다(Sync이므로 속성을 빼면 사라짐). 저장소에 고정한 SHA-256(`android-runtime/rootless-engine-v2.sha256`)과 ARM64 ET_DYN, `PT_INTERP` 없음, LOAD 16 KiB 정렬을 검사한다. `keepDebugSymbols`로 바이트를 보존한다 | `android-runtime/build.gradle`, `android-app/build.gradle` |
 | BuildConfig | `ROOTLESS_ENGINE_V2`, `ROOTLESS_ENGINE_V2_SHA256`, `ROOTLESS_ENGINE_V2_DEFAULT`(`rootlessEngineV2Default=true`, payload 필요) | 같은 곳 |
-| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱이 새로 만드는 Rootless Environment는 `ROOTLESS_ENGINE_V2_DEFAULT`일 때만 `ue2`를 기록한다. 이전·복원·legacy 저장소는 PRoot | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `ProfileEditActivity`, `SessionProfiles` |
+| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱이 새로 만드는 Rootless Environment는 `ROOTLESS_ENGINE_V2_DEFAULT`일 때만 `ue2`를 기록한다. 이전·복원·legacy 저장소는 PRoot이며, 첫 실행에 만들어지는 기본 `env-Debian`/`env-Ubuntu`/`env-Arch`도 legacy 저장소라 PRoot다(새 프로필의 "새 실행 환경"만 ue2) | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `ProfileEditActivity`, `SessionProfiles` |
 | 엔진 모델 | `RootlessEngine { Proot(proot, loader), Ue2(executable) }`를 backend·설치 명령·세션 controller·launch spec에 전달한다. ue2가 없는 빌드의 ue2 Environment는 설치 불가·설정 필요로 보고하며 PRoot로 대체하지 않는다. legacy backend는 engine이 없는 Environment만 받는다 | `RootlessDebianBackend`, `RootlessEnvironmentSetup`, `RootlessSessionController`, `VmRuntimeService` |
 | launch | 공통 계획(bind 순서, 게스트 cwd, `env -i` 꼬리)을 엔진별로 렌더링한다. PRoot 출력은 바이트 단위로 같다. ue2: `--rootfs`, `--bind`/`--share`(공유 폴더·`/sdcard`), `--cwd`, `--supervise`, `--`. 유지보수 명령은 index 1의 `--kill-on-exit`. PRoot 가속·NSS cache·`nscd`·`PROOT_*` 없음 | `buildRootlessLaunchSpec`, `ue2BindOptions` |
 | 사전 조건 | `NATIVE` 저장 형식만, 정규화된 절대 경로, 게스트 경로에 `:` 없음, bind+share 32개 이하, PRoot 실험 옵션 거부. 모두 명시적 오류이며 잘라내지 않는다 | 같은 곳 |

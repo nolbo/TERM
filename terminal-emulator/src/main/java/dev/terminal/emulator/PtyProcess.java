@@ -53,6 +53,15 @@ public final class PtyProcess implements AutoCloseable {
         return result;
     }
 
+    /**
+     * The process id while the process has not been reaped, else -1. After
+     * waitpid() the id may belong to another process, so callers that signal
+     * related processes by id must ask again rather than keep it.
+     */
+    public int runningProcessId() {
+        return closed || exited ? -1 : processId;
+    }
+
     public void terminate(int signal) {
         // PIDs can be reused after waitpid(). Never signal a different process
         // when the user closes a tab whose shell has already exited.
