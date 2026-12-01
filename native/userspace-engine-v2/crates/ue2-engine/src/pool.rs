@@ -36,6 +36,7 @@ pub struct Work {
     pub handoff: Handoff,
     /// The trap frame, set aside while something may overwrite it.
     pub frame: [u8; crate::signal::FRAME_COPY_MAX],
+    pub meta: crate::meta::Scratch,
 }
 
 /// Stored at the top of every slot stack. Its size keeps the stack top at

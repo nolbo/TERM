@@ -17,6 +17,8 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/xattr.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <dirent.h>
@@ -645,31 +647,30 @@ static void interrupts(void) {
     struct sigaction storm = {.sa_handler = count_alarm, .sa_flags = SA_ONSTACK | SA_RESTART};
     CHECK(sigaction(SIGUSR2, &storm, 0) == 0);
     alarms = 0;
-    int stop[2];
-    CHECK(pipe(stop) == 0);
     pid = fork();
     if (pid == 0) {
-        close(stop[1]);
-        fcntl(stop[0], F_SETFL, O_NONBLOCK);
-        char byte;
-        while (read(stop[0], &byte, 1) < 0) kill(getppid(), SIGUSR2);
+        for (int i = 0; i < 3000; i++) {
+            kill(getppid(), SIGUSR2);
+            usleep(100);
+        }
         _exit(0);
     }
-    close(stop[0]);
-    /* Mostly inside trapped calls, with state held in registers. */
+    /* Mostly inside trapped calls, with state held in registers, for as
+     * long as the signals keep coming. */
     register unsigned long a = 1, b = 2, c3 = 3, d = 5, e = 8, f = 13, g = 21, h = 34;
-    const int rounds = 100000;
-    for (int i = 0; i < rounds; i++) {
-        struct stat st;
-        stat("/etc/target", &st);
-        a += b; b += c3; c3 += d; d += e; e += f; f += g; g += h; h += a;
+    long rounds = 0;
+    int child_status;
+    while (waitpid(pid, &child_status, WNOHANG) == 0 && rounds < 5000000) {
+        for (int i = 0; i < 64; i++) {
+            struct stat st;
+            stat("/etc/target", &st);
+            a += b; b += c3; c3 += d; d += e; e += f; f += g; g += h; h += a;
+        }
+        rounds += 64;
     }
-    CHECK(write(stop[1], "x", 1) == 1);
-    close(stop[1]);
     unsigned long x = 1, y = 2, z = 3, u = 5, v = 8, w = 13, q = 21, r = 34;
-    for (int k = 0; k < rounds; k++) { x += y; y += z; z += u; u += v; v += w; w += q; q += r; r += x; }
+    for (long k = 0; k < rounds; k++) { x += y; y += z; z += u; u += v; v += w; w += q; q += r; r += x; }
     int corrupted = x != a || y != b || z != c3 || u != d || v != e || w != f || q != g || r != h;
-    wait_status(pid);
     CHECK(!corrupted && alarms > 0);
     signal(SIGUSR2, SIG_DFL);
     on_alt.ss_flags = SS_DISABLE;
@@ -758,6 +759,105 @@ static void hardlinks(void) {
     CHECK(stat("prog", &st) == 0 && stat("prog2", &other) == 0 && st.st_ino == other.st_ino && st.st_size == other.st_size);
     CHECK(unlink("prog") == 0 && unlink("prog2") == 0);
     CHECK(chdir("/") == 0 && rmdir("/tmp/hl") == 0);
+}
+
+/* --- guest: stored ownership, permissions and device nodes ---------------- */
+static int owned(const char *path, uid_t uid, gid_t gid, mode_t mode) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return 0;
+    if (st.st_uid != uid || st.st_gid != gid || (st.st_mode & 07777) != mode) {
+        printf("  %s: %u:%u %o, want %u:%u %o\n", path, st.st_uid, st.st_gid, st.st_mode & 07777, uid, gid, mode);
+        return 0;
+    }
+    return 1;
+}
+
+static void ownership(void) {
+    struct stat st;
+    char list[256];
+    CHECK(mkdir("/tmp/own", 0755) == 0 && chdir("/tmp/own") == 0);
+    CHECK(put("f", "x") == 0 && chmod("f", 0644) == 0);
+    CHECK(owned("f", 0, 0, 0644));
+
+    /* Owner and group survive, in this process and another. */
+    CHECK(chown("f", 1000, 100) == 0 && owned("f", 1000, 100, 0644));
+    int fd = open("f", O_RDONLY);
+    CHECK(fd >= 0 && fstat(fd, &st) == 0 && st.st_uid == 1000 && st.st_gid == 100);
+    close(fd);
+    struct statx sx;
+    CHECK(statx(AT_FDCWD, "f", 0, STATX_BASIC_STATS, &sx) == 0 && sx.stx_uid == 1000 && sx.stx_gid == 100 && (sx.stx_mode & 07777) == 0644);
+    pid_t pid = fork();
+    if (pid == 0) _exit(!owned("/tmp/own/f", 1000, 100, 0644));
+    int status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(chown("f", -1, 7) == 0 && owned("f", 1000, 7, 0644));
+
+    /* Exact modes, including ones the host cannot hold for its user. */
+    CHECK(chmod("f", 0) == 0 && owned("f", 1000, 7, 0));
+    CHECK(chmod("f", 01000) == 0 && owned("f", 1000, 7, 01000) && holds("f", "x"));
+    CHECK(chmod("f", 0640) == 0 && chown("f", 0, 0) == 0 && owned("f", 0, 0, 0640));
+    CHECK(mkdir("closed", 0) == 0 && owned("closed", 0, 0, 0));
+    CHECK(put("closed/in", "y") == 0 && holds("closed/in", "y"));
+    CHECK(chmod("closed", 0750) == 0 && owned("closed", 0, 0, 0750));
+    CHECK(unlink("closed/in") == 0 && rmdir("closed") == 0);
+    CHECK(mkdir("sticky", 01777) == 0 && chmod("sticky", 01777) == 0 && owned("sticky", 0, 0, 01777));
+    CHECK(chown("sticky", 5, 5) == 0 && owned("sticky", 5, 5, 01777) && rmdir("sticky") == 0);
+
+    /* dpkg's order: create with mode 0, chown and chmod on the descriptor. */
+    fd = open("pkg.new", O_CREAT | O_WRONLY | O_TRUNC, 0);
+    CHECK(fd >= 0 && fchown(fd, 0, 42) == 0 && fchmod(fd, 02755) == 0 && close(fd) == 0);
+    CHECK(rename("pkg.new", "pkg") == 0 && owned("pkg", 0, 42, 02755) && unlink("pkg") == 0);
+
+    /* chown clears set-user-ID, like the kernel does for everyone. */
+    CHECK(chmod("f", 04755) == 0 && owned("f", 0, 0, 04755));
+    CHECK(chown("f", 2, 2) == 0 && owned("f", 2, 2, 0755));
+
+    /* The record follows the file through rename and hard links. */
+    CHECK(rename("f", "g") == 0 && owned("g", 2, 2, 0755));
+    CHECK(link("g", "h") == 0 && owned("h", 2, 2, 0755) && chown("h", 3, 3) == 0 && owned("g", 3, 3, 0755));
+    CHECK(unlink("h") == 0);
+
+    /* It cannot be seen or touched through extended attributes. */
+    ssize_t len = listxattr("g", list, sizeof list);
+    int found = 0;
+    for (ssize_t at = 0; at < len; at += strlen(list + at) + 1) found |= !strncmp(list + at, "user.ue2", 8);
+    CHECK(len >= 0 && !found);
+    FAILS(getxattr("g", "user.ue2.m", list, sizeof list), ENODATA);
+    FAILS(setxattr("g", "user.ue2.m", "x", 1, 0), EPERM);
+    FAILS(removexattr("g", "user.ue2.m"), EPERM);
+    CHECK(setxattr("g", "user.other", "v", 1, 0) == 0 && getxattr("g", "user.other", list, sizeof list) == 1);
+
+    /* Device nodes, with the umask applied as by the kernel. */
+    mode_t old_mask = umask(022);
+    CHECK(mknod("null2", S_IFCHR | 0666, makedev(1, 3)) == 0);
+    CHECK(lstat("null2", &st) == 0 && S_ISCHR(st.st_mode) && major(st.st_rdev) == 1 && minor(st.st_rdev) == 3 && (st.st_mode & 0777) == 0644);
+    CHECK(statx(AT_FDCWD, "null2", 0, STATX_BASIC_STATS, &sx) == 0 && S_ISCHR(sx.stx_mode) && sx.stx_rdev_major == 1 && sx.stx_rdev_minor == 3);
+    CHECK(mknod("blk", S_IFBLK | 0600, makedev(8, 17)) == 0 && lstat("blk", &st) == 0 && S_ISBLK(st.st_mode) && minor(st.st_rdev) == 17);
+    CHECK(mkfifo("pipe", 0600) == 0 && lstat("pipe", &st) == 0 && S_ISFIFO(st.st_mode));
+    CHECK(unlink("null2") == 0 && unlink("blk") == 0 && unlink("pipe") == 0);
+    umask(old_mask);
+
+    /* An ordinary user owns what it creates and is refused what root may do. */
+    CHECK(mkdir("home", 0755) == 0 && chown("home", 1000, 1000) == 0);
+    pid = fork();
+    if (pid == 0) {
+        int bad = 0;
+        bad += setgid(1000) != 0 || setuid(1000) != 0;
+        umask(022);
+        bad += put("/tmp/own/home/mine", "m") != 0;
+        bad += !owned("/tmp/own/home/mine", 1000, 1000, 0644);
+        bad += mkdir("/tmp/own/home/d", 0700) != 0 || !owned("/tmp/own/home/d", 1000, 1000, 0700);
+        bad += chmod("/tmp/own/home/mine", 0600) != 0 || !owned("/tmp/own/home/mine", 1000, 1000, 0600);
+        bad += chown("/tmp/own/home/mine", 0, -1) != -1 || errno != EPERM;
+        bad += chmod("/tmp/own/g", 0777) != -1 || errno != EPERM;
+        bad += mknod("/tmp/own/home/dev", S_IFCHR | 0600, makedev(1, 3)) != -1 || errno != EPERM;
+        _exit(bad);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(unlink("home/mine") == 0 && rmdir("home/d") == 0 && rmdir("home") == 0);
+
+    CHECK(unlink("g") == 0 && chdir("/") == 0 && rmdir("/tmp/own") == 0);
 }
 
 /* What `signals` expects an exec'd child to observe. */
@@ -1035,6 +1135,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(group, "names")) names();
     else if (!strcmp(group, "interrupts")) interrupts();
     else if (!strcmp(group, "hardlinks")) hardlinks();
+    else if (!strcmp(group, "ownership")) ownership();
     else if (!strcmp(group, "budget")) budget();
     else {
         printf("unknown group %s\n", group);

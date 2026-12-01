@@ -102,28 +102,33 @@ pub fn stub_of(stat: &Stat) -> Option<Stub> {
 
 /// When the `struct stat` the kernel wrote at guest address `buf` is a
 /// stub's, replaces it with the data's, link count included.
-pub unsafe fn fix_stat(buf: usize) -> Result<(), i32> {
+///
+/// Returns the stub when it replaced one, so that the caller can find the
+/// data's other metadata.
+pub unsafe fn fix_stat(buf: usize) -> Result<Option<Stub>, i32> {
     if !enabled() || !links::is_stub(crate::user::read::<u32>(buf + STAT_MODE)?) {
-        return Ok(());
+        return Ok(None);
     }
     let size = crate::user::read::<i64>(buf + STAT_SIZE)?;
     let mtime = crate::user::read::<i64>(buf + STAT_MTIME)?;
     let stub = Stub::from_stat(size, mtime).ok_or(ENOENT)?;
     sys!(nr::NEWFSTATAT, LINK_STORE_FD, Name::data(stub.object).ptr(), buf, 0)?;
-    crate::user::write(buf + STAT_NLINK, count(stub.object)?)
+    crate::user::write(buf + STAT_NLINK, count(stub.object)?)?;
+    Ok(Some(stub))
 }
 
 /// The same for a `struct statx`. `mask` and `flags` are the guest's.
-pub unsafe fn fix_statx(buf: usize, flags: usize, mask: usize) -> Result<(), i32> {
+pub unsafe fn fix_statx(buf: usize, flags: usize, mask: usize) -> Result<Option<Stub>, i32> {
     if !enabled() || !links::is_stub(crate::user::read::<u16>(buf + STATX_MODE)? as u32) {
-        return Ok(());
+        return Ok(None);
     }
     let size = crate::user::read::<i64>(buf + STATX_SIZE)?;
     let mtime = crate::user::read::<i64>(buf + STATX_MTIME)?;
     let stub = Stub::from_stat(size, mtime).ok_or(ENOENT)?;
     let sync = flags & 0x6000;
     sys!(nr::STATX, LINK_STORE_FD, Name::data(stub.object).ptr(), sync, mask, buf)?;
-    crate::user::write(buf + STATX_NLINK, count(stub.object)?)
+    crate::user::write(buf + STATX_NLINK, count(stub.object)?)?;
+    Ok(Some(stub))
 }
 
 /// Extra `statx` fields the engine needs to recognise a stub.

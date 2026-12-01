@@ -13,6 +13,7 @@ pub mod dircache;
 pub mod elf;
 pub mod errno;
 pub mod links;
+pub mod meta;
 pub mod path;
 pub mod procfs;
 pub mod shebang;

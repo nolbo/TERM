@@ -13,6 +13,7 @@ use ue2_core::syscalls::nr;
 use crate::exec::{self, Tail};
 use crate::fs::{self, resolve_buffered, resolve_user, HostFs, Loc};
 use crate::links;
+use crate::meta;
 use crate::log::{debug, Arg};
 use crate::pool::{self, Work};
 use crate::shared;
@@ -154,22 +155,6 @@ impl Call<'_> {
     }
 }
 
-/// Presents host ownership the way a fake-root session does: what belongs
-/// to the application belongs to root.
-unsafe fn fix_owner(uid_ptr: usize) {
-    let session = session();
-    let uid = uid_ptr as *mut u32;
-    if uid.read_unaligned() == session.real_uid {
-        uid.write_unaligned(0);
-    }
-    let gid = uid.add(1);
-    if gid.read_unaligned() == session.real_gid {
-        gid.write_unaligned(0);
-    }
-}
-
-const STAT_UID: usize = 24;
-const STATX_UID: usize = 20;
 
 /// Whether an open can block: only one that waits for the other end of a
 /// FIFO, a device or a remote file, which none of these flags allow.
@@ -179,13 +164,28 @@ fn open_may_block(flags: u64) -> bool {
 }
 
 /// Opens with the interruptible window only when the open could block.
-fn open_at(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+fn open_raw(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
     let a = [dirfd, path, flags as usize, mode, 0, 0];
     if open_may_block(flags) {
         pool::interruptible(nr::OPENAT, a)
     } else {
         sys::call(nr::OPENAT, a)
     }
+}
+
+/// An open that may create a file. A file created by anyone but root
+/// records its creator; to know whether the open created it, it is tried
+/// exclusively first.
+unsafe fn open_at(scratch: &mut meta::Scratch, dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+    if flags & O_CREAT == 0 || state::with(|state| state.creds.fsuid == 0 && state.creds.fsgid == 0) {
+        return open_raw(dirfd, path, flags, mode);
+    }
+    let fd = match open_raw(dirfd, path, flags | O_EXCL, mode) {
+        Err(EEXIST) if flags & O_EXCL == 0 => return open_raw(dirfd, path, flags, mode),
+        result => result?,
+    };
+    meta::created(scratch, meta::Source::Fd(fd as i32))?;
+    Ok(fd)
 }
 
 unsafe fn open(c: &mut Call) -> Res {
@@ -200,7 +200,7 @@ unsafe fn open(c: &mut Call) -> Res {
             // Ask without following; only a link (or what may be one behind
             // O_DIRECTORY) needs the engine to look at the final component.
             let nofollow = flags | O_NOFOLLOW;
-            match open_at(dirfd, path, nofollow, c.a[3]) {
+            match open_at(&mut c.work.meta, dirfd, path, nofollow, c.a[3]) {
                 Err(ELOOP) | Err(ENOTDIR) if follow => match c.full(0, 1, true, false)? {
                     Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path, flags),
                 },
@@ -209,7 +209,7 @@ unsafe fn open(c: &mut Call) -> Res {
             }
         }
     };
-    match open_at(dirfd, path, flags, c.a[3]) {
+    match open_at(&mut c.work.meta, dirfd, path, flags, c.a[3]) {
         Err(EACCES) => open_as_root(dirfd, path, flags, c.a[3]),
         Ok(fd) if flags & O_PATH != 0 && links::enabled() => path_handle(fd, flags, c.a[3]),
         result => result,
@@ -275,8 +275,8 @@ unsafe fn stat_at(c: &mut Call) -> Res {
             sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], flags | AT_SYMLINK_NOFOLLOW)?;
             let mode = user::read::<u32>(c.a[2] + 16)?;
             if !follow || mode & S_IFMT != S_IFLNK {
-                links::fix_stat(c.a[2])?;
-                fix_owner(c.a[2] + STAT_UID);
+                let stub = links::fix_stat(c.a[2])?;
+                present_stat(c, stub, dirfd, path)?;
                 return Ok(0);
             }
             match c.full(0, 1, true, false)? {
@@ -285,9 +285,34 @@ unsafe fn stat_at(c: &mut Call) -> Res {
         }
     };
     sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], c.a[3])?;
-    links::fix_stat(c.a[2])?;
-    fix_owner(c.a[2] + STAT_UID);
+    let stub = links::fix_stat(c.a[2])?;
+    present_stat(c, stub, dirfd, path)?;
     Ok(0)
+}
+
+/// Shows the guest's metadata in the `struct stat` at `c.a[2]`, which the
+/// kernel filled from `(dirfd, path)` or, for an emulated hard link, from
+/// the stub's data.
+unsafe fn present_stat(c: &mut Call, stub: Option<ue2_core::links::Stub>, dirfd: usize, path: usize) -> Result<(), i32> {
+    let buf = c.a[2];
+    match stub {
+        Some(stub) => {
+            let (store, data) = links::data_at(stub);
+            meta::present_stat(&mut c.work.meta, meta::Source::At(store, data.ptr()), buf)
+        }
+        None => meta::present_stat(&mut c.work.meta, meta::Source::At(dirfd, path), buf),
+    }
+}
+
+unsafe fn present_statx(c: &mut Call, stub: Option<ue2_core::links::Stub>, dirfd: usize, path: usize) -> Result<(), i32> {
+    let buf = c.a[4];
+    match stub {
+        Some(stub) => {
+            let (store, data) = links::data_at(stub);
+            meta::present_statx(&mut c.work.meta, meta::Source::At(store, data.ptr()), buf)
+        }
+        None => meta::present_statx(&mut c.work.meta, meta::Source::At(dirfd, path), buf),
+    }
 }
 
 unsafe fn statx(c: &mut Call) -> Res {
@@ -297,11 +322,11 @@ unsafe fn statx(c: &mut Call) -> Res {
         Where::Full(dirfd, path) => (dirfd, path),
         Where::Fast(dirfd, path) => {
             // The file type is needed to recognise a link.
-            sys!(nr::STATX, dirfd, path, flags | AT_SYMLINK_NOFOLLOW, c.a[3] | STATX_TYPE | links::statx_mask(), c.a[4])?;
+            sys!(nr::STATX, dirfd, path, flags | AT_SYMLINK_NOFOLLOW, c.a[3] | STATX_TYPE | 0x2 | links::statx_mask(), c.a[4])?;
             let mode = user::read::<u16>(c.a[4] + 28)? as u32;
             if !follow || mode & S_IFMT != S_IFLNK {
-                links::fix_statx(c.a[4], c.a[2], c.a[3])?;
-                fix_owner(c.a[4] + STATX_UID);
+                let stub = links::fix_statx(c.a[4], c.a[2], c.a[3])?;
+                present_statx(c, stub, dirfd, path)?;
                 return Ok(0);
             }
             match c.full(0, 1, true, false)? {
@@ -309,15 +334,16 @@ unsafe fn statx(c: &mut Call) -> Res {
             }
         }
     };
-    sys!(nr::STATX, dirfd, path, c.a[2], c.a[3] | links::statx_mask(), c.a[4])?;
-    links::fix_statx(c.a[4], c.a[2], c.a[3])?;
-    fix_owner(c.a[4] + STATX_UID);
+    // The engine needs the mode to recognise a record.
+    sys!(nr::STATX, dirfd, path, c.a[2], c.a[3] | links::statx_mask() | STATX_TYPE | 0x2, c.a[4])?;
+    let stub = links::fix_statx(c.a[4], c.a[2], c.a[3])?;
+    present_statx(c, stub, dirfd, path)?;
     Ok(0)
 }
 
 unsafe fn fstat(c: &mut Call) -> Res {
     c.forward()?;
-    fix_owner(c.a[1] + STAT_UID);
+    meta::present_stat(&mut c.work.meta, meta::Source::Fd(c.a[0] as i32), c.a[1])?;
     Ok(0)
 }
 
@@ -494,11 +520,36 @@ unsafe fn link(c: &mut Call) -> Res {
 
 unsafe fn chown_at(c: &mut Call) -> Res {
     let flags = c.a[4] as u64;
-    let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
-    let mut stat = Stat::default();
-    // Ownership is not stored yet; succeed only when the file exists.
-    sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))?;
-    Ok(0)
+    let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+    let (dirfd, path) = c.at(0, 1, follow, flags & AT_EMPTY_PATH != 0)?;
+    let data;
+    let source = match links::probe(dirfd, path, flags) {
+        Some(stub) => {
+            data = links::data_at(stub);
+            meta::Source::At(data.0, data.1.ptr())
+        }
+        None => meta::Source::At(dirfd, path),
+    };
+    meta::chown(&mut c.work.meta, source, follow, c.a[2] as u32, c.a[3] as u32)
+}
+
+/// The file a chmod-like call acts on, with emulated hard links redirected
+/// to their data. `data` keeps the data's name alive.
+unsafe fn metadata_target(
+    dirfd: usize,
+    path: usize,
+    flags: u64,
+    data: &mut Option<links::DataName>,
+) -> meta::Source {
+    match links::probe(dirfd, path, flags) {
+        Some(stub) => {
+            let (store, name) = links::data_at(stub);
+            // The pointer must be taken where the name lives from now on.
+            let ptr = data.insert(name).ptr();
+            meta::Source::At(store, ptr)
+        }
+        None => meta::Source::At(dirfd, path),
+    }
 }
 
 unsafe fn getcwd(c: &mut Call) -> Res {
@@ -605,24 +656,57 @@ fn as_root(result: Res, capability: u32) -> Res {
 /// refuse the files dpkg extracts into it.
 const OWNER_DIR: u32 = 0o700;
 
-unsafe fn stat_mode(dirfd: usize, path: usize, flags: u64) -> Result<u32, i32> {
-    let mut stat = Stat::default();
-    sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, flags)?;
-    Ok(stat.mode)
+/// For a path naming an emulated hard link, the absolute path of its data.
+unsafe fn linked_data_path(c: &mut Call, path: usize) -> Result<usize, i32> {
+    match links::probe(AT_FDCWD as usize, path, 0) {
+        Some(stub) => {
+            let (store, data) = links::data_at(stub);
+            links::absolute(store, &data, &mut c.work.bufs.tmp)
+        }
+        None => Ok(path),
+    }
 }
 
-/// After a successful chmod that took owner access away, gives it back if
-/// the file is a directory. Costs nothing for ordinary modes.
-fn keep_directory_open(
-    result: Res,
-    mode: usize,
-    kind: impl FnOnce() -> Result<u32, i32>,
-    chmod: impl FnOnce(usize) -> Res,
-) -> Res {
-    if result.is_ok() && mode as u32 & OWNER_DIR != OWNER_DIR && kind().is_ok_and(|mode| mode & S_IFMT == S_IFDIR) {
-        let _ = chmod(mode | OWNER_DIR as usize);
+/// The extended attribute calls, with the engine's own record hidden:
+/// it can be neither read, set, removed nor listed. `target` replaces the
+/// path or descriptor argument.
+unsafe fn xattr(c: &mut Call, target: usize) -> Res {
+    let a = c.a;
+    let lists = matches!(c.nr, nr::LISTXATTR | nr::LLISTXATTR | nr::FLISTXATTR);
+    if !lists {
+        let mut name = [0u8; 16];
+        let mut len = 0;
+        while len < name.len() {
+            let byte = user::read::<u8>(a[1] + len)?;
+            if byte == 0 {
+                break;
+            }
+            name[len] = byte;
+            len += 1;
+        }
+        if ue2_core::meta::is_reserved(&name[..len]) {
+            return Err(match c.nr {
+                nr::GETXATTR | nr::LGETXATTR | nr::FGETXATTR => ENODATA,
+                _ => EPERM,
+            });
+        }
     }
-    result
+    let result = sys!(c.nr, target, a[1], a[2], a[3], a[4]);
+    if matches!(c.nr, nr::SETXATTR | nr::LSETXATTR | nr::FSETXATTR) && privileged_xattr(a[1]) {
+        return as_root(result, CAP_SYS_ADMIN);
+    }
+    if !lists || a[2] == 0 {
+        return result;
+    }
+    let len = result?;
+    let list = &mut c.work.bufs.buf;
+    if len > list.len() {
+        return Ok(len);
+    }
+    user::read_bytes(a[1], &mut list[..len])?;
+    let kept = ue2_core::meta::filter_list(&mut list[..len]);
+    user::write_bytes(a[1], &list[..kept])?;
+    Ok(kept)
 }
 
 /// Whether an extended attribute name is one only a privileged process may set.
@@ -1000,11 +1084,18 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::UNLINKAT => unlink(c),
         nr::MKDIRAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
-            sys!(nr::MKDIRAT, dirfd, path, a[2] | OWNER_DIR as usize)
+            sys!(nr::MKDIRAT, dirfd, path, a[2] | OWNER_DIR as usize)?;
+            meta::directory_made(&mut c.work.meta, meta::Source::At(dirfd, path), a[2] as u32)?;
+            Ok(0)
         }
         nr::MKNODAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
-            sys!(nr::MKNODAT, dirfd, path, a[2], a[3])
+            if meta::is_device(a[2] as u32) {
+                return meta::mknod_device(&mut c.work.meta, dirfd, path, a[2] as u32, a[3] as u64);
+            }
+            sys!(nr::MKNODAT, dirfd, path, a[2], a[3])?;
+            meta::created(&mut c.work.meta, meta::Source::At(dirfd, path))?;
+            Ok(0)
         }
         nr::SYMLINKAT => {
             // The target is stored as written: it is a guest path.
@@ -1013,48 +1104,23 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::LINKAT => link(c),
         nr::RENAMEAT | nr::RENAMEAT2 => rename(c),
-        nr::FCHMOD => {
-            let fd = a[0];
-            let result = as_root(c.forward(), CAP_FOWNER);
-            keep_directory_open(result, a[1], || {
-                let mut stat = Stat::default();
-                sys::fstat(fd as i32, &mut stat).map(|_| stat.mode)
-            }, |mode| sys!(nr::FCHMOD, fd, mode))
-        }
+        nr::FCHMOD => meta::chmod(&mut c.work.meta, meta::Source::Fd(a[0] as i32), true, a[1] as u32),
         nr::FCHMODAT => {
             let (dirfd, path) = c.at(0, 1, true, false)?;
-            let data;
-            let (dirfd, path) = match links::probe(dirfd, path, 0) {
-                Some(stub) => {
-                    data = links::data_at(stub);
-                    (data.0, data.1.ptr())
-                }
-                None => (dirfd, path),
-            };
-            let result = as_root(sys!(nr::FCHMODAT, dirfd, path, a[2]), CAP_FOWNER);
-            keep_directory_open(result, a[2], || stat_mode(dirfd, path, 0), |mode| sys!(nr::FCHMODAT, dirfd, path, mode))
+            let mut data = None;
+            let source = metadata_target(dirfd, path, 0, &mut data);
+            meta::chmod(&mut c.work.meta, source, true, a[2] as u32)
         }
         nr::FCHMODAT2 => {
             let flags = a[3] as u64;
-            let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
-            let data;
-            let (dirfd, path, flags) = match links::probe(dirfd, path, flags) {
-                Some(stub) => {
-                    data = links::data_at(stub);
-                    (data.0, data.1.ptr(), 0)
-                }
-                None => (dirfd, path, flags),
-            };
-            let result = as_root(sys!(nr::FCHMODAT2, dirfd, path, a[2], flags), CAP_FOWNER);
-            let stat_flags = flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH);
-            keep_directory_open(result, a[2], || stat_mode(dirfd, path, stat_flags), |mode| sys!(nr::FCHMODAT2, dirfd, path, mode, flags))
+            let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+            let (dirfd, path) = c.at(0, 1, follow, flags & AT_EMPTY_PATH != 0)?;
+            let mut data = None;
+            let source = metadata_target(dirfd, path, flags, &mut data);
+            meta::chmod(&mut c.work.meta, source, follow, a[2] as u32)
         }
         nr::FCHOWNAT => chown_at(c),
-        nr::FCHOWN => {
-            let mut stat = Stat::default();
-            sys::fstat(a[0] as i32, &mut stat)?;
-            Ok(0)
-        }
+        nr::FCHOWN => meta::chown(&mut c.work.meta, meta::Source::Fd(a[0] as i32), true, a[1] as u32, a[2] as u32),
         nr::UTIMENSAT => {
             if a[1] == 0 {
                 return as_root(c.forward(), CAP_FOWNER);
@@ -1095,27 +1161,15 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::CHROOT => chroot(c),
         nr::SETXATTR | nr::GETXATTR | nr::LISTXATTR | nr::REMOVEXATTR => {
             let path = c.path(0, true)?;
-            let result = sys!(c.nr, path, a[1], a[2], a[3], a[4]);
-            if c.nr == nr::SETXATTR && privileged_xattr(a[1]) {
-                return as_root(result, CAP_SYS_ADMIN);
-            }
-            result
+            let path = linked_data_path(c, path)?;
+            xattr(c, path)
         }
         nr::LSETXATTR | nr::LGETXATTR | nr::LLISTXATTR | nr::LREMOVEXATTR => {
             let path = c.path(0, false)?;
-            let result = sys!(c.nr, path, a[1], a[2], a[3], a[4]);
-            if c.nr == nr::LSETXATTR && privileged_xattr(a[1]) {
-                return as_root(result, CAP_SYS_ADMIN);
-            }
-            result
+            let path = linked_data_path(c, path)?;
+            xattr(c, path)
         }
-        nr::FSETXATTR => {
-            let result = c.forward();
-            if privileged_xattr(a[1]) {
-                return as_root(result, CAP_SYS_ADMIN);
-            }
-            result
-        }
+        nr::FSETXATTR | nr::FGETXATTR | nr::FLISTXATTR | nr::FREMOVEXATTR => xattr(c, a[0]),
         nr::INOTIFY_ADD_WATCH => {
             let work = &mut *c.work;
             let follow = a[2] & IN_DONT_FOLLOW == 0;

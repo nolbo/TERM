@@ -64,25 +64,25 @@ ln -sfn /tmp/made "$root/links/dangling-tmp"
 ln -sfn /t/suite "$root/links/suite"
 
 guest() { # program args...
-    timeout 60 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --bind /sys:/sys -- "$@"
+    timeout -k 5 60 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --bind /sys:/sys -- "$@"
 }
 # Every hard link emulated, as on devices that refuse them.
 mkdir -p "$work/links"
 guest_linked() { # program args...
-    UE2_EMULATED_LINKS=1 timeout 60 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --bind /sys:/sys \
+    UE2_EMULATED_LINKS=1 timeout -k 5 60 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --bind /sys:/sys \
         --link-store "$work/links" --emulate-links -- "$@"
 }
-linked_groups=" files exec hardlinks names budget "
+linked_groups=" files exec hardlinks names budget ownership "
 have_oracle=0
 oracle() {
-    timeout 60 bwrap --bind "$root" / --ro-bind /usr /usr --proc /proc --dev /dev --uid 0 --gid 0 --cap-add ALL --chdir / "$@"
+    timeout -k 5 60 bwrap --die-with-parent --bind "$root" / --ro-bind /usr /usr --proc /proc --dev /dev --uid 0 --gid 0 --cap-add ALL --chdir / "$@"
 }
 if command -v bwrap >/dev/null && oracle /t/suite exit 0 2>/dev/null; then have_oracle=1; fi
 [ $have_oracle = 1 ] || say "note: no usable bubblewrap; checks are not validated against a real chroot"
 
 # Groups that assert engine properties have no meaning under the oracle.
-engine_only=" identity descriptors vestibule budget "
-all_groups="paths files procfs identity descriptors processes exec signals interrupts sockets memory names hardlinks vestibule budget"
+engine_only=" identity descriptors vestibule budget ownership "
+all_groups="paths files procfs identity descriptors processes exec signals interrupts sockets memory names hardlinks ownership vestibule budget"
 groups=${*:-$all_groups}
 
 say "== suite"

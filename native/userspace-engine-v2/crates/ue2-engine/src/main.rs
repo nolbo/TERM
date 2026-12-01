@@ -15,6 +15,7 @@ mod fs;
 mod launch;
 mod links;
 mod loader;
+mod meta;
 mod log;
 mod pool;
 mod reloc;
