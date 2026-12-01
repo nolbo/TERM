@@ -294,6 +294,11 @@ SIGSYS handler는 `SA_ONSTACK`으로 등록한다. 게스트가 altstack을 등�
 altstack도 없고 stack도 작은 스레드가 연결되지 않은 raw syscall을 하면 일반 시그널과
 같은 이유로 실패할 수 있다(알려진 한계, 진단 계수 제공).
 
+**구현(I13):** 엔진 구간의 지연·되감기는 재큐잉으로 구현했다. 엔진은 guest 시그널을 막지
+않고, 엔진 구간에 도착한 시그널은 wrapper가 다시 대기열에 넣은 뒤 그 구간 동안만 모두
+막는다. 표시된 blocking 호출은 EINTR로 끝나고 handler의 `SA_RESTART`에 따라 guest 명령에서
+재시작한다. 평상시 비용은 0이다. 자세한 내용은 구현 현황 §5를 따른다.
+
 이 절은 설계에서 **가장 위험한 부분**이다. 검증용으로 "엔진 구간 전후에 실제
 `rt_sigprocmask`로 전부 차단"하는 느리지만 단순한 기준 구현을 빌드 옵션으로 두고
 두 구현의 결과를 교차 비교한다.
@@ -418,6 +423,11 @@ host `linkat`이 되는 저장소에서는 그대로 쓴다. 거부되는 저장
   실제보다 **크게** 남으므로 데이터 손실 대신 회수 가능한 누수가 된다.
 - `st_ino`는 object의 inode라 모든 이름에서 같다. 마지막 이름 삭제 뒤 열린 FD의 생존은
   커널이 보장한다. 볼륨을 넘는 link는 실제 Linux의 mount 경계처럼 `EXDEV`다.
+
+**구현(I17):** 위의 xattr 방식 대신 stub의 크기(객체 번호)·mtime(slot)과 객체 디렉터리의
+slot 하위 디렉터리 수(link 수)로 구현했다. stub mode는 `01000`이다. xattr와 host hardlink가
+필요 없고, stub 판별은 이미 받은 stat의 mode로 하므로 일반 파일에 비용이 없다. link store는
+guest 밖의 host 디렉터리이며 `--link-store`로 지정한다.
 
 비용은 hardlink된 파일에만 든다. unlink와 덮어쓰는 rename은 대상이 stub인지 알기 위해
 `fstatat` 한 번을 더한다.
