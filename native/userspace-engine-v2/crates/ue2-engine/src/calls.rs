@@ -5,7 +5,7 @@
 //! state. A handler never reports success for something it did not do.
 
 use ue2_core::abi::*;
-use ue2_core::creds::{CAP_LAST_CAP, KEEP, MAX_GROUPS};
+use ue2_core::creds::{CAP_FOWNER, CAP_LAST_CAP, CAP_SYS_ADMIN, KEEP, MAX_GROUPS};
 use ue2_core::errno::*;
 use ue2_core::path::{Host, Link, PATH_MAX};
 use ue2_core::syscalls::nr;
@@ -378,9 +378,31 @@ unsafe fn chroot(c: &mut Call) -> Res {
 }
 
 /// Rewrites a UNIX socket address so that its path names the host file.
-unsafe fn socket_address(c: &mut Call, addr: usize, len: usize, follow: bool) -> Result<(usize, usize), i32> {
+/// A socket address rewritten for the host, and a descriptor to close
+/// after the call when the rewrite needed one.
+struct SocketAddress {
+    addr: usize,
+    len: usize,
+    dir: Option<i32>,
+}
+
+impl SocketAddress {
+    fn done<T>(self, result: T) -> T {
+        if let Some(fd) = self.dir {
+            sys::close(fd);
+        }
+        result
+    }
+}
+
+/// Rewrites a UNIX socket address so that its path names the host file.
+///
+/// A host path longer than a socket address can hold is reached through
+/// its directory instead: `/proc/self/fd/<dir>/<name>`.
+unsafe fn socket_address(c: &mut Call, addr: usize, len: usize, follow: bool) -> Result<SocketAddress, i32> {
+    let unchanged = SocketAddress { addr, len, dir: None };
     if addr == 0 || len < 3 || user::read::<u16>(addr)? != AF_UNIX {
-        return Ok((addr, len));
+        return Ok(unchanged);
     }
     let work = &mut *c.work;
     let max = (len - 2).min(SUN_PATH_MAX);
@@ -388,20 +410,51 @@ unsafe fn socket_address(c: &mut Call, addr: usize, len: usize, follow: bool) ->
     let path_len = work.bufs.upath[..max].iter().position(|byte| *byte == 0).unwrap_or(max);
     // An empty first byte is the abstract name space, which has no path.
     if path_len == 0 {
-        return Ok((addr, len));
+        return Ok(unchanged);
     }
     if !matches!(resolve_buffered(&mut work.bufs, &mut work.r1, AT_FDCWD, path_len, follow)?, Loc::Host) {
-        return Ok((addr, len));
+        return Ok(unchanged);
     }
-    let host = work.r1.host.as_bytes();
+    let mut dir = None;
+    let mut host = work.r1.host.as_bytes();
     if host.len() >= SUN_PATH_MAX {
-        return Err(ENAMETOOLONG);
+        let slash = host.iter().rposition(|byte| *byte == b'/').ok_or(ENAMETOOLONG)?;
+        let name_at = slash + 1;
+        // Open the directory through a terminated copy of its path.
+        work.bufs.tmp.set(&host[..slash.max(1)])?;
+        let fd = sys::open(work.bufs.tmp.as_ptr(), O_PATH | O_DIRECTORY | O_CLOEXEC, 0)? as i32;
+        work.bufs.tmp.set(b"/proc/self/fd/")?;
+        fs::push_decimal(&mut work.bufs.tmp, fd as u64)?;
+        work.bufs.tmp.push(b"/")?;
+        work.bufs.tmp.push(&host[name_at..])?;
+        dir = Some(fd);
+        host = work.bufs.tmp.as_bytes();
+        if host.len() >= SUN_PATH_MAX {
+            sys::close(fd);
+            return Err(ENAMETOOLONG);
+        }
     }
     let out = &mut work.bufs.buf;
     out[..2].copy_from_slice(&AF_UNIX.to_ne_bytes());
     out[2..2 + host.len()].copy_from_slice(host);
     out[2 + host.len()] = 0;
-    Ok((out.as_ptr() as usize, 2 + host.len() + 1))
+    Ok(SocketAddress { addr: out.as_ptr() as usize, len: 2 + host.len() + 1, dir })
+}
+
+/// Errors that root would not have seen become success when the guest
+/// holds the capability that grants the operation, as under fake root:
+/// the host refuses because the file belongs to another Android user.
+fn as_root(result: Res, capability: u32) -> Res {
+    match result {
+        Err(EPERM) | Err(EACCES) if state::with(|state| state.creds.capable(capability)) => Ok(0),
+        result => result,
+    }
+}
+
+/// Whether an extended attribute name is one only a privileged process may set.
+unsafe fn privileged_xattr(name: usize) -> bool {
+    let mut prefix = [0u8; 9];
+    user::read_bytes(name, &mut prefix).is_ok() && (prefix.starts_with(b"security.") || prefix.starts_with(b"trusted."))
 }
 
 unsafe fn identity(c: &mut Call) -> Res {
@@ -781,14 +834,15 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::LINKAT => link(c),
         nr::RENAMEAT | nr::RENAMEAT2 => rename(c),
+        nr::FCHMOD => as_root(c.forward(), CAP_FOWNER),
         nr::FCHMODAT => {
             let (dirfd, path) = c.at(0, 1, true, false)?;
-            sys!(nr::FCHMODAT, dirfd, path, a[2])
+            as_root(sys!(nr::FCHMODAT, dirfd, path, a[2]), CAP_FOWNER)
         }
         nr::FCHMODAT2 => {
             let flags = a[3] as u64;
             let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
-            sys!(nr::FCHMODAT2, dirfd, path, a[2], a[3])
+            as_root(sys!(nr::FCHMODAT2, dirfd, path, a[2], a[3]), CAP_FOWNER)
         }
         nr::FCHOWNAT => chown_at(c),
         nr::FCHOWN => {
@@ -798,10 +852,11 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::UTIMENSAT => {
             if a[1] == 0 {
-                return c.forward();
+                return as_root(c.forward(), CAP_FOWNER);
             }
-            let (dirfd, path) = c.at(0, 1, a[3] as u64 & AT_SYMLINK_NOFOLLOW == 0, false)?;
-            sys!(nr::UTIMENSAT, dirfd, path, a[2], a[3])
+            let flags = a[3] as u64;
+            let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+            as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], a[3]), CAP_FOWNER)
         }
         nr::TRUNCATE | nr::STATFS => {
             let path = c.path(0, true)?;
@@ -821,11 +876,26 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::CHROOT => chroot(c),
         nr::SETXATTR | nr::GETXATTR | nr::LISTXATTR | nr::REMOVEXATTR => {
             let path = c.path(0, true)?;
-            sys!(c.nr, path, a[1], a[2], a[3], a[4])
+            let result = sys!(c.nr, path, a[1], a[2], a[3], a[4]);
+            if c.nr == nr::SETXATTR && privileged_xattr(a[1]) {
+                return as_root(result, CAP_SYS_ADMIN);
+            }
+            result
         }
         nr::LSETXATTR | nr::LGETXATTR | nr::LLISTXATTR | nr::LREMOVEXATTR => {
             let path = c.path(0, false)?;
-            sys!(c.nr, path, a[1], a[2], a[3], a[4])
+            let result = sys!(c.nr, path, a[1], a[2], a[3], a[4]);
+            if c.nr == nr::LSETXATTR && privileged_xattr(a[1]) {
+                return as_root(result, CAP_SYS_ADMIN);
+            }
+            result
+        }
+        nr::FSETXATTR => {
+            let result = c.forward();
+            if privileged_xattr(a[1]) {
+                return as_root(result, CAP_SYS_ADMIN);
+            }
+            result
         }
         nr::INOTIFY_ADD_WATCH => {
             let work = &mut *c.work;
@@ -838,16 +908,19 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::GETCWD => getcwd(c),
         nr::BIND => {
-            let (addr, len) = socket_address(c, a[1], a[2], false)?;
-            sys!(nr::BIND, a[0], addr, len)
+            let address = socket_address(c, a[1], a[2], false)?;
+            let (addr, len) = (address.addr, address.len);
+            address.done(sys!(nr::BIND, a[0], addr, len))
         }
         nr::CONNECT => {
-            let (addr, len) = socket_address(c, a[1], a[2], true)?;
-            sys::interruptible(nr::CONNECT, [a[0], addr, len, 0, 0, 0])
+            let address = socket_address(c, a[1], a[2], true)?;
+            let (addr, len) = (address.addr, address.len);
+            address.done(sys::interruptible(nr::CONNECT, [a[0], addr, len, 0, 0, 0]))
         }
         nr::SENDTO => {
-            let (addr, len) = socket_address(c, a[4], a[5], true)?;
-            sys::interruptible(nr::SENDTO, [a[0], a[1], a[2], a[3], addr, len])
+            let address = socket_address(c, a[4], a[5], true)?;
+            let (addr, len) = (address.addr, address.len);
+            address.done(sys::interruptible(nr::SENDTO, [a[0], a[1], a[2], a[3], addr, len]))
         }
 
         nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::SETUID

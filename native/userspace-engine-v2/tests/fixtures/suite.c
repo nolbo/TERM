@@ -635,6 +635,30 @@ static void sockets(void) {
     close(server);
     CHECK(unlink("/tmp/ue2.sock") == 0);
 
+    /* A guest path that fits a socket address while its host path does not. */
+    char deep[108] = "/tmp/socket-directory-with-a-rather-long-name";
+    CHECK(mkdir(deep, 0700) == 0);
+    strcat(deep, "/and-another-level-of-it-for-length");
+    CHECK(mkdir(deep, 0700) == 0);
+    strcat(deep, "/s.sock");
+    CHECK(strlen(deep) < sizeof addr.sun_path);
+    strcpy(addr.sun_path, deep);
+    server = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(server >= 0 && bind(server, (struct sockaddr *)&addr, sizeof addr) == 0 && listen(server, 1) == 0);
+    CHECK(stat(deep, &st) == 0 && S_ISSOCK(st.st_mode));
+    int client = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(client >= 0 && connect(client, (struct sockaddr *)&addr, sizeof addr) == 0);
+    peer = accept(server, 0, 0);
+    CHECK(peer >= 0 && write(client, "pong", 4) == 4 && read(peer, text, 4) == 4 && !memcmp(text, "pong", 4));
+    close(client);
+    close(peer);
+    close(server);
+    CHECK(unlink(deep) == 0);
+    *strrchr(deep, '/') = 0;
+    CHECK(rmdir(deep) == 0);
+    *strrchr(deep, '/') = 0;
+    CHECK(rmdir(deep) == 0);
+
     /* The abstract name space has no path to translate. */
     struct sockaddr_un abstract = {.sun_family = AF_UNIX};
     memcpy(abstract.sun_path, "\0ue2-test", 9);

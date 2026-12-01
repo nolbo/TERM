@@ -21,6 +21,7 @@ pub const CAP_SETGID: u32 = 6;
 pub const CAP_SETUID: u32 = 7;
 pub const CAP_LINUX_IMMUTABLE: u32 = 9;
 pub const CAP_MKNOD: u32 = 27;
+pub const CAP_SYS_ADMIN: u32 = 21;
 pub const CAP_MAC_OVERRIDE: u32 = 32;
 pub const CAP_LAST_CAP: u32 = 40;
 

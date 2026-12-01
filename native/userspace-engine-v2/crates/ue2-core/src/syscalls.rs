@@ -66,7 +66,7 @@ syscall_table! {
     4 IO_GETEVENTS A;
     5 SETXATTR E;
     6 LSETXATTR E;
-    7 FSETXATTR A;
+    7 FSETXATTR E;
     8 GETXATTR E;
     9 LGETXATTR E;
     10 FGETXATTR A;
@@ -111,7 +111,7 @@ syscall_table! {
     49 CHDIR E;
     50 FCHDIR E;
     51 CHROOT E;
-    52 FCHMOD A;
+    52 FCHMOD E;
     53 FCHMODAT E;
     54 FCHOWNAT E;
     55 FCHOWN E;
