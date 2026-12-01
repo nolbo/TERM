@@ -157,6 +157,10 @@ ln -sfn "$root" "$work/root-alias"
 ln -sfn /usr "$work/usr-alias"
 check "a rootfs and binds named through links keep guest paths" eval \
     '[ "$(timeout -k 5 20 "$engine" --rootfs "$work/root-alias" --bind "$work/usr-alias:/usr" --bind /proc:/proc --bind /dev:/dev -- /bin/sh -c "cd /tmp && /bin/pwd && readlink /proc/self/cwd && cd /usr/lib && /bin/pwd" 2>&1 | tr "\n" " ")" = "/tmp /tmp /usr/lib " ]'
+# A supervised session starts with default actions and nothing blocked,
+# whatever its starter ignored or blocked (an Android app ignores SIGHUP).
+check "--supervise starts the session with a fresh signal state" eval \
+    '[ "$(bash -c "trap \"\" HUP; exec \"\$0\" --rootfs \"\$1\" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --supervise -- /bin/sh -c \"grep -E \\\"^Sig(Ign|Blk)\\\" /proc/self/status\"" "$engine" "$root" | tr -s "\t\n" "  ")" = "SigBlk: 0000000000000000 SigIgn: 0000000000000000 " ]'
 check "--cwd that cannot be entered starts in /" eval '[ "$(launch --cwd /nowhere -- /bin/pwd 2>/dev/null)" = / ]'
 # Mount points are made for binds whose guest path is missing.
 mkdir -p "$work/bound" "$work/share"

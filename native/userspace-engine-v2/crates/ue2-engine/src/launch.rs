@@ -12,7 +12,7 @@ use crate::loader::Stack;
 use crate::log::{fatal, Arg};
 use crate::pool::{self, Work};
 use crate::state::{self, session};
-use crate::sys::{self, sys};
+use crate::sys::{self, sys, SigAction};
 
 const MFD_CLOEXEC: usize = 1;
 const MFD_ALLOW_SEALING: usize = 2;
@@ -221,6 +221,7 @@ unsafe fn supervise(mode: Supervision) {
     let main = match sys!(nr::CLONE, SIGCHLD, 0, 0, 0, 0) {
         Ok(0) => {
             let _ = sys!(nr::PRCTL, PR_SET_PDEATHSIG, ue2_core::abi::SIGKILL);
+            fresh_signal_state();
             return;
         }
         Ok(pid) => pid as i32,
@@ -267,6 +268,21 @@ unsafe fn supervise(mode: Supervision) {
             _ => {}
         }
     }
+}
+
+/// A session starts as a login would: every signal at its default action
+/// and none blocked. An Android application ignores SIGHUP and blocks
+/// others, and both would pass to every guest process otherwise, so that
+/// closing the terminal could not hang up background jobs.
+fn fresh_signal_state() {
+    const SIGSTOP: u32 = 19;
+    const HOW_SETMASK: usize = 2;
+    let default = SigAction::default();
+    for signal in (1..=64).filter(|signal| *signal != ue2_core::abi::SIGKILL && *signal != SIGSTOP) {
+        let _ = sys::sigaction(signal, Some(&default), None);
+    }
+    let empty: u64 = 0;
+    let _ = sys!(nr::RT_SIGPROCMASK, HOW_SETMASK, &empty as *const u64, 0, 8);
 }
 
 /// Makes the guest path of every bind exist in the root file system, as a
