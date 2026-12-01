@@ -45,6 +45,7 @@
     <string name="runtime_native_setup">즉시 실행</string>
     <string name="runtime_native_description">Android/Bionic 셸 · 추가 권한 없음</string>
     <string name="runtime_rootless_title">Userspace Linux</string>
+    <string name="runtime_rootless_ue2_title">Userspace Linux (ue2)</string>
     <string name="runtime_debian_title">Debian</string>
     <string name="runtime_ubuntu_title">Ubuntu 24.04 LTS</string>
     <string name="runtime_arch_title">Arch Linux ARM</string>
@@ -496,6 +497,12 @@
     <string name="debug_open_setup_summary">초기 설정 완료 상태를 유지하며 시작 화면을 다시 봅니다.</string>
     <string name="settings_debug_title">디버그</string>
     <string name="settings_debug_summary">화면 동작을 테스트하고 빌드·기기 정보를 확인합니다. 디버그 APK에서만 제공됩니다.</string>
+    <string name="settings_labs_title">실험실</string>
+    <string name="settings_labs_summary">개발 중인 기능을 미리 사용합니다.</string>
+    <string name="settings_labs_description">실험 중인 기능입니다. 예고 없이 바뀌거나 제거될 수 있습니다.</string>
+    <string name="labs_ue2_engine">ue2 엔진 사용</string>
+    <string name="labs_ue2_engine_support">실행환경을 만들 때 실행 방식에 Userspace Linux (ue2)를 추가합니다. 백업을 지원하지 않으며 하드 링크를 허용하는 저장소가 필요합니다.</string>
+    <string name="labs_ue2_engine_not_included">이 앱 빌드에는 ue2 엔진이 없어 Userspace Linux (ue2)를 선택할 수 없습니다.</string>
     <string name="debug_ui_section">화면 테스트</string>
     <string name="debug_recreate_activity">디버그 화면 재생성</string>
     <string name="debug_recreate_activity_summary">현재 화면을 다시 만들어 스크롤 위치 복원을 확인합니다.</string>

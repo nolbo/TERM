@@ -255,8 +255,9 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 - **P0 미수행.** enforcing SELinux, zygote 상속 필터, 앱 UID, 16 KiB page, 실제 휴대폰에서
   확인한 것이 없다. 상속 필터가 엔진 호출을 막으면 그 호출은 `ENOSYS`가 된다(재귀 방지).
-- **제품 연결은 opt-in이다.** `engine = "ue2"`로 만든 Environment만 ue2로 실행한다(§9). 기본
-  APK와 기존 Environment는 PRoot 그대로다. 기기 검증은 redroid(SELinux 비활성)에서만 했다.
+- **제품 연결은 opt-in이다.** `engine = "ue2"`로 만든 Environment만 ue2로 실행한다(§9). 모든 APK에
+  엔진이 들어가지만, 새 Environment는 사용자가 실험실에서 켠 뒤 "Userspace Linux (ue2)"를 고를 때만
+  ue2로 만들어진다. 기존 Environment는 PRoot 그대로다. 기기 검증은 redroid(SELinux 비활성)에서만 했다.
 - **`ps`의 기본 선택이 비어 보인다.** `/proc/<pid>/status`의 Uid는 실제 앱 UID인데 guest는 자신을
   root로 보므로, euid로 거르는 `ps`·`ps -u root`는 아무것도 보이지 않는다(`ps -e`, `ps -t`는 정상).
   같은 rootfs에서 제품 PRoot도 같은 값(실제 UID)을 보여 PRoot와 같은 동작이다.
@@ -274,7 +275,7 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 ## 7. 다음 단계
 
-1. 제품 연결 나머지(M5 2단계): 실기기에서 플래그 APK 검증(P0와 함께), 구 앱이 열지 않게 하는
+1. 제품 연결 나머지(M5 2단계): 실기기에서 실험실 ue2 검증(P0와 함께), 구 앱이 열지 않게 하는
    별도 저장 표지와 형식 버전, 설치 경로의 hardlink stub 작성과 link store, 백업 레코드, 기본
    Environment(legacy 저장소)의 ue2 선택. 1단계 연결은 §9.
 2. P0 probe APK. enforcing 실기기가 필요하다.
@@ -293,15 +294,17 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 ## 9. 제품 연결 현황
 
-2026-12-01, M5 1단계. 기본 APK와 기존 Environment의 동작은 바뀌지 않는다. ue2는 Environment별
-opt-in이며 P0 전까지는 로컬·플래그 빌드 전용이다. 사용자용 문서는
+2026-12-01, M5 1단계. 기존 Environment의 동작은 바뀌지 않는다. 모든 빌드가 검토된 엔진을 포함하고,
+ue2는 Environment별 opt-in이며 P0 전까지는 실험실(설정 → 실험실 → ue2 엔진 사용, 기본 꺼짐)에서
+켠 사용자만 새 Environment에 고를 수 있다. 사용자용 문서는
 [RUNTIMES.md](RUNTIMES.md#userspace-engine-v2-opt-in)에 있다.
 
 | 영역 | 연결 | 위치 |
 | --- | --- | --- |
-| 빌드 | `rootlessEngineV2Payload`(절대 경로)가 있을 때만 `ue2`를 `lib/arm64-v8a/libue2.so`로 넣는다(Sync이므로 속성을 빼면 사라짐). 저장소에 고정한 SHA-256(`android-runtime/rootless-engine-v2.sha256`)과 ARM64 ET_DYN, `PT_INTERP` 없음, LOAD 16 KiB 정렬을 검사한다. `keepDebugSymbols`로 바이트를 보존한다 | `android-runtime/build.gradle`, `android-app/build.gradle` |
-| BuildConfig | `ROOTLESS_ENGINE_V2`, `ROOTLESS_ENGINE_V2_SHA256`, `ROOTLESS_ENGINE_V2_DEFAULT`(`rootlessEngineV2Default=true`, payload 필요) | 같은 곳 |
-| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱이 새로 만드는 Rootless Environment는 `ROOTLESS_ENGINE_V2_DEFAULT`일 때만 `ue2`를 기록한다. 이전·복원·legacy 저장소는 PRoot이며, 첫 실행에 만들어지는 기본 `env-Debian`/`env-Ubuntu`/`env-Arch`도 legacy 저장소라 PRoot다(새 프로필의 "새 실행 환경"만 ue2) | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `ProfileEditActivity`, `SessionProfiles` |
+| 빌드 | 저장소에 커밋한 검토된 payload(`android-runtime/src/main/rootless/ue2/ue2`, `ue2-runtime.json`)를 항상 `lib/arm64-v8a/libue2.so`로 넣는다. `rootlessEngineV2Payload`(절대 경로)는 다른 디렉터리로 바꿀 때만 쓴다. 어느 쪽이든 저장소에 고정한 SHA-256(`android-runtime/rootless-engine-v2.sha256`)과 ARM64 ET_DYN, `PT_INTERP` 없음, LOAD 16 KiB 정렬을 검사한다. `keepDebugSymbols`로 바이트를 보존하고 `.gitattributes`에서 binary로 지정한다 | `android-runtime/build.gradle`, `android-app/build.gradle`, `.gitattributes` |
+| BuildConfig | `ROOTLESS_ENGINE_V2`(항상 true), `ROOTLESS_ENGINE_V2_SHA256`. 빌드 기본 엔진 속성(`rootlessEngineV2Default`)과 `ROOTLESS_ENGINE_V2_DEFAULT`, `RootlessEngine.forNewEnvironment`는 제거했다 | 같은 곳 |
+| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱은 실험실의 "ue2 엔진 사용"(앱 설정 `labs-ue2-engine`, 기본 꺼짐)을 켜고 빌드에 엔진이 있을 때 새 Environment의 실행 방식에 "Userspace Linux (ue2)"를 "Userspace Linux" 바로 뒤에 보이고, 이를 고른 프로필 편집의 "새 실행환경"만 `ue2`로 기록한다. 실험실을 끄면 선택지가 사라지지만 이미 고른 저장 전 초안은 사용자가 바꿀 때까지 유지한다. 이전·복원·legacy 저장소와 첫 실행의 기본 `env-Debian`/`env-Ubuntu`/`env-Arch`는 PRoot다 | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `NewEnvironmentRuntime`, `LabsSettings`, `ProfileEditActivity` |
+| 표시 | ue2 Environment의 실행 방식은 실행환경 목록·상세, 프로필 편집, 새 세션 프로필 목록에서 "Userspace Linux (ue2)"로 표시한다 | `ui/RuntimeLabels.kt` |
 | 엔진 모델 | `RootlessEngine { Proot(proot, loader), Ue2(executable) }`를 backend·설치 명령·세션 controller·launch spec에 전달한다. ue2가 없는 빌드의 ue2 Environment는 설치 불가·설정 필요로 보고하며 PRoot로 대체하지 않는다. legacy backend는 engine이 없는 Environment만 받는다 | `RootlessDebianBackend`, `RootlessEnvironmentSetup`, `RootlessSessionController`, `VmRuntimeService` |
 | launch | 공통 계획(bind 순서, 게스트 cwd, `env -i` 꼬리)을 엔진별로 렌더링한다. PRoot 출력은 바이트 단위로 같다. ue2: `--rootfs`, `--bind`/`--share`(공유 폴더·`/sdcard`), `--cwd`, `--supervise`, `--`. 유지보수 명령은 index 1의 `--kill-on-exit`. PRoot 가속·NSS cache·`nscd`·`PROOT_*` 없음 | `buildRootlessLaunchSpec`, `ue2BindOptions` |
 | 사전 조건 | `NATIVE` 저장 형식만, 정규화된 절대 경로, 게스트 경로에 `:` 없음, bind+share 32개 이하, PRoot 실험 옵션 거부. 모두 명시적 오류이며 잘라내지 않는다 | 같은 곳 |
@@ -310,20 +313,20 @@ opt-in이며 P0 전까지는 로컬·플래그 빌드 전용이다. 사용자용
 | 백업 | ue2 Environment 거부 | `requireBackupSupported` |
 | 진단 | 엔진 상세에 "Userspace 엔진 v2(ue2)" 행: 포함 여부, 실행 가능 여부, 고정 SHA-256 | `RootlessEngineInfo`, `DiagnosticsScreens` |
 
-플래그 APK 만들기:
+엔진을 갱신하고 APK를 확인하기:
 
 ```sh
-python3 tools/rootless/prepare-engine-v2.py --output /abs/ue2-payload
-# 출력의 SHA-256이 android-runtime/rootless-engine-v2.sha256과 같아야 한다(다르면 pin 갱신)
-./gradlew :android-app:assembleDebug -ProotlessEngineV2Payload=/abs/ue2-payload \
-    [-ProotlessEngineV2Default=true]
+python3 tools/rootless/prepare-engine-v2.py --output android-runtime/src/main/rootless/ue2
+# ue2-runtime.json의 sha256을 android-runtime/rootless-engine-v2.sha256에 쓴다(검토 후 함께 커밋)
+./gradlew :android-app:assembleDebug
 python3 tools/rootless/prepare-engine-v2.py --verify-apk android-app/build/outputs/apk/debug/android-app-debug.apk \
-    --description /abs/ue2-payload/ue2-runtime.json
+    --description android-runtime/src/main/rootless/ue2/ue2-runtime.json
 ```
 
-`rootlessEngineV2Default=true`가 없으면 ue2는 APK에 들어가지만 새 Environment도 PRoot로 만든다.
+다른 payload로 시험할 때만 `-ProotlessEngineV2Payload=/abs/dir`를 준다. 엔진이 APK에 들어가도 새
+Environment는 실험실에서 고른 경우가 아니면 PRoot로 만든다.
 
-검증: `:android-runtime:testDebugUnitTest`를 속성 없이·있게 각각 통과했다(`RootlessUe2LaunchSpecTest`,
+검증(1단계 당시, 속성으로 넣던 시기): `:android-runtime:testDebugUnitTest`를 속성 없이·있게 각각 통과했다(`RootlessUe2LaunchSpecTest`,
 `EnvironmentEngineTest`, ue2 설치 명령, 허용 목록, 진단 JSON 포함). `:android-app:assembleDebug`도
 두 구성 모두 성공했고, 플래그 APK의 `libue2.so` SHA-256이 pin과 같다.
 
@@ -348,10 +351,14 @@ Debian을 새로 설치해 비교했다(각 1회, 내려받기 포함, Install �
 
 | 항목 | 가속 PRoot(기본 `env-Debian`) | ue2(`env-Debian (3)`) |
 | --- | --- | --- |
-| 앱 경로 설치 시간 | 127 s | 80 s |
+| 앱 경로 설치 시간(첫 비교) | 127 s | 80 s |
+| 앱 경로 설치 시간(반복, 번갈아 3회씩: 새 프로필의 "새 실행환경", 같은 출하 구성 APK에서 ue2 기본값만 다름) | 127, 134, 126 s → 중앙값 127 s | 79, 79, 85 s → 중앙값 79 s |
 | 대화형 세션 PSS | tracer 1,022 kB + bash 4,560 kB + NSS 캐시 PRoot 1,083 kB = 6.67 MB | supervisor 216 kB + bash 5,920 kB = 6.14 MB |
 
-ue2의 bash는 엔진이 프로세스 안에 있어 더 무겁지만 tracer와 NSS 캐시 프로세스가 없다. 프로세스가
+bash PSS 차이(5.9 대 4.6 MB)의 대부분은 엔진 비용이 아니라 공유 계산이다. PRoot 실행환경에서는 libc·locale 파일을
+다른 프로세스와 나눠 써 PSS가 절반으로 잡히고, 새 ue2 실행환경에서는 bash 혼자 써 전부 잡힌다. smaps로 나눈 엔진 자체의
+프로세스당 비용은 `libue2.so` 244 kB RSS(프로세스 간 공유되는 코드, 이 bash의 PSS 134 kB)와 엔진 익명 메모리 약 128 kB이며,
+PRoot는 대신 세션마다 tracer(약 1 MB)와 실행환경마다 NSS 캐시 프로세스(약 1 MB)를 둔다. 프로세스가
 많은 세션의 비교는 §4.2다.
 
 redroid는 enforcing SELinux도, zygote의 seccomp 필터도 없으므로 P0를 대신하지 않는다.
@@ -368,4 +375,5 @@ redroid는 enforcing SELinux도, zygote의 seccomp 필터도 없으므로 P0를 
   전달된다(`tests/run.sh`의 연속 신호 검사).
   `--supervise`는 모든 자손을 기다리므로 `nohup` daemon이 남은 세션은 2초 뒤 끝나며, 그때
   supervisor의 자손 전체를 죽인 뒤 supervisor를 죽인다(PRoot의 exit-kill과 같은 결과, §9.1).
-- **CI.** CI는 ue2 payload를 만들거나 넣지 않는다.
+- **CI.** CI는 ue2를 소스에서 빌드하지 않는다. 저장소에 커밋한 검토된 payload(pin 검증)를 모든
+  빌드가 그대로 넣는다.

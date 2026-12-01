@@ -473,7 +473,7 @@ Environment의 엔진을 바꾸지 않는다. 실행 실패 후 같은 명령을
 재실행하지 않는다. 백업 형식은 표식·xattr·stub·object를 의미 단위(소유권, mode,
 link 그룹)로 기록하는 새 레코드를 추가하고, 이를 모르는 reader는 명시적으로 거부한다.
 
-**제품 연결 지점**은 기존 경계에 한정한다. UI와 터미널 renderer는 엔진 종류를 알 필요가 없다.
+**제품 연결 지점**은 기존 경계에 한정한다. 터미널 renderer와 세션 UI는 엔진 종류를 알 필요가 없다. 앱 UI는 실험실 스위치로 새 Environment의 "Userspace Linux (ue2)" 선택지를 드러내고 그 런타임 이름만 표시한다.
 (2026-12-01 구현에 맞춰 갱신. 연결 현황은 [구현 현황 §9](USERSPACE_ENGINE_V2_IMPLEMENTATION.md#9-제품-연결-현황).)
 
 - `NativeExecutableLoader`: 고정 APK 실행 이름 `ue2` 하나를 추가한다. 별도 v2 loader는 없다.

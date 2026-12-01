@@ -88,7 +88,7 @@ internal fun ToolbarSessionsTool(
     colors: TerminalChromeColors = LocalToolbarColors.current,
     onReorder: (List<String>) -> Unit = {},
     expansionProgress: Float? = null,
-    profileEnvironmentNames: Map<EnvironmentId, String> = emptyMap(),
+    profileEnvironments: Map<EnvironmentId, dev.terminal.runtime.session.Environment> = emptyMap(),
     profileInstallationStatuses: Map<EnvironmentId, ProfileInstallationStatus> = emptyMap(),
     headerTabScroll: ScrollState = rememberScrollState(),
     workspaceState: dev.terminal.runtime.workspace.WorkspaceRegistry.State = dev.terminal.runtime.workspace.WorkspaceRegistry.State(),
@@ -186,7 +186,7 @@ internal fun ToolbarSessionsTool(
                                     leadingContent = {
                                         ProfilePickerIcon(profile, profileInstallationStatuses, tint = colors.accent)
                                     }, supportingContent = {
-                                        ProfileSupportingContent(profile, profileEnvironmentNames)
+                                        ProfileSupportingContent(profile, profileEnvironments)
                                     }, verticalAlignment = Alignment.CenterVertically,
                                     shapes = terminalListItemShapes(),
                                     colors = ListItemDefaults.colors(containerColor = Color.Transparent,

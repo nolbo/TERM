@@ -54,13 +54,33 @@ class EnvironmentEngineTest {
         assertNotEquals(pRoot.runtimeMetadata, pRoot.runtimeMetadata.copy(engine = RootlessEngine.UE2))
     }
 
-    @Test fun newEnvironmentsFollowTheBuildDefaultAndOnlyForRootless() {
-        val expected = if (dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2_DEFAULT) RootlessEngine.UE2 else null
-        assertEquals(expected, RootlessEngine.forNewEnvironment(SessionRuntime.ROOTLESS))
-        assertEquals(expected, RootlessEngine.forNewEnvironment(SessionRuntime.ROOTLESS_ARCH))
-        assertNull(RootlessEngine.forNewEnvironment(SessionRuntime.NATIVE))
-        assertNull(RootlessEngine.forNewEnvironment(SessionRuntime.AVF))
-        assertTrue(!dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2_DEFAULT || dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2)
+    @Test fun newEnvironmentsArePRootUnlessUe2IsChosenExplicitly() {
+        // No build-time default: only an explicit engine (the Labs-revealed choice) records ue2.
+        for (runtime in SessionRuntime.entries) assertNull(Environment.create(runtime, "Default").runtimeMetadata.engine)
+        assertEquals(RootlessEngine.UE2, Environment.create(SessionRuntime.ROOTLESS, "Chosen",
+            rootlessEngine = RootlessEngine.UE2).runtimeMetadata.engine)
+    }
+
+    @Test fun everyBuildShipsTheEnginePinnedInTheRepository() {
+        // The committed payload is the default source, so BuildConfig reports ue2 without any Gradle property.
+        assertTrue(dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2)
+        fun repositoryFile(path: String) = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+            .map { java.io.File(it, "android-runtime/$path") }.firstOrNull { it.exists() }
+            ?: java.io.File(path).absoluteFile
+        val pin = repositoryFile("rootless-engine-v2.sha256").readText().trim()
+        assertEquals(pin, dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2_SHA256)
+        // Hash the committed payload itself: BuildConfig is derived from the pin, so only this catches a
+        // missing, replaced or non-executable binary at unit-test time.
+        val payload = repositoryFile("src/main/rootless/ue2/ue2")
+        assertTrue("committed ue2 payload is missing: $payload", payload.isFile)
+        assertTrue("committed ue2 payload lost its executable bit", payload.canExecute())
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(payload.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        assertEquals(pin, digest)
+        // Maintainers copy the pin from the manifest written next to the payload.
+        val manifest = JSONObject(repositoryFile("src/main/rootless/ue2/ue2-runtime.json").readText())
+        assertEquals(pin, manifest.getString("sha256"))
+        assertEquals(payload.length(), manifest.getLong("size"))
     }
 
     @Test fun ue2EnvironmentsAreRefusedForBackupWhilePRootStaysAllowed() {

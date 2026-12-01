@@ -33,7 +33,7 @@ class SettingsSearchTest {
     @Test fun avfCategoriesAndNestedSearchResultsRequirePrivileges() {
         val unprivileged = visibleSettingsSearchEntries(false)
         assertFalse(unprivileged.any { it.target.screen == "avf" })
-        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "terminal", "rootless", "diagnostics", "updates", "about"),
+        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "terminal", "rootless", "labs", "diagnostics", "updates", "about"),
             unprivileged.filter { it.path.isEmpty() }.map { it.target.screen })
         assertEquals(settingsSearchEntries, visibleSettingsSearchEntries(true))
         assertTrue(visibleSettingsSearchEntries(true).any { it.target.screen == "avf" && it.path.isNotEmpty() })
@@ -84,7 +84,7 @@ class SettingsSearchTest {
     }
 
     @Test fun homeIncludesEnvironmentsAndResultKeysAreUnique() {
-        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "terminal", "rootless", "avf", "diagnostics", "updates", "about"),
+        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "terminal", "rootless", "avf", "labs", "diagnostics", "updates", "about"),
             settingsSearchEntries.filter { it.path.isEmpty() }.map { it.target.screen })
         val keys = settingsSearchEntries.map { it.target.screen to it.title }
         assertEquals(keys.size, keys.toSet().size)
@@ -100,6 +100,18 @@ class SettingsSearchTest {
         assertEquals(listOf(R.string.settings_avf_title, R.string.section_execution), services.path)
         assertFalse(settingsSearchEntries.any { it.target.screen == "local-services" })
         assertFalse(visibleSettingsSearchEntries(false).any { it.title == R.string.local_services_title })
+    }
+
+    @Test fun labsIsACategoryAndItsUe2SwitchOnlyOpensTheUserspaceLinuxSection() {
+        val labs = settingsSearchEntries.filter { it.target.screen == "labs" }
+        assertEquals(listOf(R.string.settings_labs_title, R.string.labs_ue2_engine), labs.map { it.title })
+        assertTrue(labs.all { it.icon == R.drawable.ic_material_symbol_science_24 })
+        assertEquals(SettingsSearchTarget("labs"), labs.first().target)
+        val engine = labs.last()
+        assertEquals(SettingsSearchTarget("labs", 1), engine.target)
+        assertEquals(listOf(R.string.settings_labs_title, R.string.settings_userspace_title), engine.path)
+        assertEquals(R.string.labs_ue2_engine_support, engine.summary)
+        assertEquals(labs, visibleSettingsSearchEntries(false).filter { it.target.screen == "labs" })
     }
 
     @Test fun backupsAreNestedUnderEnvironmentsAndImportOpensASeparateFileFlow() {

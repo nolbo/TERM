@@ -206,7 +206,7 @@ class MainActivity : TerminalActivity() {
     private val avfFocusHandoffs = mutableSetOf<String>()
     private var sessionTabOrder = emptyList<String>()
     private var profiles by mutableStateOf(emptyList<dev.terminal.runtime.session.SessionProfile>())
-    private var profileEnvironmentNames by mutableStateOf(emptyMap<dev.terminal.runtime.session.EnvironmentId, String>())
+    private var profileEnvironments by mutableStateOf(emptyMap<dev.terminal.runtime.session.EnvironmentId, dev.terminal.runtime.session.Environment>())
     private var profileInstallationStatuses by mutableStateOf(emptyMap<dev.terminal.runtime.session.EnvironmentId, ProfileInstallationStatus>())
     private var profileLaunchToCheck by mutableStateOf<dev.terminal.runtime.session.SessionLaunchSpec?>(null)
     private var profileLaunchCheckRevision by mutableStateOf(0L)
@@ -918,7 +918,7 @@ class MainActivity : TerminalActivity() {
                                         toolbarSheetMode = ToolbarSheetMode.Hidden
                                         addProfile()
                                     },
-                                    profileEnvironmentNames = profileEnvironmentNames,
+                                    profileEnvironments = profileEnvironments,
                                     profileInstallationStatuses = profileInstallationStatuses,
                                     profilePickerVisible = sessionProfilePickerVisible,
                                     onSelect = { id ->
@@ -1531,7 +1531,7 @@ class MainActivity : TerminalActivity() {
     private fun refreshProfiles() {
         val store = SessionProfiles(this)
         profiles = store.all()
-        profileEnvironmentNames = store.environments().associate { it.id to it.name }
+        profileEnvironments = store.environments().associateBy { it.id }
     }
 
     private fun refreshRuntimeChoicesForNewSession(): Boolean {

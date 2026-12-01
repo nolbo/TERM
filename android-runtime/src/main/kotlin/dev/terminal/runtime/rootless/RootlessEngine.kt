@@ -1,6 +1,5 @@
 package dev.terminal.runtime.rootless
 
-import dev.terminal.runtime.session.SessionRuntime
 import java.io.File
 
 /**
@@ -32,14 +31,5 @@ sealed interface RootlessEngine {
             "이 실행환경은 Userspace 엔진 v2(ue2)로 만들어졌습니다. ue2가 포함된 앱 빌드에서만 열 수 있습니다"
 
         fun isKnown(engine: String?): Boolean = engine == null || engine == UE2
-
-        /**
-         * The engine recorded for an Environment the app creates fresh. Migrated, restored and
-         * legacy storages never come through here and stay on PRoot.
-         */
-        fun forNewEnvironment(runtime: SessionRuntime): String? =
-            if (dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2_DEFAULT && runtime in ROOTLESS_RUNTIMES) UE2 else null
-
-        private val ROOTLESS_RUNTIMES = setOf(SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH)
     }
 }

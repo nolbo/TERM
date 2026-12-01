@@ -70,6 +70,7 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     entry("terminal", R.string.settings_terminal_title, R.string.settings_terminal_summary, icon = R.drawable.ic_material_symbol_terminal_24)
     entry("rootless", R.string.settings_userspace_title, R.string.settings_rootless_summary, icon = R.drawable.ic_runtime_rootless_group)
     entry("avf", R.string.settings_avf_title, R.string.settings_avf_summary, icon = R.drawable.ic_material_symbol_memory_24)
+    entry("labs", R.string.settings_labs_title, R.string.settings_labs_summary, icon = R.drawable.ic_material_symbol_science_24)
     entry("diagnostics", R.string.settings_diagnostics_title, R.string.settings_diagnostics_summary, icon = R.drawable.ic_material_symbol_search_24)
     entry("updates", R.string.app_updates, R.string.update_settings_summary, icon = R.drawable.ic_material_symbol_download_24)
     entry("about", R.string.app_info, R.string.app_info_summary, icon = R.drawable.ic_app_info_24)
@@ -136,6 +137,8 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
         R.string.userspace_faststat, R.string.userspace_abi, R.string.userspace_storage_links, R.string.userspace_engine_v2))
         entry("diagnostics-userspace", title, path = diagnostics + R.string.userspace_diagnostics_title)
     val userspace = listOf(R.string.settings_userspace_title)
+    entry("labs", R.string.labs_ue2_engine, R.string.labs_ue2_engine_support,
+        listOf(R.string.settings_labs_title, R.string.settings_userspace_title), section = 1, icon = R.drawable.ic_material_symbol_science_24)
     entry("rootless-dns", R.string.userspace_dns, R.string.userspace_dns_support, userspace + R.string.userspace_network)
     entry("toolbar", R.string.toolbar_enabled, R.string.toolbar_enabled_summary, terminal + R.string.toolbar_settings)
     entry("hotkeys", R.string.hotkey_columns, null, hotkeys)

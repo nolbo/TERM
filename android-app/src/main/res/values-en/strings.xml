@@ -47,7 +47,7 @@
     <string name="setup_rootless_description">Use distributions such as Debian or Ubuntu and their package managers. No root access required.</string>
     <string name="setup_avf_description">Run a real Linux kernel in a virtual machine. Requires a supported device and privileged setup.</string>
     <string name="runtime_native_title">Android Native</string><string name="runtime_native_setup">Start immediately</string><string name="runtime_native_description">Android/Bionic shell · no additional permissions</string>
-    <string name="runtime_rootless_title">Userspace Linux</string><string name="runtime_debian_title">Debian</string><string name="runtime_ubuntu_title">Ubuntu 24.04 LTS</string><string name="runtime_arch_title">Arch Linux ARM</string><string name="runtime_arch_description">PRoot/glibc with pacman · rolling release · no additional permissions</string><string name="runtime_rootless_setup">Install when needed</string><string name="runtime_rootless_description">PRoot/glibc · package manager per distribution · no additional permissions</string>
+    <string name="runtime_rootless_title">Userspace Linux</string><string name="runtime_rootless_ue2_title">Userspace Linux (ue2)</string><string name="runtime_debian_title">Debian</string><string name="runtime_ubuntu_title">Ubuntu 24.04 LTS</string><string name="runtime_arch_title">Arch Linux ARM</string><string name="runtime_arch_description">PRoot/glibc with pacman · rolling release · no additional permissions</string><string name="runtime_rootless_setup">Install when needed</string><string name="runtime_rootless_description">PRoot/glibc · package manager per distribution · no additional permissions</string>
     <string name="runtime_avf_title">AVF Linux</string><string name="runtime_avf_setup">Supported devices only</string><string name="runtime_avf_description">Real Linux kernel · requires a supported device and privileged product setup</string>
     <string name="start_terminal">Start terminal</string>
     <string name="new_session">New session</string><string name="select_runtime">Select execution environment</string><string name="empty_terminal_title">No open sessions</string><string name="empty_terminal_message">The runtime is standing by. Start a new session in the execution environment you want.</string><string name="settings">Settings</string>
@@ -206,6 +206,12 @@
     <string name="debug_open_setup_summary">Preview the welcome screen while keeping setup completion unchanged.</string>
     <string name="settings_debug_title">Debug</string>
     <string name="settings_debug_summary">Test screen behavior and inspect build and device information. Available only in debug APKs.</string>
+    <string name="settings_labs_title">Labs</string>
+    <string name="settings_labs_summary">Try features that are still in development.</string>
+    <string name="settings_labs_description">These features are experimental and may change or be removed without notice.</string>
+    <string name="labs_ue2_engine">Use the ue2 engine</string>
+    <string name="labs_ue2_engine_support">Adds Userspace Linux (ue2) to the runtimes when you create an execution environment. Backup isn\'t supported, and storage must allow hard links.</string>
+    <string name="labs_ue2_engine_not_included">This app build doesn\'t include the ue2 engine, so Userspace Linux (ue2) can\'t be chosen.</string>
     <string name="debug_ui_section">Screen tests</string>
     <string name="debug_recreate_activity">Recreate debug screen</string>
     <string name="debug_recreate_activity_summary">Recreate this screen to check scroll position restoration.</string>

@@ -380,7 +380,7 @@ private fun RuntimeChoiceIcon(choice: RuntimeChoiceUi) {
 fun NewSessionSheet(profiles: List<dev.terminal.runtime.session.SessionProfile>,
     onSelectProfile: (dev.terminal.runtime.session.SessionProfile) -> Unit,
     onAddProfile: () -> Unit, onDismiss: () -> Unit,
-    environmentNames: Map<dev.terminal.runtime.session.EnvironmentId, String> = emptyMap(),
+    environments: Map<dev.terminal.runtime.session.EnvironmentId, dev.terminal.runtime.session.Environment> = emptyMap(),
     installationStatuses: Map<dev.terminal.runtime.session.EnvironmentId, ProfileInstallationStatus> = emptyMap(),
     workspace: dev.terminal.runtime.workspace.Workspace? = null,
     onSelectWorkspaceLaunch: (dev.terminal.runtime.workspace.WorkspaceLaunch) -> Unit = {}) {
@@ -413,7 +413,7 @@ fun NewSessionSheet(profiles: List<dev.terminal.runtime.session.SessionProfile>,
                     },
                     shapes = terminalListItemShapes(),
                     leadingContent = { ProfilePickerIcon(profile, installationStatuses, tint = TerminalStatusBlue) },
-                    supportingContent = { ProfileSupportingContent(profile, environmentNames) },
+                    supportingContent = { ProfileSupportingContent(profile, environments) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(profile.name) }
@@ -722,7 +722,7 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
             } else if (query.isBlank()) {
                 val groups = listOf(listOf("environments", "profiles", "workspaces"),
                     listOf("shared-folders"), listOf("language", "terminal"),
-                    listOf("rootless", "avf"), listOf("diagnostics", "updates", "about"), listOf("debug"))
+                    listOf("rootless", "avf"), listOf("labs"), listOf("diagnostics", "updates", "about"), listOf("debug"))
                     .map { screens -> visibleRows.filter { it.entry.target.screen in screens } }
                     .filter { it.isNotEmpty() }
                 items(groups, key = { "group:${it.first().entry.target.screen}" }) { group ->

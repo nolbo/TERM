@@ -13,21 +13,17 @@ def workloadRootless = workloadSetting == 'true'
 if (workloadRootless && (!acceleratedRootless || !stdioRootless)) {
     throw new GradleException('rootlessWorkloadPayload requires rootlessAcceleratedPayload and rootlessStdioBuffer=true')
 }
-// Userspace engine v2 (ue2) is opt-in: without this property the APK and BuildConfig are unchanged.
-def engineV2Payload = providers.gradleProperty('rootlessEngineV2Payload').orNull
-if (engineV2Payload != null && !new File(engineV2Payload).isAbsolute()) {
+// Userspace engine v2 (ue2) ships in every build from the reviewed, committed payload; the
+// property substitutes another directory (absolute path). Either way the pin and ELF checks run.
+// New Environments use it only when the user picks "Userspace Linux (ue2)", revealed in Labs.
+def engineV2PayloadProperty = providers.gradleProperty('rootlessEngineV2Payload').orNull
+if (engineV2PayloadProperty != null && !new File(engineV2PayloadProperty).isAbsolute()) {
     throw new GradleException('rootlessEngineV2Payload must be an absolute directory containing ue2')
 }
-def engineV2DefaultSetting = providers.gradleProperty('rootlessEngineV2Default').getOrElse('false')
-if (!(engineV2DefaultSetting in ['true', 'false'])) throw new GradleException('rootlessEngineV2Default must be true or false')
-def engineV2Default = engineV2DefaultSetting == 'true'
-if (engineV2Default && !engineV2Payload) throw new GradleException('rootlessEngineV2Default requires rootlessEngineV2Payload')
+def engineV2Payload = engineV2PayloadProperty ?: file('src/main/rootless/ue2').absolutePath
 def engineV2PinFile = file('rootless-engine-v2.sha256')
-def engineV2Sha256 = ''
-if (engineV2Payload) {
-    engineV2Sha256 = engineV2PinFile.text.trim()
-    if (!(engineV2Sha256 ==~ /[0-9a-f]{64}/)) throw new GradleException("Invalid ue2 SHA-256 pin in ${engineV2PinFile}")
-}
+def engineV2Sha256 = engineV2PinFile.text.trim()
+if (!(engineV2Sha256 ==~ /[0-9a-f]{64}/)) throw new GradleException("Invalid ue2 SHA-256 pin in ${engineV2PinFile}")
 def rootlessPayloadSource = acceleratedRootless ? layout.projectDirectory.dir(acceleratedRootless) : layout.projectDirectory.dir('src/main/rootless/arm64-v8a')
 def generatedRootlessJniDirectory = layout.buildDirectory.dir('generated/rootlessJniLibs')
 def iphoneBuildDirectory = layout.buildDirectory.dir('iphone-native')
@@ -96,8 +92,7 @@ tasks.register('stageRootlessExecutables', Sync) {
     from(rootlessPayloadSource.file('proot')) { rename { 'libproot.so' } }
     from(rootlessPayloadSource.file('proot-loader')) { rename { 'libproot-loader.so' } }
     if (acceleratedRootless) from(rootlessPayloadSource.file('libproot-faststat.so'))
-    // Sync: libue2.so disappears again as soon as the property is unset.
-    if (engineV2Payload) from(new File(engineV2Payload, 'ue2')) { rename { 'libue2.so' } }
+    from(new File(engineV2Payload, 'ue2')) { rename { 'libue2.so' } }
 }
 
 tasks.register('verifyRootlessExecutables') {
@@ -152,13 +147,9 @@ tasks.register('verifyRootlessExecutables') {
 // Same ELF requirements as the PRoot payload, plus a static PIE without an interpreter,
 // and the digest pinned in the repository (not the payload's own description).
 tasks.register('verifyRootlessEngineV2') {
-    inputs.property('engineV2', engineV2Payload != null)
-    if (engineV2Payload) {
-        inputs.file(new File(engineV2Payload, 'ue2'))
-        inputs.file(engineV2PinFile)
-    }
+    inputs.file(new File(engineV2Payload, 'ue2'))
+    inputs.file(engineV2PinFile)
     doLast {
-        if (!engineV2Payload) return
         def payload = new File(engineV2Payload, 'ue2')
         if (!payload.isFile()) throw new GradleException("Missing Userspace engine v2 payload: ${payload}")
         def bytes = payload.bytes
@@ -192,9 +183,8 @@ android {
         buildConfigField "boolean", "ROOTLESS_ACCELERATION", acceleratedRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_STDIO_BUFFER", stdioRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_WORKLOAD_ACCELERATION", workloadRootless ? "true" : "false"
-        buildConfigField "boolean", "ROOTLESS_ENGINE_V2", engineV2Payload ? "true" : "false"
+        buildConfigField "boolean", "ROOTLESS_ENGINE_V2", "true"
         buildConfigField "String", "ROOTLESS_ENGINE_V2_SHA256", "\"${engineV2Sha256}\""
-        buildConfigField "boolean", "ROOTLESS_ENGINE_V2_DEFAULT", engineV2Default ? "true" : "false"
         minSdk project.properties.minSdkVersion.toInteger()
         targetSdk project.properties.targetSdkVersion.toInteger()
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'

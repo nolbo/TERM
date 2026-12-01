@@ -232,6 +232,7 @@ class SettingsDetailActivity : TerminalActivity() {
                 APPEARANCE -> R.string.settings_appearance_title
                 AVF -> R.string.settings_avf_title
                 AVF_IMAGE -> R.string.avf_image_section
+                LABS -> R.string.settings_labs_title
                 else -> R.string.settings_terminal_title
             },
         )
@@ -241,6 +242,7 @@ class SettingsDetailActivity : TerminalActivity() {
                 APPEARANCE -> R.string.settings_appearance_description
                 AVF -> R.string.settings_avf_description
                 AVF_IMAGE -> R.string.avf_image_settings_description
+                LABS -> R.string.settings_labs_description
                 else -> R.string.settings_terminal_description
             },
         )
@@ -265,6 +267,7 @@ class SettingsDetailActivity : TerminalActivity() {
                     APPEARANCE -> appearanceItems()
                     AVF -> avfItems()
                     AVF_IMAGE -> avfImageItems()
+                    LABS -> labsItems()
                     else -> terminalItems()
                 }
             }
@@ -285,6 +288,21 @@ class SettingsDetailActivity : TerminalActivity() {
                     selected.languageTag,
                 ) { value ->
                     AppLanguage.entries.first { it.languageTag == value }.apply()
+                }
+            }
+        }
+    }
+
+    /** Search indices: Userspace Linux is section 1 (the description is item 0). */
+    private fun androidx.compose.foundation.lazy.LazyListScope.labsItems() {
+        item {
+            SettingsSection(R.string.settings_userspace_title) {
+                // Without the engine in this build the choice can never appear; say so instead.
+                val included = dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2
+                BooleanSetting(R.string.labs_ue2_engine,
+                    if (included) R.string.labs_ue2_engine_support else R.string.labs_ue2_engine_not_included,
+                    LabsSettings.ue2Enabled(terminalPreferences), enabled = included) {
+                    LabsSettings.setUe2Enabled(terminalPreferences, it)
                 }
             }
         }
@@ -647,13 +665,14 @@ class SettingsDetailActivity : TerminalActivity() {
     }
 
     @Composable
-    private fun BooleanSetting(@StringRes title: Int, @StringRes supporting: Int, initial: Boolean, onChange: (Boolean) -> Unit) {
+    private fun BooleanSetting(@StringRes title: Int, @StringRes supporting: Int, initial: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
         var checked by rememberSaveable { mutableStateOf(initial) }
         val toggle = { checked = !checked; onChange(checked) }
         ListItem(
             onClick = toggle,
+            enabled = enabled,
             supportingContent = { Text(stringResource(supporting)) },
-            trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+            trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
             verticalAlignment = Alignment.CenterVertically,
             shapes = terminalListItemShapes(),
             colors = preferenceListItemColors(),
@@ -765,6 +784,7 @@ class SettingsDetailActivity : TerminalActivity() {
         const val AVF_IMAGE = "avf-image"
         const val TERMINAL = "terminal"
         const val ROOTLESS = "rootless"
+        const val LABS = "labs"
         const val TERMINAL_PREFERENCES = "terminal-ui"
         const val RUNTIME_PREFERENCES = "runtime-settings"
         const val KEY_FONT_SIZE = "font-size-sp"

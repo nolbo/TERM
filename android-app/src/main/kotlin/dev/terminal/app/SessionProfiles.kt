@@ -5,7 +5,6 @@ import dev.terminal.runtime.session.SessionProfile
 import dev.terminal.runtime.session.SessionRuntime
 import dev.terminal.runtime.session.Environment
 import dev.terminal.runtime.session.EnvironmentRegistry
-import dev.terminal.runtime.rootless.RootlessEngine
 import dev.terminal.runtime.session.SessionLaunchSpec
 import org.json.JSONArray
 import java.util.UUID
@@ -61,8 +60,7 @@ class SessionProfiles(context: Context) {
             val fresh = profile.environmentId == null && profile.storageId != "legacy" &&
                 all().none { it.sessionRuntime == profile.runtime && it.storage.id == profile.storageId }
             save(profile, if (fresh) Environment.create(profile.runtime,
-                newStorageName?.takeIf(String::isNotBlank) ?: EnvironmentRegistry.defaultEnvironmentName(profile.name), profile.storageId,
-                rootlessEngine = RootlessEngine.forNewEnvironment(profile.runtime)) else null)
+                newStorageName?.takeIf(String::isNotBlank) ?: EnvironmentRegistry.defaultEnvironmentName(profile.name), profile.storageId) else null)
         }
     }
     fun delete(id: String) {

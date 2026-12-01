@@ -136,13 +136,16 @@ The fixed `rootless-notify-probe` name supports an opt-in standalone test APK;
 the production APK does not bundle this probe. It remains subject to the same
 canonical library-directory and executable checks and grants no downloaded-file
 execution path. Its fixture-only FD transport is not a guest capability API.
-The opt-in Userspace engine v2 adds one fixed name, `ue2` (`libue2.so`); it is its
-own loader, so no second name exists. It is packaged only when the build sets
-`rootlessEngineV2Payload`, and Gradle refuses a payload whose SHA-256 differs from
+The Userspace engine v2 adds one fixed name, `ue2` (`libue2.so`); it is its
+own loader, so no second name exists. Every build packages the reviewed payload
+committed in `android-runtime/src/main/rootless/ue2` (or the directory named by
+`rootlessEngineV2Payload`), and Gradle refuses a payload whose SHA-256 differs from
 the committed pin `android-runtime/rootless-engine-v2.sha256` or that is not an
 ARM64 position-independent ELF without an interpreter and with 16 KiB LOAD
-alignment. ue2 runs only for Environments recorded with `engine = "ue2"`; a build
-without it reports such an Environment as needing setup and never substitutes PRoot.
+alignment. ue2 runs only for Environments recorded with `engine = "ue2"`, which the
+app writes only for a new Environment whose user chose **Userspace Linux (ue2)**
+(offered after enabling it in Labs); a build without the engine reports such an
+Environment as needing setup and never substitutes PRoot.
 Like PRoot, **ue2 is not a security sandbox**: it runs every guest process under the
 app UID with the app's Android filters, and its path translation, fake root and
 bind table are compatibility features. It stores guest ownership, mode and device

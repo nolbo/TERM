@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.R
+import dev.terminal.runtime.session.Environment
 import dev.terminal.runtime.session.EnvironmentId
 import dev.terminal.runtime.session.SessionLaunchSpec
 import dev.terminal.runtime.session.SessionProfile
@@ -121,15 +122,11 @@ internal fun ProfilePickerIcon(
 @Composable
 fun ProfileSupportingContent(
     profile: SessionProfile,
-    environmentNames: Map<EnvironmentId, String>,
+    environments: Map<EnvironmentId, Environment>,
 ) {
-    val runtimeLabel = stringResource(when (profile.runtime) {
-        SessionRuntime.NATIVE -> R.string.runtime_native_title
-        SessionRuntime.AVF -> R.string.runtime_avf_title
-        else -> R.string.runtime_rootless_title
-    })
-    val environmentName = profile.environmentId?.let { environmentNames[it] }
-        ?: stringResource(runtimeTitleResource(profile.runtime.wireName))
+    val environment = profile.environmentId?.let { environments[it] }
+    val runtimeLabel = stringResource(profileRuntimeTitleResource(profile.runtime, environment?.runtimeMetadata?.engine))
+    val environmentName = environment?.name ?: stringResource(runtimeTitleResource(profile.runtime.wireName))
     Text(if (environmentName == runtimeLabel) runtimeLabel else "$environmentName · $runtimeLabel")
 }
 

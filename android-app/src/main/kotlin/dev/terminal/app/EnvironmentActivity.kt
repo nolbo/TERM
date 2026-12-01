@@ -72,15 +72,11 @@ internal data class EnvironmentItem(val environment: Environment, val bytes: Lon
     }
 }
 
-@Composable private fun environmentRuntimeTitle(runtime: EnvironmentRuntime): String =
-    stringResource(when (runtime) {
-        EnvironmentRuntime.NATIVE -> R.string.runtime_native_title
-        EnvironmentRuntime.ROOTLESS -> R.string.runtime_rootless_title
-        EnvironmentRuntime.AVF -> R.string.environment_runtime_avf
-    })
+@Composable private fun environmentRuntimeTitle(environment: Environment): String =
+    stringResource(dev.terminal.app.ui.environmentRuntimeTitleResource(environment.runtime, environment.runtimeMetadata.engine))
 
 @Composable internal fun environmentDescription(environment: Environment): String {
-    val runtime = environmentRuntimeTitle(environment.runtime)
+    val runtime = environmentRuntimeTitle(environment)
     val distribution = environment.distribution?.let { stringResource(when (it) {
         EnvironmentDistribution.DEBIAN -> R.string.runtime_debian_title
         EnvironmentDistribution.UBUNTU -> R.string.runtime_ubuntu_title
@@ -472,7 +468,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
     }
     @Composable private fun EnvironmentRow(row: EnvironmentItem, service: IRuntimeService?, measurement: Semaphore, click: () -> Unit) {
         val size = environmentSize(row, service, measurement)
-        val runtimeTitle = environmentRuntimeTitle(row.environment.runtime)
+        val runtimeTitle = environmentRuntimeTitle(row.environment)
         val colors = terminalSettingsListItemColors()
         ListItem(onClick = click, supportingContent = { Text(runtimeTitle) },
             trailingContent = { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

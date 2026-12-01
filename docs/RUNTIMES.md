@@ -7,7 +7,7 @@ The [Direct Linux experiment](DIRECT_LINUX_EXPERIMENT.md) was retired on 2026-09
 | Runtime | Availability | Userspace | Kernel | Package system |
 | --- | --- | --- | --- | --- |
 | Android Native | stock APK, immediate | Android/Bionic | Android | native recipe/cache (bounded set) |
-| Userspace Linux | stock ARM64 APK, automatic on-demand bootstrap | Debian, Ubuntu or Arch Linux ARM through PRoot (opt-in per Environment in flagged builds: Userspace engine v2) | Android | distribution `apt`/`dpkg` or `pacman` |
+| Userspace Linux | stock ARM64 APK, automatic on-demand bootstrap | Debian, Ubuntu or Arch Linux ARM through PRoot (opt-in per Environment through Labs: Userspace Linux (ue2), Userspace engine v2) | Android | distribution `apt`/`dpkg` or `pacman` |
 | AVF Debian | privileged product build only | Debian/glibc | guest Linux kernel | official `apt`/`dpkg` |
 
 The zero-special-permission product is Native plus Rootless Debian. AVF is an
@@ -195,23 +195,34 @@ implemented in-process engine without ptrace. Its measurements and known gaps ar
 [implementation status](USERSPACE_ENGINE_V2_IMPLEMENTATION.md). It is wired in as an
 alternative engine of the same Rootless backend, opt-in per Environment. PRoot stays the
 default; the rest of this document describes PRoot unless it names ue2. The
-enforcing-device gate (P0) has not passed, so ue2 is for local and flagged builds only.
+enforcing-device gate (P0) has not passed, so ue2 is offered only through Labs.
 
-- **Build.** `-ProotlessEngineV2Payload=/absolute/dir`, where the directory contains
-  `ue2` as written by `tools/rootless/prepare-engine-v2.py --output DIR`. Gradle stages it
-  as `lib/arm64-v8a/libue2.so` (unstripped by AGP) and checks its SHA-256 against the
+- **Build.** Every build packages the reviewed payload committed in
+  `android-runtime/src/main/rootless/ue2` (`ue2` and its `ue2-runtime.json`, written by
+  `tools/rootless/prepare-engine-v2.py --output DIR`). `-ProotlessEngineV2Payload=/absolute/dir`
+  substitutes another directory containing `ue2`. Gradle stages it as
+  `lib/arm64-v8a/libue2.so` (unstripped by AGP) and always checks its SHA-256 against the
   committed pin `android-runtime/rootless-engine-v2.sha256`. It also requires an ARM64
   little-endian position-independent ELF without `PT_INTERP` whose LOAD segments are
-  aligned to at least 16 KiB. `BuildConfig.ROOTLESS_ENGINE_V2` and
-  `ROOTLESS_ENGINE_V2_SHA256` describe the result. `-ProotlessEngineV2Default=true`
-  requires the payload and makes **new** Rootless Environments created by the app record
-  the engine. Without the property the APK contains no `libue2.so` and no Environment is
-  created for ue2.
+  aligned to at least 16 KiB. `BuildConfig.ROOTLESS_ENGINE_V2` (true) and
+  `ROOTLESS_ENGINE_V2_SHA256` describe the result. There is no build-time default
+  engine: packaging ue2 never changes which engine a new Environment records. To replace
+  the payload, run `python3 tools/rootless/prepare-engine-v2.py --output
+  android-runtime/src/main/rootless/ue2` and write the new `sha256` from its
+  `ue2-runtime.json` to the pin file.
 - **Selection.** The engine is stored in `runtimeMetadata.engine` (`"ue2"`; absent
-  means PRoot) when the Environment is created and never changes. Migrated, legacy and
-  restored storages stay PRoot. Unknown values fail closed. There is no Settings or
-  creation option. A ue2 Environment in a build without ue2 reports that setup is
-  required and is not installable. It is never opened with PRoot.
+  means PRoot) when the Environment is created and never changes. The only way to
+  create one is **Settings → Labs → Use the ue2 engine** (off by default), which adds
+  **Userspace Linux (ue2)** after **Userspace Linux** to the runtime choices of a new
+  Environment in the profile editor. It behaves like Userspace Linux (same distributions,
+  shell defaults and permissions) and records `engine = "ue2"`. Turning Labs off hides the
+  choice again but changes no Environment, and an unsaved draft that already chose it keeps
+  it until the user changes it. Environments recorded for ue2 are labelled **Userspace
+  Linux (ue2)** wherever their runtime is shown. Migrated, legacy and restored storages,
+  the default `env-Debian`/`env-Ubuntu`/`env-Arch` and existing Environments chosen with
+  "Use an existing environment" stay on their engine. Unknown values fail closed. A ue2
+  Environment in a build without ue2 reports that setup is required and is not
+  installable. It is never opened with PRoot.
 - **Launch.** Interactive sessions run
   `libue2.so --rootfs R --bind …|--share … --cwd DIR --supervise -- /usr/bin/env -i …`,
   using the same bindings in the same order and the same guest environment as PRoot.

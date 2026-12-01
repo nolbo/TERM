@@ -41,15 +41,21 @@ import dev.terminal.runtime.session.Environment
 import dev.terminal.runtime.session.EnvironmentDistribution
 import dev.terminal.runtime.session.EnvironmentId
 import dev.terminal.runtime.session.EnvironmentRegistry
-import dev.terminal.runtime.rootless.RootlessEngine
 
 class ProfileEditActivity : TerminalActivity() {
     private var hasAvfPrivileges by mutableStateOf(false)
     private var environmentRevision by mutableIntStateOf(0)
     private var storagePermissionGranted by mutableStateOf(false)
+    /** Labs may change while this editor is in the back stack; re-read on every resume. */
+    private var ue2Available by mutableStateOf(false)
+    private fun refreshUe2Available() {
+        ue2Available = NewEnvironmentRuntime.ue2Available(LabsSettings.ue2Enabled(LabsSettings.preferences(this)),
+            dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2)
+    }
     override fun onResume() {
         super.onResume()
         hasAvfPrivileges = SessionProfiles(this).hasAvfPrivileges()
+        refreshUe2Available()
         storagePermissionGranted = android.os.Environment.isExternalStorageManager()
         environmentRevision++
     }
@@ -58,6 +64,7 @@ class ProfileEditActivity : TerminalActivity() {
         super.onCreate(savedInstanceState)
         val store = SessionProfiles(this)
         hasAvfPrivileges = store.hasAvfPrivileges()
+        refreshUe2Available()
         val requestedId = intent.getStringExtra("profileId")
         val source = requestedId?.let(store::find)
         if (requestedId != null && source == null) { finish(); return }
@@ -73,6 +80,8 @@ class ProfileEditActivity : TerminalActivity() {
             val id = rememberSaveable { initial.id }
             val otherProfiles = remember { store.all().filter { it.id != id } }
             var runtime by rememberSaveable { mutableStateOf(initial.runtime.wireName) }
+            // Draft engine of a new Rootless Environment; kept if Labs is turned off meanwhile.
+            var ue2 by rememberSaveable { mutableStateOf(false) }
             var avfDistribution by rememberSaveable { mutableStateOf((source?.environmentId ?: initial.environmentId)?.let {
                 store.environments().firstOrNull { environment -> environment.id == it }?.distribution?.name
             } ?: "DEBIAN") }
@@ -158,7 +167,7 @@ class ProfileEditActivity : TerminalActivity() {
                                     freshStorageName.ifBlank { EnvironmentRegistry.defaultEnvironmentName(name) }, freshStorageId, EnvironmentId(freshEnvironmentId),
                                     internalStorageAccess = freshInternalStorageAccess,
                                     avfDistribution = EnvironmentDistribution.valueOf(avfDistribution),
-                                    rootlessEngine = RootlessEngine.forNewEnvironment(profile.runtime)))
+                                    rootlessEngine = NewEnvironmentRuntime.engine(profile.runtime, ue2)))
                                 else { store.save(profile); requireNotNull(store.find(profile.id)) }
                             }
                         }.onSuccess { profile ->
@@ -227,14 +236,12 @@ class ProfileEditActivity : TerminalActivity() {
                         }
                         if (storageChoice == "fresh") {
                             SettingsChoiceRow(stringResource(R.string.profile_runtime), null,
-                                listOf(SessionRuntime.NATIVE, SessionRuntime.ROOTLESS, SessionRuntime.AVF)
-                                    .filter { it != SessionRuntime.AVF || hasAvfPrivileges }.map {
-                                    SettingsChoice(stringResource(if (it == SessionRuntime.ROOTLESS) R.string.runtime_rootless_title
-                                        else runtimeTitleResource(it.wireName)), it.wireName)
-                                }, if (rootless) SessionRuntime.ROOTLESS.wireName else runtime,
+                                NewEnvironmentRuntime.choices(hasAvfPrivileges, ue2Available, ue2 && rootless).map {
+                                    SettingsChoice(stringResource(NewEnvironmentRuntime.titleResource(it)), it)
+                                }, NewEnvironmentRuntime.selected(SessionRuntime.valueOf(runtime), ue2),
                                 selectedLabel = stringResource(runtimeTitleResource(runtime))) {
-                                selectRuntime(if (it == SessionRuntime.ROOTLESS.wireName && rootless) SessionRuntime.valueOf(runtime)
-                                    else SessionRuntime.valueOf(it))
+                                ue2 = it == NewEnvironmentRuntime.UE2
+                                selectRuntime(NewEnvironmentRuntime.runtimeFor(it, SessionRuntime.valueOf(runtime)))
                             }
                             if (rootless) SettingsChoiceRow(stringResource(R.string.profile_distribution), null,
                                 listOf(SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH).map {
