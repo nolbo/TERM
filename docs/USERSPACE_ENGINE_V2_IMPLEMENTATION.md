@@ -341,6 +341,19 @@ Android 15 redroid(SELinux 비활성, 호스트 커널 공유)에 플래그 APK�
 | 세션 | `libue2.so … --cwd /root --supervise -- /usr/bin/env -i … /bin/bash -l`, 프롬프트 `root@localhost:~#`. 터미널 입력으로 실행한 점검: `id -u` 0, `/proc/self/exe`·cwd가 guest 경로, Debian 13.8, hardlink 수 2, `useradd`·`chown alice` 유지, `apt-get install cowsay` 후 실행, python3 |
 | 종료 | 처음에는 배경 작업(`sleep &`, `nohup sleep &`)이 init에 입양되어 남았다. 원인은 앱 프로세스가 SIGHUP을 무시하고 일부 신호를 막아 둔 상태를 guest가 물려받은 것. 세션 시작 시 신호 상태 초기화(엔진)와 유예 뒤 세션 트리 전체 종료(`Ue2SessionTree`)로 고쳤고, 재확인에서 일반 배경 작업은 hangup으로, `nohup` 작업은 유예 뒤 종료되어 약 2.1초 뒤 세션 프로세스가 하나도 남지 않았다 |
 
+출하 구성(가속 PRoot payload + `rootlessStdioBuffer=true` + ue2)으로 만든 같은 APK에서 같은 네트워크로
+Debian을 새로 설치해 비교했다(각 1회, 내려받기 포함, Install 누름부터 세션 프롬프트까지).
+두 payload의 APK 검증(`prepare-release-runtime.py --verify-apk`, `prepare-engine-v2.py --verify-apk`)과
+그 구성의 `:android-runtime:testDebugUnitTest`도 통과했다.
+
+| 항목 | 가속 PRoot(기본 `env-Debian`) | ue2(`env-Debian (3)`) |
+| --- | --- | --- |
+| 앱 경로 설치 시간 | 127 s | 80 s |
+| 대화형 세션 PSS | tracer 1,022 kB + bash 4,560 kB + NSS 캐시 PRoot 1,083 kB = 6.67 MB | supervisor 216 kB + bash 5,920 kB = 6.14 MB |
+
+ue2의 bash는 엔진이 프로세스 안에 있어 더 무겁지만 tracer와 NSS 캐시 프로세스가 없다. 프로세스가
+많은 세션의 비교는 §4.2다.
+
 redroid는 enforcing SELinux도, zygote의 seccomp 필터도 없으므로 P0를 대신하지 않는다.
 
 남은 제한:
