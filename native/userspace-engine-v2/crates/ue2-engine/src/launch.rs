@@ -12,7 +12,7 @@ use crate::loader::Stack;
 use crate::log::{fatal, Arg};
 use crate::pool::{self, Work};
 use crate::state::{self, session};
-use crate::sys::{self, sys};
+use crate::sys::{self, sys, SigAction};
 
 const MFD_CLOEXEC: usize = 1;
 const MFD_ALLOW_SEALING: usize = 2;
@@ -21,7 +21,7 @@ const ALL_SEALS: usize = 0xf;
 const PR_SET_NO_NEW_PRIVS: usize = 38;
 const SECCOMP_SET_MODE_FILTER: usize = 1;
 
-const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--cwd DIR] [--link-store DIR [--emulate-links]] [--debug] [--] PROGRAM [ARG]...\n";
+const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--cwd DIR] [--link-store DIR [--emulate-links]] [--kill-on-exit] [--debug] [--] PROGRAM [ARG]...\n";
 
 unsafe fn cstr(ptr: usize) -> &'static [u8] {
     let mut len = 0;
@@ -93,6 +93,96 @@ fn install_filter() {
     }
 }
 
+static FORWARD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+extern "C" fn remember_signal(signal: i32) {
+    FORWARD.store(signal as u32, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Every process the supervisor still has below it.
+fn kill_descendants(signal: u32) {
+    let mut tasks = [0u8; 4096];
+    let Ok(dir) = sys::open(b"/proc/self/task\0".as_ptr(), O_DIRECTORY | O_CLOEXEC, 0) else { return };
+    let mut path = ue2_core::path::PathBuf::new();
+    loop {
+        let Ok(count) = sys!(nr::GETDENTS64, dir, tasks.as_mut_ptr(), tasks.len()) else { break };
+        if count == 0 {
+            break;
+        }
+        let mut at = 0;
+        while at < count {
+            let length = u16::from_ne_bytes([tasks[at + 16], tasks[at + 17]]) as usize;
+            let name = &tasks[at + 19..at + length];
+            let name = &name[..name.iter().position(|byte| *byte == 0).unwrap_or(name.len())];
+            at += length;
+            if name.first().is_none_or(|byte| !byte.is_ascii_digit()) {
+                continue;
+            }
+            if path.set(b"/proc/self/task/").and_then(|_| path.push(name)).and_then(|_| path.push(b"/children")).is_err() {
+                continue;
+            }
+            let mut children = [0u8; 4096];
+            let Ok(fd) = sys::open(path.as_ptr(), O_CLOEXEC, 0) else { continue };
+            let read = sys!(nr::READ, fd, children.as_mut_ptr(), children.len()).unwrap_or(0);
+            sys::close(fd as i32);
+            for pid in children[..read].split(|byte| *byte == b' ') {
+                if let Some(pid) = ue2_core::procfs::parse_pid(pid) {
+                    let _ = sys!(nr::KILL, pid, signal);
+                }
+            }
+        }
+    }
+    sys::close(dir as i32);
+}
+
+/// `--kill-on-exit`: the launcher stays behind as a small supervisor that
+/// adopts every orphan of the session, and when the program it started
+/// exits, kills what is left and exits with the program's status. Signals
+/// that would end the supervisor are passed on instead. It never runs guest
+/// code and waits without polling.
+unsafe fn supervise() {
+    const PR_SET_CHILD_SUBREAPER: usize = 36;
+    const PR_SET_PDEATHSIG: usize = 1;
+    const SIGCHLD: usize = 17;
+    const WALL: usize = 0x4000_0000;
+    let _ = sys!(nr::PRCTL, PR_SET_CHILD_SUBREAPER, 1);
+    let main = match sys!(nr::CLONE, SIGCHLD, 0, 0, 0, 0) {
+        Ok(0) => {
+            // The session: dies with its supervisor.
+            let _ = sys!(nr::PRCTL, PR_SET_PDEATHSIG, ue2_core::abi::SIGKILL);
+            return;
+        }
+        Ok(pid) => pid as i32,
+        Err(errno) => fatal(&[Arg::S(b"cannot start the session: errno "), Arg::D(errno as i64)]),
+    };
+    let action = SigAction { handler: remember_signal as usize, flags: 0, restorer: 0, mask: 0 };
+    for signal in [1u32, 2, 3, 15] {
+        let _ = sys::sigaction(signal, Some(&action), None);
+    }
+    let mut code = 0;
+    let mut main_done = false;
+    loop {
+        let mut status = 0i32;
+        match sys!(nr::WAIT4, -1i64, &mut status as *mut i32, WALL, 0) {
+            Ok(pid) => {
+                if pid as i32 == main {
+                    main_done = true;
+                    code = if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) };
+                    kill_descendants(ue2_core::abi::SIGKILL);
+                }
+            }
+            Err(ue2_core::errno::EINTR) => {
+                let signal = FORWARD.swap(0, core::sync::atomic::Ordering::Relaxed);
+                if signal != 0 {
+                    kill_descendants(if main_done { ue2_core::abi::SIGKILL } else { signal });
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    sys::exit_group(code)
+}
+
 /// Resolves a guest path given on the command line into `work.r1`.
 fn enter(work: &mut Work, path: &[u8]) {
     if path.len() >= work.bufs.upath.len() {
@@ -115,6 +205,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let mut root: &[u8] = b"";
     let mut cwd: &[u8] = b"/";
     let mut link_store: &[u8] = b"";
+    let mut kill_on_exit = false;
     let mut flags = 0;
     let mut binds = [Bind { guest: b"", host: b"" }; MAX_BINDS];
     let mut nbinds = 0;
@@ -145,6 +236,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
             b"--debug" => flags |= FLAG_DEBUG,
             b"--link-store" => link_store = value(),
             b"--emulate-links" => flags |= FLAG_FORCE_LINK_EMULATION,
+            b"--kill-on-exit" => kill_on_exit = true,
             b"--" => {
                 index += 1;
                 break;
@@ -182,6 +274,9 @@ pub unsafe fn run(stack: &Stack) -> ! {
         fatal(&[Arg::S(b"cannot enter "), Arg::S(cwd), Arg::S(b": errno "), Arg::D(errno as i64)]);
     }
 
+    if kill_on_exit {
+        supervise();
+    }
     crate::signal::install(0);
     // From here on only the gate may issue system calls.
     install_filter();

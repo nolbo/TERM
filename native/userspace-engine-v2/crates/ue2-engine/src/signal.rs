@@ -418,6 +418,13 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
         foreign(*(info as *const i32), info, uc);
         return 0;
     }
+    if uc.pc() as u64 == GATE_RETURN_PC {
+        // The engine's own call, refused by a filter installed before the
+        // session's (an Android application inherits one from zygote).
+        // Dispatching it would only issue it again.
+        uc.set_reg(0, -(ue2_core::errno::ENOSYS as isize) as usize);
+        return 0;
+    }
     TRAPS.fetch_add(1, Ordering::Relaxed);
     pool::begin_call(top);
     let mut call = Call {

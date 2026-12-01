@@ -113,6 +113,19 @@ for group in $groups; do
         run_group "linked   $group" guest_linked /t/suite "$group"
     fi
 done
+# --kill-on-exit: leftovers are reaped and the program's status kept.
+total=$((total + 1))
+timeout 20 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --kill-on-exit -- \
+    /bin/sh -c '(sleep 4242 &) ; sleep 4243 & exit 7'
+status=$?
+sleep 0.2
+if [ $status = 7 ] && ! pgrep -x -f 'sleep 424[23]' >/dev/null; then
+    say "ok    --kill-on-exit reaps the session"
+else
+    failures=$((failures + 1))
+    say "FAIL  --kill-on-exit (status $status, left: $(pgrep -x -f 'sleep 424[23]' | tr '\n' ' '))"
+    pkill -x -f 'sleep 424[23]'
+fi
 leftover=$(find "$work/links" -mindepth 1 | wc -l)
 total=$((total + 1))
 if [ "$leftover" = 0 ]; then say "ok    link store empty after the suite"; else failures=$((failures + 1)); say "FAIL  link store keeps $leftover entries"; fi
