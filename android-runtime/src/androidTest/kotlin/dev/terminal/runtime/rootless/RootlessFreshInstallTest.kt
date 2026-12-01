@@ -152,21 +152,21 @@ class RootlessFreshInstallTest {
             assertEquals(denyNativeLinks, RootlessStorageFormat.usesEmulatedLinks(layout.rootfs.toPath()))
             if (legacyMigration) {
                 Files.delete(layout.rootfs.toPath().resolve(".terminal-storage-format"))
-                val old = runRootlessSetupCommand(layout, proot, guestLoader, listOf("/bin/sh", "-c",
+                val old = runRootlessSetupCommand(layout, RootlessEngine.Proot(proot, guestLoader), listOf("/bin/sh", "-c",
                     "set -eu; mkdir /legacy-fixture; printf preserved > /legacy-fixture/a; " +
                     "ln /legacy-fixture/a /legacy-fixture/b; printf home > /root/legacy-home; " +
                     "printf workspace > /workspace/legacy-work; " +
                     "ln /legacy-fixture/a /root/legacy-hardlink; ln /legacy-fixture/a /workspace/legacy-hardlink"))
                 assertEquals(old.output, 0, old.exitCode)
                 assertTrue(Files.isSymbolicLink(layout.rootfs.toPath().resolve("legacy-fixture/b")))
-                val migrated = buildRootlessLaunchSpec(layout, proot, guestLoader,
+                val migrated = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(proot, guestLoader),
                     "/bin/sh", "/", emptyMap(), accelerationLibrary = packagedLibrary)
                 assertTrue(migrated.arguments.contains("--link2symlink"))
                 assertEquals(packagedLibrary != null, migrated.arguments.any { it.contains("terminal-faststat.so") })
             }
-            val launch = buildRootlessLaunchSpec(layout, proot, guestLoader, "/bin/sh", "/", emptyMap())
+            val launch = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(proot, guestLoader), "/bin/sh", "/", emptyMap())
             assertEquals(denyNativeLinks || legacyMigration, launch.arguments.contains("--link2symlink"))
-            RootlessEnvironmentSetup(context, layout, proot, guestLoader, reporter,
+            RootlessEnvironmentSetup(context, layout, RootlessEngine.Proot(proot, guestLoader), reporter,
                 statKernel, pathKernel, mutationEntry, fstatEntry, openNotifyThread, fastfdLibrary, fastOpen, fastCreate, fastUnlink, tcgetsDirect, idEntry, sharedStat).prepare()
             if (nativeMigration) {
                 val status = File(layout.rootfs, "var/lib/dpkg/status")
@@ -182,7 +182,7 @@ class RootlessFreshInstallTest {
                 Log.i("RootlessFreshInstall", "${distribution.name}: NATIVE_MIGRATION_VERIFIED")
             }
             RootlessEnvironmentProfile.validate(layout).getOrThrow()
-            val check = runRootlessSetupCommand(layout, proot, guestLoader, listOf("/bin/sh", "-c", """
+            val check = runRootlessSetupCommand(layout, RootlessEngine.Proot(proot, guestLoader), listOf("/bin/sh", "-c", """
                 set -eu
                 ${if (fastfd) "exec 3>&2; export PROOT_FASTSTAT_REPORT=1 PROOT_FASTSTAT_REPORT_FD=3" else ":"}
                 test "${'$'}(id -u)" = 0
@@ -205,7 +205,7 @@ class RootlessFreshInstallTest {
             assertEquals(check.output, 0, check.exitCode)
             assertTrue(check.output.contains("PASS fresh distribution native links"))
             if (expectStdio) {
-                val stdio = runRootlessSetupCommand(layout, proot, guestLoader,
+                val stdio = runRootlessSetupCommand(layout, RootlessEngine.Proot(proot, guestLoader),
                     listOf("/usr/bin/python3", "-c", stdioCheck), accelerationLibrary = packagedLibrary)
                 assertEquals(stdio.output, 0, stdio.exitCode)
                 assertTrue(stdio.output.contains("PASS packaged stdio buffer and content"))
@@ -229,7 +229,7 @@ class RootlessFreshInstallTest {
                 // Only Debian installs the optional NSS cache; all distributions exercise the PTY.
                 if (distribution == RootlessDistribution.DEBIAN) {
                     var cachePid = 0
-                    RootlessNssCache(layout, proot, guestLoader, context.cacheDir).use { cache ->
+                    RootlessNssCache(layout, RootlessEngine.Proot(proot, guestLoader), context.cacheDir).use { cache ->
                         assertTrue(cache.ensureStarted())
                         val pidFile = File(cache.bindings.first().substringBefore(":"), "nscd.pid")
                         withTimeout(5_000) {
@@ -254,7 +254,7 @@ class RootlessFreshInstallTest {
                         while (alive(cachePid)) kotlinx.coroutines.delay(20)
                     }
                 }
-                val controller = RootlessSessionController(layout, proot, guestLoader, cacheDirectory = context.cacheDir)
+                val controller = RootlessSessionController(layout, RootlessEngine.Proot(proot, guestLoader), cacheDirectory = context.cacheDir)
                 try {
                     val output = StringBuilder()
                     val observed = async(start = CoroutineStart.UNDISPATCHED) {
@@ -310,7 +310,7 @@ class RootlessFreshInstallTest {
             }
             if (legacyMigration && !nativeMigration) {
                 repeat(2) {
-                    val migrated = runRootlessSetupCommand(layout, proot, guestLoader,
+                    val migrated = runRootlessSetupCommand(layout, RootlessEngine.Proot(proot, guestLoader),
                         listOf("/bin/sh", "-c", "set -eu; " +
                             "test \"${'$'}(cat /legacy-fixture/b)\" = preserved; " +
                             "test \"${'$'}(cat /root/legacy-home)\" = home; " +

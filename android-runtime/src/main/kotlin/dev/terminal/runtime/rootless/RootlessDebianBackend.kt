@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 
-/** Permissionless distribution/glibc runtime. PRoot and its loader must be immutable APK payloads. */
+/** Permissionless distribution/glibc runtime. Its engine (PRoot and its loader, or ue2) must be immutable APK payloads. */
 class RootlessDebianBackend(
     context: Context,
     private val executableLoader: NativeExecutableLoader = ApkNativeExecutableLoader(context),
@@ -27,8 +27,13 @@ class RootlessDebianBackend(
     storageRoot: File? = null,
     private val internalStorageAccess: () -> Boolean = { false },
     private val sharedFolders: () -> List<dev.terminal.runtime.storage.SharedFolderBinding> = { emptyList() },
+    /** The Environment's recorded engine: null is PRoot, [RootlessEngine.UE2] is ue2. Never swapped. */
+    private val engineKind: String? = null,
     reporter: RootlessProgressReporter = RootlessProgressReporter.NONE,
 ) : RuntimeBackend {
+    init {
+        require(RootlessEngine.isKnown(engineKind)) { "Unknown Rootless engine" }
+    }
     private val appContext = context.applicationContext
     private val state = MutableStateFlow<RuntimeState>(RuntimeState.Stopped)
     private val progressTracker = RootlessProgressTracker(android.os.SystemClock::elapsedRealtime)
@@ -46,12 +51,22 @@ class RootlessDebianBackend(
                 File(appContext.filesDir, "workspace") else File(it, "workspace")
         })
     private val bootstrapper = RootlessBootstrapper(appContext, layout, progressReporter,
-        checkCancellation = installation::ensureActive)
+        checkCancellation = installation::ensureActive, requireNativeLinks = engineKind == RootlessEngine.UE2)
     private val dns = RootlessDnsStore(appContext)
     private val prepareMutex = Mutex()
     private var controller: RootlessSessionController? = null
-    private var proot: File? = null
-    private var loader: File? = null
+    private var engine: RootlessEngine? = null
+
+    /** Resolves this Environment's engine from the APK. A ue2 Environment never falls back to PRoot. */
+    private fun resolveEngine(): Result<RootlessEngine> = runCatching {
+        if (engineKind == RootlessEngine.UE2) {
+            check(dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2) { RootlessEngine.UE2_NOT_INCLUDED }
+            RootlessEngine.Ue2(executableLoader.resolvePackagedExecutable(RootlessEngine.UE2_EXECUTABLE).getOrElse {
+                throw IllegalStateException("APK의 Userspace 엔진 v2(libue2.so)를 실행할 수 없습니다: ${it.message}", it)
+            })
+        } else RootlessEngine.Proot(executableLoader.resolvePackagedExecutable("proot").getOrThrow(),
+            executableLoader.resolvePackagedExecutable("proot-loader").getOrThrow())
+    }
 
     suspend fun prepare(): Result<Unit> = prepare(RuntimeConfig(imageDirectory = layout.root.path))
 
@@ -72,10 +87,7 @@ class RootlessDebianBackend(
                 require("arm64-v8a" in android.os.Build.SUPPORTED_ABIS) {
                     "지원되지 않는 ABI입니다: ${android.os.Build.SUPPORTED_ABIS.joinToString()} (필요: arm64-v8a)"
                 }
-                proot = executableLoader.resolvePackagedExecutable("proot").getOrElse {
-                    throw RootlessSetupException(RootlessPhase.EXECUTABLE, it)
-                }
-                loader = executableLoader.resolvePackagedExecutable("proot-loader").getOrElse {
+                engine = resolveEngine().getOrElse {
                     throw RootlessSetupException(RootlessPhase.EXECUTABLE, it)
                 }
                 bootstrapper.installIfNeeded().getOrThrow()
@@ -83,7 +95,7 @@ class RootlessDebianBackend(
                 if (RootlessEnvironmentProfile.validate(layout).isFailure) {
                     controller?.close()
                     controller = null
-                    RootlessEnvironmentSetup(appContext, layout, requireNotNull(proot), requireNotNull(loader), progressReporter,
+                    RootlessEnvironmentSetup(appContext, layout, requireNotNull(engine), progressReporter,
                         resolverFile = dns.resolverFile(layout)).prepare()
                 } else configureRootlessLoginHome(layout)
                 state.value = if (controller == null) RuntimeState.Stopped else RuntimeState.Ready
@@ -92,15 +104,13 @@ class RootlessDebianBackend(
             }
             Result.success(Unit)
         } catch (cancelled: CancellationException) {
-            proot = null
-            loader = null
+            engine = null
             state.value = RuntimeState.Stopped
             progressReporter.report(RootlessPhase.CANCELLED, RootlessInstallation.CANCELLED_MESSAGE)
             progressTracker.finish()
             throw cancelled
         } catch (error: Exception) {
-            proot = null
-            loader = null
+            engine = null
             state.value = RuntimeState.Failed(error.message ?: "${distribution.displayName} setup failed")
             progressTracker.finish()
             Result.failure(error)
@@ -142,8 +152,7 @@ class RootlessDebianBackend(
         progressTracker.reset()
         controller?.close()
         controller = null
-        proot = null
-        loader = null
+        engine = null
         bootstrapper.remove(removeHome).also { state.value = RuntimeState.Stopped }
     }
 
@@ -152,9 +161,8 @@ class RootlessDebianBackend(
             state.value = RuntimeState.Ready
             return@runCatching
         }
-        val executable = proot ?: error("${distribution.displayName} must be prepared before start")
-        val loaderExecutable = loader ?: error("${distribution.displayName} loader must be prepared before start")
-        controller = RootlessSessionController(layout, executable, loaderExecutable, usbBroker = usbBroker,
+        val prepared = engine ?: error("${distribution.displayName} must be prepared before start")
+        controller = RootlessSessionController(layout, prepared, usbBroker = usbBroker,
             sharedFolders = sharedFolders,
             cacheDirectory = appContext.cacheDir, resolverFile = { dns.resolverFile(layout) }, sharedStorage = {
             // Query at session creation, including after returning from system settings.
@@ -190,9 +198,7 @@ class RootlessDebianBackend(
         if (progressTracker.latest?.update?.phase == RootlessPhase.WAITING) progressTracker.reset()
     }
     /** Installation can supply a rootfs, but cannot fix an unsupported ABI or missing APK tools. */
-    fun canInstall(): Boolean = "arm64-v8a" in android.os.Build.SUPPORTED_ABIS &&
-        executableLoader.resolvePackagedExecutable("proot").isSuccess &&
-        executableLoader.resolvePackagedExecutable("proot-loader").isSuccess
+    fun canInstall(): Boolean = "arm64-v8a" in android.os.Build.SUPPORTED_ABIS && resolveEngine().isSuccess
 
     fun hasInstalledImage(): Boolean = java.nio.file.Files.isDirectory(layout.rootfs.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
         layout.validateInstalledRootfs().isSuccess
@@ -205,7 +211,7 @@ class RootlessDebianBackend(
     } == true) RootlessStatus.Checking else when (val current = state.value) {
         RuntimeState.Preparing, RuntimeState.Booting -> RootlessStatus.Checking
         is RuntimeState.Failed -> RootlessStatus.Error(current.reason)
-        else -> layout.validateInstalledRootfs().fold(
+        else -> if (engineKind == RootlessEngine.UE2) ue2Status() else layout.validateInstalledRootfs().fold(
             onSuccess = {
                 executableLoader.resolvePackagedExecutable("proot").fold(
                     onSuccess = {
@@ -225,6 +231,22 @@ class RootlessDebianBackend(
             onFailure = { RootlessStatus.SetupRequired(it.message ?: "Debian rootfs가 필요합니다") },
         )
     }
+
+    /** The engine is checked first: without ue2 in the APK nothing can install or run here. */
+    private fun ue2Status(): RootlessStatus = resolveEngine().fold(
+        onSuccess = {
+            layout.validateInstalledRootfs().fold(
+                onSuccess = {
+                    RootlessEnvironmentProfile.validate(layout).fold(
+                        onSuccess = { RootlessStatus.Ready },
+                        onFailure = { RootlessStatus.EnvironmentRequired(it.message ?: "기본 환경 보완이 필요합니다") },
+                    )
+                },
+                onFailure = { RootlessStatus.SetupRequired(it.message ?: "${distribution.displayName} rootfs가 필요합니다") },
+            )
+        },
+        onFailure = { RootlessStatus.SetupRequired(it.message ?: RootlessEngine.UE2_NOT_INCLUDED) },
+    )
 }
 
 sealed interface RootlessStatus {

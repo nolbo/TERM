@@ -13,6 +13,21 @@ def workloadRootless = workloadSetting == 'true'
 if (workloadRootless && (!acceleratedRootless || !stdioRootless)) {
     throw new GradleException('rootlessWorkloadPayload requires rootlessAcceleratedPayload and rootlessStdioBuffer=true')
 }
+// Userspace engine v2 (ue2) is opt-in: without this property the APK and BuildConfig are unchanged.
+def engineV2Payload = providers.gradleProperty('rootlessEngineV2Payload').orNull
+if (engineV2Payload != null && !new File(engineV2Payload).isAbsolute()) {
+    throw new GradleException('rootlessEngineV2Payload must be an absolute directory containing ue2')
+}
+def engineV2DefaultSetting = providers.gradleProperty('rootlessEngineV2Default').getOrElse('false')
+if (!(engineV2DefaultSetting in ['true', 'false'])) throw new GradleException('rootlessEngineV2Default must be true or false')
+def engineV2Default = engineV2DefaultSetting == 'true'
+if (engineV2Default && !engineV2Payload) throw new GradleException('rootlessEngineV2Default requires rootlessEngineV2Payload')
+def engineV2PinFile = file('rootless-engine-v2.sha256')
+def engineV2Sha256 = ''
+if (engineV2Payload) {
+    engineV2Sha256 = engineV2PinFile.text.trim()
+    if (!(engineV2Sha256 ==~ /[0-9a-f]{64}/)) throw new GradleException("Invalid ue2 SHA-256 pin in ${engineV2PinFile}")
+}
 def rootlessPayloadSource = acceleratedRootless ? layout.projectDirectory.dir(acceleratedRootless) : layout.projectDirectory.dir('src/main/rootless/arm64-v8a')
 def generatedRootlessJniDirectory = layout.buildDirectory.dir('generated/rootlessJniLibs')
 def iphoneBuildDirectory = layout.buildDirectory.dir('iphone-native')
@@ -81,6 +96,8 @@ tasks.register('stageRootlessExecutables', Sync) {
     from(rootlessPayloadSource.file('proot')) { rename { 'libproot.so' } }
     from(rootlessPayloadSource.file('proot-loader')) { rename { 'libproot-loader.so' } }
     if (acceleratedRootless) from(rootlessPayloadSource.file('libproot-faststat.so'))
+    // Sync: libue2.so disappears again as soon as the property is unset.
+    if (engineV2Payload) from(new File(engineV2Payload, 'ue2')) { rename { 'libue2.so' } }
 }
 
 tasks.register('verifyRootlessExecutables') {
@@ -132,6 +149,41 @@ tasks.register('verifyRootlessExecutables') {
     }
 }
 
+// Same ELF requirements as the PRoot payload, plus a static PIE without an interpreter,
+// and the digest pinned in the repository (not the payload's own description).
+tasks.register('verifyRootlessEngineV2') {
+    inputs.property('engineV2', engineV2Payload != null)
+    if (engineV2Payload) {
+        inputs.file(new File(engineV2Payload, 'ue2'))
+        inputs.file(engineV2PinFile)
+    }
+    doLast {
+        if (!engineV2Payload) return
+        def payload = new File(engineV2Payload, 'ue2')
+        if (!payload.isFile()) throw new GradleException("Missing Userspace engine v2 payload: ${payload}")
+        def bytes = payload.bytes
+        def actual = java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+        if (actual != engineV2Sha256) throw new GradleException("Unexpected SHA-256 for ue2: ${actual} (pinned ${engineV2Sha256})")
+        if (bytes.length < 64 || bytes[0..3] != [0x7f, 0x45, 0x4c, 0x46] as byte[] ||
+                bytes[4] != 2 || bytes[5] != 1 || (bytes[18] & 0xff) != 183 || bytes[19] != 0) {
+            throw new GradleException('ue2 is not a little-endian ARM64 ELF')
+        }
+        def buffer = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        if ((buffer.getShort(16) & 0xffff) != 3) throw new GradleException('ue2 is not a position-independent (ET_DYN) executable')
+        def programOffset = buffer.getLong(32)
+        def entrySize = buffer.getShort(54) & 0xffff
+        def entryCount = buffer.getShort(56) & 0xffff
+        (0..<entryCount).each { index ->
+            def offset = Math.toIntExact(programOffset + index * entrySize)
+            def type = buffer.getInt(offset)
+            if (type == 3) throw new GradleException('ue2 has a PT_INTERP segment; it must be a static PIE')
+            if (type == 1 && buffer.getLong(offset + 48) < 16384L) {
+                throw new GradleException('ue2 has a LOAD segment below 16 KiB alignment')
+            }
+        }
+    }
+}
+
 android {
     namespace 'dev.terminal.runtime'
     compileSdk project.properties.compileSdkVersion.toInteger()
@@ -140,6 +192,9 @@ android {
         buildConfigField "boolean", "ROOTLESS_ACCELERATION", acceleratedRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_STDIO_BUFFER", stdioRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_WORKLOAD_ACCELERATION", workloadRootless ? "true" : "false"
+        buildConfigField "boolean", "ROOTLESS_ENGINE_V2", engineV2Payload ? "true" : "false"
+        buildConfigField "String", "ROOTLESS_ENGINE_V2_SHA256", "\"${engineV2Sha256}\""
+        buildConfigField "boolean", "ROOTLESS_ENGINE_V2_DEFAULT", engineV2Default ? "true" : "false"
         minSdk project.properties.minSdkVersion.toInteger()
         targetSdk project.properties.targetSdkVersion.toInteger()
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
@@ -165,7 +220,7 @@ android {
         jniLibs.useLegacyPackaging = true
         // These are verified runtime inputs, not newly linked JNI libraries.
         // Preserve exact bytes across local/CI strip-tool versions.
-        jniLibs.keepDebugSymbols += ['**/libproot.so', '**/libproot-loader.so', '**/libproot-faststat.so']
+        jniLibs.keepDebugSymbols += ['**/libproot.so', '**/libproot-loader.so', '**/libproot-faststat.so', '**/libue2.so']
         jniLibs.keepDebugSymbols += ['**/libjq.so', '**/libcurl.so', '**/libssh.so', '**/libssh-keygen.so', '**/librg.so', '**/libvim.so', '**/libterm-crypto.so', '**/libterm-ssl.so']
     }
 
@@ -179,7 +234,7 @@ android {
     sourceSets.main.assets.srcDir(nativeCliBuildDirectory.get().dir('assets').asFile)
 }
 
-tasks.named('preBuild').configure { dependsOn('stageRootlessExecutables', 'verifyRootlessExecutables', 'bundleIphoneWorkerSources', 'prepareUsbSerial', 'buildUsbClient', 'buildIphoneTools', 'buildNativeCli') }
+tasks.named('preBuild').configure { dependsOn('stageRootlessExecutables', 'verifyRootlessExecutables', 'verifyRootlessEngineV2', 'bundleIphoneWorkerSources', 'prepareUsbSerial', 'buildUsbClient', 'buildIphoneTools', 'buildNativeCli') }
 
 dependencies {
     api project(':protocol')

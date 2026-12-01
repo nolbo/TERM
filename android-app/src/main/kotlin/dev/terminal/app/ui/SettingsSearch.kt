@@ -133,7 +133,7 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     entry("crash-reports", R.string.crash_reports_title, R.string.crash_reports_summary, diagnostics)
     for (title in listOf(R.string.userspace_proot, R.string.userspace_architecture, R.string.userspace_acceleration,
         R.string.userspace_proot_version, R.string.userspace_loader, R.string.userspace_acceleration_profile,
-        R.string.userspace_faststat, R.string.userspace_abi, R.string.userspace_storage_links))
+        R.string.userspace_faststat, R.string.userspace_abi, R.string.userspace_storage_links, R.string.userspace_engine_v2))
         entry("diagnostics-userspace", title, path = diagnostics + R.string.userspace_diagnostics_title)
     val userspace = listOf(R.string.settings_userspace_title)
     entry("rootless-dns", R.string.userspace_dns, R.string.userspace_dns_support, userspace + R.string.userspace_network)

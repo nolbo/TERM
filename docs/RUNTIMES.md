@@ -7,7 +7,7 @@ The [Direct Linux experiment](DIRECT_LINUX_EXPERIMENT.md) was retired on 2026-09
 | Runtime | Availability | Userspace | Kernel | Package system |
 | --- | --- | --- | --- | --- |
 | Android Native | stock APK, immediate | Android/Bionic | Android | native recipe/cache (bounded set) |
-| Userspace Linux | stock ARM64 APK, automatic on-demand bootstrap | Debian, Ubuntu or Arch Linux ARM through PRoot | Android | distribution `apt`/`dpkg` or `pacman` |
+| Userspace Linux | stock ARM64 APK, automatic on-demand bootstrap | Debian, Ubuntu or Arch Linux ARM through PRoot (opt-in per Environment in flagged builds: Userspace engine v2) | Android | distribution `apt`/`dpkg` or `pacman` |
 | AVF Debian | privileged product build only | Debian/glibc | guest Linux kernel | official `apt`/`dpkg` |
 
 The zero-special-permission product is Native plus Rootless Debian. AVF is an
@@ -187,6 +187,58 @@ cross-call path/inode cache. Unsupported cases retain the normal resolver.
 The old phase-one numbers are not stock-device measurements. Current comparison
 results and remaining device restrictions are in
 [emulated acceleration](ROOTLESS_EMULATED_ACCELERATION.md).
+
+### Userspace engine v2 (opt-in)
+
+The [Userspace engine v2](USERSPACE_ENGINE_V2_DESIGN.md) (`ue2`) is a separately
+implemented in-process engine without ptrace. Its measurements and known gaps are in
+[implementation status](USERSPACE_ENGINE_V2_IMPLEMENTATION.md). It is wired in as an
+alternative engine of the same Rootless backend, opt-in per Environment. PRoot stays the
+default; the rest of this document describes PRoot unless it names ue2. The
+enforcing-device gate (P0) has not passed, so ue2 is for local and flagged builds only.
+
+- **Build.** `-ProotlessEngineV2Payload=/absolute/dir`, where the directory contains
+  `ue2` as written by `tools/rootless/prepare-engine-v2.py --output DIR`. Gradle stages it
+  as `lib/arm64-v8a/libue2.so` (unstripped by AGP) and checks its SHA-256 against the
+  committed pin `android-runtime/rootless-engine-v2.sha256`. It also requires an ARM64
+  little-endian position-independent ELF without `PT_INTERP` whose LOAD segments are
+  aligned to at least 16 KiB. `BuildConfig.ROOTLESS_ENGINE_V2` and
+  `ROOTLESS_ENGINE_V2_SHA256` describe the result. `-ProotlessEngineV2Default=true`
+  requires the payload and makes **new** Rootless Environments created by the app record
+  the engine. Without the property the APK contains no `libue2.so` and no Environment is
+  created for ue2.
+- **Selection.** The engine is stored in `runtimeMetadata.engine` (`"ue2"`; absent
+  means PRoot) when the Environment is created and never changes. Migrated, legacy and
+  restored storages stay PRoot. Unknown values fail closed. There is no Settings or
+  creation option. A ue2 Environment in a build without ue2 reports that setup is
+  required and is not installable. It is never opened with PRoot.
+- **Launch.** Interactive sessions run
+  `libue2.so --rootfs R --bind …|--share … --cwd DIR --supervise -- /usr/bin/env -i …`,
+  using the same bindings in the same order and the same guest environment as PRoot.
+  Shared folders and `/sdcard` are passed with `--share`, so ue2 keeps host semantics
+  there. Maintenance commands use `--kill-on-exit` instead. ue2 gets no PRoot
+  acceleration, NSS cache, `nscd` package or `PROOT_*` variables, and its host
+  environment is only `HOME` and `TMPDIR`. Paths are normalized (repeated and trailing
+  `/` removed) and must then be absolute without `.` or `..` segments; guest paths may
+  not contain `:`; at most 32 binds and shared folders are allowed in total. Each
+  remaining violation is refused with an error, never truncated.
+- **Lifetime.** Under `--supervise` the session's root process is ue2's supervisor,
+  which waits for every descendant as PRoot does. Closing a session sends SIGHUP and
+  SIGTERM, which the supervisor forwards to its children (it takes signals
+  synchronously, so signals sent back to back are all forwarded), waits up to 2 s, then
+  sends SIGKILL. A SIGKILL to the supervisor reaches only its main child, not adopted
+  daemons.
+- **Storage.** ue2 opens only `native-hardlinks-1` rootfs storage. Installation fails
+  with an explicit message on devices that refuse hard links, checked before the
+  download and again on the extracted rootfs. `EMULATED` and
+  `LEGACY_EMULATED` storage is refused at launch. Guest ownership and mode are kept in
+  `user.ue2.m` extended attributes. No separate storage marker exists yet, so an older
+  app that ignores `engine` would open a ue2 Environment with PRoot, without the
+  recorded ownership. If that app rewrites the registry, the field is lost.
+- **Backup.** ue2 Environments are refused, because archives drop extended attributes.
+- **Diagnostics.** The Userspace Linux diagnostics show whether the build includes ue2,
+  whether `libue2.so` is executable, and its pinned SHA-256. The engine is never run to
+  produce them.
 
 ## AVF Linux
 

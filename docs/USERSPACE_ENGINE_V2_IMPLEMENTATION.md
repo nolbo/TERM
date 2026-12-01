@@ -8,8 +8,9 @@
 기기에서 측정한 실제 작업에서 가속 PRoot보다 빠르고 CPU·메모리를 덜 쓴다(§4).
 hardlink가 거부되는 저장소용 에뮬레이션과 소유권·mode·장치 노드 저장(M3)도 있다. 제품
 연결에 필요한 엔진 쪽 기능(공유 폴더, 세션 감독, mount point 생성, APK payload 도구)은
-갖췄다. 남은 것은 enforcing 실기기 확인(P0), 제품 Kotlin/Gradle 연결(M5, Android SDK 필요
-§7), 코드 연결(P 경로, 추가 성능)이다. 제품의 기본 엔진은 바꾸지 않았다.
+갖췄다. 제품 Kotlin/Gradle 연결(M5 1단계)은 Environment별 opt-in으로 들어갔다(§9). 남은 것은
+enforcing 실기기 확인(P0), 기기에서의 제품 경로 검증, link store의 제품 연결, 코드 연결(P 경로,
+추가 성능)이다. 제품의 기본 엔진은 PRoot 그대로다.
 
 ## 1. 코드와 실행
 
@@ -251,9 +252,8 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 - **P0 미수행.** enforcing SELinux, zygote 상속 필터, 앱 UID, 16 KiB page, 실제 휴대폰에서
   확인한 것이 없다. 상속 필터가 엔진 호출을 막으면 그 호출은 `ENOSYS`가 된다(재귀 방지).
-- **제품 연결 없음.** `RootlessSessionController` 등은 여전히 PRoot를 실행한다. 엔진 쪽
-  준비(공유 폴더, `--supervise`, payload 도구)는 끝났고 Kotlin/Gradle 연결은 §7의 SDK 문제로
-  빌드할 수 없어 시작하지 않았다.
+- **제품 연결은 opt-in이고 기기에서 검증하지 않았다.** `engine = "ue2"`로 만든 Environment만
+  ue2로 실행한다(§9). 기본 APK와 기존 Environment는 PRoot 그대로다.
 - **에뮬레이션된 hardlink의 fd에서 `fstat` nlink는 1로 보인다.** stat/lstat/statx는 정확하다.
   getdents의 `d_ino`는 stub의 inode다.
 - **비root guest의 권한 검사는 실제 Android 소유자 기준이다.** 기록된 소유자·mode는 stat에
@@ -268,15 +268,9 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 ## 7. 다음 단계
 
-1. 제품 연결(M5): Gradle payload 속성(`rootlessEngineV2Payload` → `libue2.so`),
-   `NativeExecutableLoader` 허용 목록, Environment metadata의 engine 필드와 별도 저장 표지(구
-   앱은 열지 않음), launch adapter(`--rootfs/--bind/--share/--cwd/--supervise -- env -i …`),
-   설치 경로의 hardlink stub 작성, 백업 거부, 진단 행. **차단 요인:** 이 호스트에는 Android
-   SDK platform 37·build-tools 36이 없다(`/usr/lib/android-sdk`는 platform 23·build-tools 29,
-   `local.properties`의 `/tmp/term-avf-sdk`는 없음). `sdkmanager`로 설치하려면 Android SDK
-   라이선스 동의가 필요하며, 이는 사용자가 결정할 사항이다. 또 `gradle.properties`의
-   `android.aapt2FromMavenOverride`가 다른 checkout 경로를 가리키므로 빌드 시
-   `-Pandroid.aapt2FromMavenOverride=<worktree>/tools/aapt2`가 필요하다.
+1. 제품 연결 나머지(M5 2단계): redroid·실기기에서 플래그 APK로 설치·세션·종료 검증, 구 앱이
+   열지 않게 하는 별도 저장 표지와 형식 버전, 설치 경로의 hardlink stub 작성과 link store,
+   백업 레코드. 1단계 연결은 §9.
 2. P0 probe APK. enforcing 실기기가 필요하다.
 3. P 경로(코드 연결): trap 1.3 µs 제거. FP 상태 처리 결정(I12)이 선행한다.
 
@@ -286,6 +280,57 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
   비교했다. replicant의 shell은 메타문자를 막아 device 목록 확인에만 썼다.
 - context7, codex_apps: 사용하지 않았다. 외부 라이브러리 의존이 없고 커널 UAPI는 설치된
   헤더로 확인했다.
-- 제품 Android/runtime/image 코드를 수정하지 않았으므로 canonical Gradle 검증은 적용하지 않았다.
+- 엔진 단독 작업(M1-M4)에서는 제품 코드를 수정하지 않아 canonical Gradle 검증을 적용하지 않았다.
+  M5 1단계 연결 뒤의 Gradle 검증은 §9 참고.
 - rustfmt가 없어 자동 format 검사는 실행하지 않았다.
 - `-C target-feature=-outline-atomics`는 rustc가 경고를 내지만 효과가 있다(outline atomics 심볼 0개).
+
+## 9. 제품 연결 현황
+
+2026-12-01, M5 1단계. 기본 APK와 기존 Environment의 동작은 바뀌지 않는다. ue2는 Environment별
+opt-in이며 P0 전까지는 로컬·플래그 빌드 전용이다. 사용자용 문서는
+[RUNTIMES.md](RUNTIMES.md#userspace-engine-v2-opt-in)에 있다.
+
+| 영역 | 연결 | 위치 |
+| --- | --- | --- |
+| 빌드 | `rootlessEngineV2Payload`(절대 경로)가 있을 때만 `ue2`를 `lib/arm64-v8a/libue2.so`로 넣는다(Sync이므로 속성을 빼면 사라짐). 저장소에 고정한 SHA-256(`android-runtime/rootless-engine-v2.sha256`)과 ARM64 ET_DYN, `PT_INTERP` 없음, LOAD 16 KiB 정렬을 검사한다. `keepDebugSymbols`로 바이트를 보존한다 | `android-runtime/build.gradle`, `android-app/build.gradle` |
+| BuildConfig | `ROOTLESS_ENGINE_V2`, `ROOTLESS_ENGINE_V2_SHA256`, `ROOTLESS_ENGINE_V2_DEFAULT`(`rootlessEngineV2Default=true`, payload 필요) | 같은 곳 |
+| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱이 새로 만드는 Rootless Environment는 `ROOTLESS_ENGINE_V2_DEFAULT`일 때만 `ue2`를 기록한다. 이전·복원·legacy 저장소는 PRoot | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `ProfileEditActivity`, `SessionProfiles` |
+| 엔진 모델 | `RootlessEngine { Proot(proot, loader), Ue2(executable) }`를 backend·설치 명령·세션 controller·launch spec에 전달한다. ue2가 없는 빌드의 ue2 Environment는 설치 불가·설정 필요로 보고하며 PRoot로 대체하지 않는다. legacy backend는 engine이 없는 Environment만 받는다 | `RootlessDebianBackend`, `RootlessEnvironmentSetup`, `RootlessSessionController`, `VmRuntimeService` |
+| launch | 공통 계획(bind 순서, 게스트 cwd, `env -i` 꼬리)을 엔진별로 렌더링한다. PRoot 출력은 바이트 단위로 같다. ue2: `--rootfs`, `--bind`/`--share`(공유 폴더·`/sdcard`), `--cwd`, `--supervise`, `--`. 유지보수 명령은 index 1의 `--kill-on-exit`. PRoot 가속·NSS cache·`nscd`·`PROOT_*` 없음 | `buildRootlessLaunchSpec`, `ue2BindOptions` |
+| 사전 조건 | `NATIVE` 저장 형식만, 정규화된 절대 경로, 게스트 경로에 `:` 없음, bind+share 32개 이하, PRoot 실험 옵션 거부. 모두 명시적 오류이며 잘라내지 않는다 | 같은 곳 |
+| 수명 | 종료 요청은 SIGHUP·SIGTERM(supervisor가 세션에 전달) → 최대 2초 → SIGKILL | `RootlessSessionController.terminate/close` |
+| 설치 | 하드링크가 거부되는 저장소에서는 ue2 설치를 내려받기 전에 실패시키고, 압축 해제 뒤 기존 preferred `NATIVE` 경로로 다시 확인한다 | `RootlessBootstrapper` |
+| 백업 | ue2 Environment 거부 | `requireBackupSupported` |
+| 진단 | 엔진 상세에 "Userspace 엔진 v2(ue2)" 행: 포함 여부, 실행 가능 여부, 고정 SHA-256 | `RootlessEngineInfo`, `DiagnosticsScreens` |
+
+플래그 APK 만들기:
+
+```sh
+python3 tools/rootless/prepare-engine-v2.py --output /abs/ue2-payload
+# 출력의 SHA-256이 android-runtime/rootless-engine-v2.sha256과 같아야 한다(다르면 pin 갱신)
+./gradlew :android-app:assembleDebug -ProotlessEngineV2Payload=/abs/ue2-payload \
+    [-ProotlessEngineV2Default=true]
+python3 tools/rootless/prepare-engine-v2.py --verify-apk android-app/build/outputs/apk/debug/android-app-debug.apk \
+    --description /abs/ue2-payload/ue2-runtime.json
+```
+
+`rootlessEngineV2Default=true`가 없으면 ue2는 APK에 들어가지만 새 Environment도 PRoot로 만든다.
+
+검증: `:android-runtime:testDebugUnitTest`를 속성 없이·있게 각각 통과했다(`RootlessUe2LaunchSpecTest`,
+`EnvironmentEngineTest`, ue2 설치 명령, 허용 목록, 진단 JSON 포함). `:android-app:assembleDebug`도
+두 구성 모두 성공했고, 플래그 APK의 `libue2.so` SHA-256이 pin과 같다. 기기 검증은 하지 않았다.
+
+남은 제한:
+
+- **구 앱 downgrade.** 별도 저장 표지가 없어 `engine`을 모르는 구 앱은 ue2 Environment를 PRoot로
+  연다(기록된 소유권은 보이지 않음). 구 앱이 registry를 다시 쓰면 필드가 사라진다.
+- **link store 미연결.** 제품 실행에는 `--link-store`를 쓰지 않는다. hardlink가 거부되는 기기에는
+  ue2 Environment를 만들 수 없다.
+- **종료.** supervisor에 SIGKILL이 가면 주 자식만 끝나고 입양된 daemon은 남을 수 있다. 그래서
+  SIGHUP과 SIGTERM을 먼저 보낸다(대화형 bash는 SIGTERM을 무시하고 SIGHUP으로 끝난다).
+  supervisor는 신호를 막아 둔 채 `rt_sigtimedwait`로 하나씩 받으므로 연달아 보낸 신호도 모두
+  전달된다(`tests/run.sh`의 연속 신호 검사).
+  `--supervise`는 모든 자손을 기다리므로 `nohup` daemon이 남은 세션은 2초 뒤 SIGKILL로 끝나고,
+  그 daemon은 남는다. 이 동작은 기기에서 확인하지 않았다.
+- **CI.** CI는 ue2 payload를 만들거나 넣지 않는다.

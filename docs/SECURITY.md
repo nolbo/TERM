@@ -136,6 +136,20 @@ The fixed `rootless-notify-probe` name supports an opt-in standalone test APK;
 the production APK does not bundle this probe. It remains subject to the same
 canonical library-directory and executable checks and grants no downloaded-file
 execution path. Its fixture-only FD transport is not a guest capability API.
+The opt-in Userspace engine v2 adds one fixed name, `ue2` (`libue2.so`); it is its
+own loader, so no second name exists. It is packaged only when the build sets
+`rootlessEngineV2Payload`, and Gradle refuses a payload whose SHA-256 differs from
+the committed pin `android-runtime/rootless-engine-v2.sha256` or that is not an
+ARM64 position-independent ELF without an interpreter and with 16 KiB LOAD
+alignment. ue2 runs only for Environments recorded with `engine = "ue2"`; a build
+without it reports such an Environment as needing setup and never substitutes PRoot.
+Like PRoot, **ue2 is not a security sandbox**: it runs every guest process under the
+app UID with the app's Android filters, and its path translation, fake root and
+bind table are compatibility features. It stores guest ownership, mode and device
+numbers as `user.ue2.m` extended attributes (sticky bit as marker) inside the
+rootfs and home only; shared folders and `/sdcard` are passed as `--share` and keep
+host semantics. It reads no environment variables, so guest or host variables
+cannot change its configuration; the host selects every bind.
 The Direct Linux/glibc experiment was retired on 2026-09-30. Its probe and loader names are no longer accepted by `NativeExecutableLoader`; test sources and evidence remain in the [archive](../tools/direct-linux/README.md). Android Native/Bionic remains a supported product runtime.
 
 The local Rootless workload profile keeps APK-owned executable verification and inherited Android filters. Its optional ARM64 `futimens` acceleration allows only the exact `utimensat(fd, NULL, times, flags)` form through PRoot's filter; both 32-bit halves of the path pointer must be zero. The kernel still validates the FD, time pointer, flags, permissions and inherited guest/Android filters. Non-null paths and unknown PRoot extensions retain translation. This is a tracing optimization, not a capability grant or a security namespace. Shared ABI v9 permits temporary tracee pins only between exec and the first clone/fork/vfork entry in the same conservative FD lineage, with signals blocked throughout the operation; user-owned descriptors are never guessed and closed. Fork descendants retain that lineage, including different-PID CLONE_FILES sharers, while an independently executed task has a kernel-unshared table. Unknown lineages remain conservative. Disabled dispatch remembers only explicit denial or revoked eligibility, never a cached positive grant or transient syscall error. See the [workload design and validation](ROOTLESS_AGENT_PERFORMANCE.md) and [FD lineage checks](../tools/rootless/faststat/FALLBACK_COST.md).

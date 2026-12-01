@@ -14,13 +14,13 @@ class RootlessLaunchSpecTest {
         val directory = temporary.newFolder("shared")
         val folder = dev.terminal.runtime.storage.SharedFolder(java.util.UUID.randomUUID().toString(), "Code", emptySet())
         val binding = dev.terminal.runtime.storage.SharedFolderBinding(folder, directory)
-        val initial = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"), "/bin/sh", "/workspace", emptyMap())
+        val initial = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")), "/bin/sh", "/workspace", emptyMap())
         assertFalse(initial.arguments.any { it.endsWith(":/workspace") || it.contains("term-shares") })
         assertEquals("/workspace", initial.guestCwd) // Users can create and use their own ordinary directory.
         RootlessDistribution.entries.forEach { distribution ->
             val shared = buildRootlessLaunchSpec(
                 RootlessDebianLayout(File(temporary.root, "shares/${distribution.directory}"), distribution),
-                File("/proot"), File("/loader"), "/bin/sh", "/root", emptyMap(), shares = listOf(binding),
+                RootlessEngine.Proot(File("/proot"), File("/loader")), "/bin/sh", "/root", emptyMap(), shares = listOf(binding),
             )
             assertTrue(shared.arguments.toList().windowed(2).contains(listOf("-b", "${directory.path}:/mnt/term-shares/Code")))
             assertFalse(shared.arguments.contains(directory.parentFile.absolutePath))
@@ -33,7 +33,7 @@ class RootlessLaunchSpecTest {
         val folder = dev.terminal.runtime.storage.SharedFolder(java.util.UUID.randomUUID().toString(), "Code", emptySet())
         val result = runCatching {
             buildRootlessLaunchSpec(
-                RootlessDebianLayout(File(temporary.root, "shares/debian")), File("/proot"), File("/loader"),
+                RootlessDebianLayout(File(temporary.root, "shares/debian")), RootlessEngine.Proot(File("/proot"), File("/loader")),
                 "/bin/sh", "/root", emptyMap(), shares = listOf(dev.terminal.runtime.storage.SharedFolderBinding(folder, link)),
             )
         }
@@ -44,7 +44,7 @@ class RootlessLaunchSpecTest {
         val resolver = temporary.newFile("resolver").apply { writeText("nameserver 192.0.2.53\n") }
         RootlessDistribution.entries.forEach { distribution ->
             val layout = RootlessDebianLayout(File(temporary.root, distribution.directory), distribution)
-            val spec = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"), "/bin/sh", "/root",
+            val spec = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")), "/bin/sh", "/root",
                 emptyMap(), resolverFile = resolver)
             assertTrue(spec.arguments.toList().windowed(2).contains(listOf("-b", "${resolver.path}:/etc/resolv.conf")))
             assertFalse(File(layout.rootfs, "etc/resolv.conf").exists())
@@ -75,7 +75,7 @@ class RootlessLaunchSpecTest {
     @Test fun nssBindingsAreSelectedByRuntimeAndDoNotReplaceAccountFiles() {
         val layout = RootlessDebianLayout(File(temporary.root, "nss/debian"))
         val bindings = listOf("/private/run:/run/nscd", "/private/cache:/var/cache/nscd")
-        val spec = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"),
+        val spec = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")),
             "/bin/sh", "/root", emptyMap(), nssBindings = bindings)
         val actual = spec.arguments.toList().windowed(2).filter { it[0] == "-b" }.map { it[1] }
         assertTrue(actual.containsAll(bindings))
@@ -88,7 +88,7 @@ class RootlessLaunchSpecTest {
         layout.rootfs.mkdirs()
         RootlessStorageFormat.prepareNewInstallation(layout.rootfs.toPath())
         val library = temporary.newFile("libproot-faststat.so")
-        val spec = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"), "/bin/sh", "/root",
+        val spec = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")), "/bin/sh", "/root",
             mapOf("LD_PRELOAD" to "/guest/custom.so", "PROOT_FASTSTAT_SHARED" to "0",
                 "PROOT_OPEN_NOTIFY" to "1", "PROOT_STDIO_BUFFER" to "forged",
                 "PROOT_FD_UTIMENS_DIRECT" to "forged"), accelerationLibrary = library)
@@ -118,7 +118,7 @@ class RootlessLaunchSpecTest {
             throw java.nio.file.AccessDeniedException("hardlink")
         }
         val library = temporary.newFile("fallback-stat.so")
-        val spec = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"),
+        val spec = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")),
             "/bin/sh", "/root", emptyMap(), accelerationLibrary = library)
         assertTrue(spec.arguments.contains("--link2symlink"))
         assertTrue(spec.arguments.any { it.contains("terminal-faststat.so") })
@@ -128,7 +128,7 @@ class RootlessLaunchSpecTest {
 
     @Test fun accelerationRejectsMissingLibraryButMigratesUnmarkedRootfs() {
         val layout = RootlessDebianLayout(File(temporary.root, "unmarked/debian"))
-        fun launch(library: File) = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"),
+        fun launch(library: File) = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")),
             "/bin/sh", "/root", emptyMap(), accelerationLibrary = library)
         assertTrue(runCatching { launch(File(temporary.root, "missing.so")) }.exceptionOrNull() is IllegalArgumentException)
         val spec = launch(temporary.newFile("present.so"))
@@ -141,7 +141,7 @@ class RootlessLaunchSpecTest {
         val layout = RootlessDebianLayout(File(temporary.root, "rootless/debian"))
         val client = File(temporary.root, "usb-client.py")
         fun spec(hostEnv: Map<String, String> = emptyMap(), script: File? = null) = buildRootlessLaunchSpec(
-            layout, File("/proot"), File("/loader"), "/bin/sh", "/root",
+            layout, RootlessEngine.Proot(File("/proot"), File("/loader")), "/bin/sh", "/root",
             mapOf("TERMINAL_USB_TOKEN" to "guest-forged", "TERMINAL_USB_SOCKET" to "guest-socket"),
             usbClientFile = script, usbEnvironment = hostEnv,
         ).arguments.toList()
@@ -160,7 +160,7 @@ class RootlessLaunchSpecTest {
         val storage = File("/storage/emulated/0")
         val env = mapOf("EXTERNAL_STORAGE" to storage.path, "SHARED_STORAGE" to storage.path)
         fun launch(grantedPath: File? = null) = buildRootlessLaunchSpec(
-            layout, proot, loader, "/bin/sh", "/root", env, grantedPath,
+            layout, RootlessEngine.Proot(proot, loader), "/bin/sh", "/root", env, grantedPath,
         ).arguments.toList().windowed(2).filter { it.first() == "-b" }.map { it.last() }
 
         val denied = launch()
@@ -171,11 +171,22 @@ class RootlessLaunchSpecTest {
         assertFalse(launch(storage).contains(layout.root.parentFile.parentFile.absolutePath))
     }
 
+    @Test fun onlyKernelFileSystemsUseTheBareBindForm() {
+        val layout = RootlessDebianLayout(File(temporary.root, "rootless/debian"))
+        // A storage directory whose host path equals its guest path still gets the pair form.
+        val binds = buildRootlessLaunchSpec(
+            layout, RootlessEngine.Proot(temporary.newFile("proot"), temporary.newFile("loader")),
+            "/bin/sh", "/root", emptyMap(), File("/sdcard"),
+        ).arguments.toList().windowed(2).filter { it.first() == "-b" }.map { it.last() }
+        assertEquals(listOf("/dev", "/proc", "/sys"), binds.take(3))
+        assertEquals("/sdcard:/sdcard", binds.last())
+    }
+
     @Test fun remoteArgvPreservesLiteralArgumentsAndRemovesInternalEnvelope() {
         val argv = listOf("/bin/printf", "%s", "a b", "\$(touch nope)", "한글", "")
         val launch = buildRootlessLaunchSpec(
             RootlessDebianLayout(File(temporary.root, "rootless/debian")),
-            temporary.newFile("proot"), temporary.newFile("loader"), "/bin/bash", "/workspace",
+            RootlessEngine.Proot(temporary.newFile("proot"), temporary.newFile("loader")), "/bin/bash", "/workspace",
             mapOf(dev.terminal.runtime.session.SessionCommand.KEY to dev.terminal.runtime.session.SessionCommand.encode(argv)),
         )
         assertEquals(argv, launch.arguments.takeLast(argv.size))
@@ -191,8 +202,7 @@ class RootlessLaunchSpecTest {
 
         val launch = buildRootlessLaunchSpec(
             layout,
-            proot,
-            loader,
+            RootlessEngine.Proot(proot, loader),
             shell = "/bin/bash",
             cwd = "/workspace",
             env = mapOf(

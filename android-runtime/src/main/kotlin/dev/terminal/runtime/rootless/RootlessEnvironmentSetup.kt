@@ -13,12 +13,11 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.NonCancellable
 
-/** Runs official package managers through the same APK-owned loader, in service-owned jobs. */
+/** Runs official package managers through the Environment's APK-owned engine, in service-owned jobs. */
 internal class RootlessEnvironmentSetup(
     private val context: Context,
     private val layout: RootlessDebianLayout,
-    private val proot: File,
-    private val loader: File,
+    private val engine: RootlessEngine,
     private val reporter: RootlessProgressReporter,
     private val statKernelAcceleration: Boolean = false,
     private val pathKernelAcceleration: Boolean = false,
@@ -37,8 +36,9 @@ internal class RootlessEnvironmentSetup(
     suspend fun prepare() {
         // An older successful marker must not survive a failed repair of missing defaults.
         RootlessEnvironmentProfile.invalidate(layout)
+        // nscd backs the PRoot-only NSS cache; ue2 Environments neither install nor verify it.
         val packages = RootlessEnvironmentProfile.packages(layout.distribution) +
-            if (dev.terminal.runtime.BuildConfig.ROOTLESS_ACCELERATION &&
+            if (engine is RootlessEngine.Proot && dev.terminal.runtime.BuildConfig.ROOTLESS_ACCELERATION &&
                 layout.distribution == RootlessDistribution.DEBIAN) listOf("nscd") else emptyList()
         runStage(RootlessPhase.PACKAGES,
             if (layout.distribution == RootlessDistribution.ARCH) "packages-arch.sh" else "packages-debian.sh", packages)
@@ -55,15 +55,14 @@ internal class RootlessEnvironmentSetup(
         val script = context.assets.open("rootless/$asset").bufferedReader().use { it.readText() }
         val progress = RootlessPackageProgress(phase, reporter)
         try {
-            val result = runRootlessSetupCommand(layout, proot, loader, listOf("/bin/sh", "-c", script, "terminal-setup") + arguments,
+            val result = runRootlessSetupCommand(layout, engine, listOf("/bin/sh", "-c", script, "terminal-setup") + arguments,
                 onOutputLine = progress::line, statKernelAcceleration = statKernelAcceleration,
                 pathKernelAcceleration = pathKernelAcceleration,
                 mutationEntryAcceleration = mutationEntryAcceleration,
                 fstatEntryAcceleration = fstatEntryAcceleration, openNotifyThread = openNotifyThread,
                 fastfdLibrary = fastfdLibrary, fastOpen = fastOpen, fastCreate = fastCreate, fastUnlink = fastUnlink,
                 tcgetsDirect = tcgetsDirect, idEntry = idEntry, sharedStat = sharedStat, resolverFile = resolverFile,
-                accelerationLibrary = if (dev.terminal.runtime.BuildConfig.ROOTLESS_ACCELERATION &&
-                    fastfdLibrary == null && !openNotifyThread) File(proot.parentFile, "libproot-faststat.so") else null)
+                accelerationLibrary = if (fastfdLibrary == null && !openNotifyThread) rootlessAccelerationLibrary(engine) else null)
             check(result.exitCode == 0) { "종료 코드 ${result.exitCode}\n${result.errorContext.ifBlank { result.output.takeLast(2000) }}" }
         } catch (error: TimeoutCancellationException) {
             throw RootlessSetupException(progress.currentPhase,
@@ -79,7 +78,7 @@ internal class RootlessEnvironmentSetup(
 internal data class RootlessCommandResult(val exitCode: Int, val output: String, val errorContext: String = "")
 
 internal suspend fun runRootlessSetupCommand(
-    layout: RootlessDebianLayout, proot: File, loader: File, argv: List<String>, timeoutMs: Long = 20 * 60 * 1000L,
+    layout: RootlessDebianLayout, engine: RootlessEngine, argv: List<String>, timeoutMs: Long = 20 * 60 * 1000L,
     onOutputLine: (String) -> Unit = {},
     statKernelAcceleration: Boolean = false,
     pathKernelAcceleration: Boolean = false,
@@ -97,6 +96,11 @@ internal suspend fun runRootlessSetupCommand(
     resolverFile: File? = null,
 ): RootlessCommandResult = withContext(Dispatchers.IO) {
     File(layout.tmp, "graphics-shm").mkdirs()
+    require(engine is RootlessEngine.Proot || (!statKernelAcceleration && !pathKernelAcceleration &&
+        !mutationEntryAcceleration && !fstatEntryAcceleration && !openNotifyThread && fastfdLibrary == null &&
+        !fastOpen && !fastCreate && !fastUnlink && !tcgetsDirect && !idEntry && !sharedStat && accelerationLibrary == null)) {
+        "PRoot 실험 옵션과 가속은 ue2에서 사용할 수 없습니다"
+    }
     require(accelerationLibrary == null || (fastfdLibrary == null && !openNotifyThread)) {
         "Packaged acceleration cannot be combined with a separate DSO or notification experiment"
     }
@@ -112,13 +116,13 @@ internal suspend fun runRootlessSetupCommand(
             (if (fastCreate) mapOf("PROOT_FASTCREATE" to "1") else emptyMap()) +
             (if (fastUnlink) mapOf("PROOT_FASTUNLINK" to "1") else emptyMap()) +
             (if (sharedStat) mapOf("PROOT_FASTSTAT_SHARED" to "1") else emptyMap()) else emptyMap()
-    val spec = buildRootlessLaunchSpec(layout, proot, loader, "/bin/sh", "/", mapOf(
+    val spec = buildRootlessLaunchSpec(layout, engine, "/bin/sh", "/", mapOf(
         SessionCommand.KEY to SessionCommand.encode(argv), "TERM" to "dumb", "LC_ALL" to "C.UTF-8",
         "DEBIAN_FRONTEND" to "noninteractive", "NEEDRESTART_MODE" to "a",
-    ) + experimentEnvironment, accelerationLibrary = accelerationLibrary, resolverFile = resolverFile)
+    ) + experimentEnvironment, accelerationLibrary = accelerationLibrary, resolverFile = resolverFile, maintenance = true)
     // Maintenance commands are finite: keyring hooks may leave gpg-agent detached.
-    // Reap only this invocation's tracees once its command exits. Interactive PTYs
-    // keep their independent lifetime and do not use this option.
+    // Reap only this invocation's processes once its command exits. Both engines take the
+    // option right after argv[0]. Interactive PTYs keep their lifetime (ue2: --supervise).
     val arguments = spec.arguments.toMutableList().apply {
         add(1, "--kill-on-exit")
         fastfdLibrary?.let { addAll(1, listOf("-b", "${it.absolutePath}:$guestLibrary")) }
@@ -127,7 +131,8 @@ internal suspend fun runRootlessSetupCommand(
         environment().clear()
         spec.hostEnvironment.forEach { environment()[it.substringBefore('=')] = it.substringAfter('=') }
         // Packaged engines supporting EXITKILL also reap tracees if forced termination is needed.
-        environment()["PROOT_EXITKILL"] = "1"
+        // ue2 reads no environment; its supervisor forwards destroy()'s SIGTERM instead.
+        if (engine is RootlessEngine.Proot) environment()["PROOT_EXITKILL"] = "1"
         if (fastfdLibrary != null) {
             environment()["PROOT_FASTSTAT"] = "2"
             environment()["PROOT_FASTFD"] = "1"

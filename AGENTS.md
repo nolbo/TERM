@@ -458,6 +458,8 @@ Read only the documents relevant to the task:
 | --- | --- |
 | current architecture and ownership | docs/ARCHITECTURE.md |
 | runtime behavior and limitations | docs/RUNTIMES.md |
+| Userspace engine v2 (ue2) design | docs/USERSPACE_ENGINE_V2_DESIGN.md |
+| Userspace engine v2 implementation and product integration status | docs/USERSPACE_ENGINE_V2_IMPLEMENTATION.md |
 | capability and executable boundary | docs/SECURITY.md |
 | host/guest wire contracts | docs/PROTOCOL.md |
 | Native, Rootless, and AVF packages | docs/PACKAGE_SYSTEM.md |

@@ -41,6 +41,7 @@ import dev.terminal.runtime.session.Environment
 import dev.terminal.runtime.session.EnvironmentDistribution
 import dev.terminal.runtime.session.EnvironmentId
 import dev.terminal.runtime.session.EnvironmentRegistry
+import dev.terminal.runtime.rootless.RootlessEngine
 
 class ProfileEditActivity : TerminalActivity() {
     private var hasAvfPrivileges by mutableStateOf(false)
@@ -156,7 +157,8 @@ class ProfileEditActivity : TerminalActivity() {
                                 if (fresh) store.save(profile, Environment.create(profile.runtime,
                                     freshStorageName.ifBlank { EnvironmentRegistry.defaultEnvironmentName(name) }, freshStorageId, EnvironmentId(freshEnvironmentId),
                                     internalStorageAccess = freshInternalStorageAccess,
-                                    avfDistribution = EnvironmentDistribution.valueOf(avfDistribution)))
+                                    avfDistribution = EnvironmentDistribution.valueOf(avfDistribution),
+                                    rootlessEngine = RootlessEngine.forNewEnvironment(profile.runtime)))
                                 else { store.save(profile); requireNotNull(store.find(profile.id)) }
                             }
                         }.onSuccess { profile ->

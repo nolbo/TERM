@@ -24,11 +24,16 @@ data class EnvironmentStorage(val id: String) {
     init { SessionStorage.validate(id) }
 }
 
-/** Fixed layout/VM identities; mutable runtime state belongs to the service owner. */
-data class EnvironmentRuntimeMetadata(val rootfsLayout: String? = null, val vmInstanceId: String? = null) {
+/** Fixed layout/VM/engine identities; mutable runtime state belongs to the service owner.
+ * [engine] is set only for Rootless Environments created for Userspace engine v2 ("ue2");
+ * it is written only when present so existing records stay byte-identical.
+ */
+data class EnvironmentRuntimeMetadata(val rootfsLayout: String? = null, val vmInstanceId: String? = null,
+    val engine: String? = null) {
     fun toJson() = JSONObject().apply {
         rootfsLayout?.let { put("rootfsLayout", it) }
         vmInstanceId?.let { put("vmInstanceId", it) }
+        engine?.let { put("engine", it) }
     }
 }
 
@@ -49,9 +54,11 @@ data class Environment(
         require(createdAt >= 0)
         when (runtime) {
             EnvironmentRuntime.NATIVE -> require(distribution == null && runtimeMetadata == EnvironmentRuntimeMetadata())
-            EnvironmentRuntime.ROOTLESS -> require(distribution != null && runtimeMetadata == EnvironmentRuntimeMetadata(rootfsLayout = "rootfs"))
+            EnvironmentRuntime.ROOTLESS -> require(distribution != null &&
+                runtimeMetadata.copy(engine = null) == EnvironmentRuntimeMetadata(rootfsLayout = "rootfs") &&
+                dev.terminal.runtime.rootless.RootlessEngine.isKnown(runtimeMetadata.engine)) { "Invalid Rootless environment metadata" }
             EnvironmentRuntime.AVF -> require(distribution != null && runtimeMetadata.rootfsLayout == null &&
-                runtimeMetadata.vmInstanceId in setOf("default", storage.id)) { "Invalid AVF environment metadata" }
+                runtimeMetadata.vmInstanceId in setOf("default", storage.id) && runtimeMetadata.engine == null) { "Invalid AVF environment metadata" }
         }
     }
 
@@ -80,7 +87,9 @@ data class Environment(
                 json.optString("distribution").takeIf { !json.isNull("distribution") }?.let(EnvironmentDistribution::valueOf),
                 EnvironmentStorage(json.getString("storageId")),
                 EnvironmentRuntimeMetadata(metadata.optString("rootfsLayout").takeIf(String::isNotEmpty),
-                    metadata.optString("vmInstanceId").takeIf(String::isNotEmpty)), json.getLong("createdAt"),
+                    metadata.optString("vmInstanceId").takeIf(String::isNotEmpty),
+                    // An unknown engine fails closed in init; it is never treated as PRoot.
+                    if (metadata.has("engine")) metadata.getString("engine") else null), json.getLong("createdAt"),
                 if (json.has("internalStorageAccess")) json.get("internalStorageAccess").also { require(it is Boolean) } as Boolean
                 else true) // Existing records retain their common-permission behavior.
         }
@@ -88,7 +97,9 @@ data class Environment(
         fun create(runtime: SessionRuntime, name: String, storageId: String = UUID.randomUUID().toString(),
             id: EnvironmentId = EnvironmentId.create(), vmInstanceId: String = storageId,
             createdAt: Long = System.currentTimeMillis(), internalStorageAccess: Boolean = false,
-            avfDistribution: EnvironmentDistribution = EnvironmentDistribution.DEBIAN): Environment = Environment(id, name,
+            avfDistribution: EnvironmentDistribution = EnvironmentDistribution.DEBIAN,
+            /** Recorded once for a fresh Rootless Environment; null is PRoot. */
+            rootlessEngine: String? = null): Environment = Environment(id, name,
             when (runtime) {
                 SessionRuntime.NATIVE -> EnvironmentRuntime.NATIVE
                 SessionRuntime.AVF -> EnvironmentRuntime.AVF
@@ -102,8 +113,10 @@ data class Environment(
             }, EnvironmentStorage(storageId), when (runtime) {
                 SessionRuntime.NATIVE -> EnvironmentRuntimeMetadata()
                 SessionRuntime.AVF -> EnvironmentRuntimeMetadata(vmInstanceId = vmInstanceId)
-                else -> EnvironmentRuntimeMetadata(rootfsLayout = "rootfs")
-            }, createdAt, internalStorageAccess)
+                else -> EnvironmentRuntimeMetadata(rootfsLayout = "rootfs", engine = rootlessEngine)
+            }, createdAt, internalStorageAccess).also {
+                require(rootlessEngine == null || it.runtime == EnvironmentRuntime.ROOTLESS) { "Only Rootless environments select an engine" }
+            }
 
         internal fun migrationId(key: StorageRegistry.Key) = EnvironmentId(UUID.nameUUIDFromBytes(
             "terminal:environment:${key.runtime.wireName}:${key.storageId}".toByteArray(Charsets.UTF_8)).toString())

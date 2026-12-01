@@ -70,6 +70,8 @@ class RootlessBootstrapper(
     private val reporter: RootlessProgressReporter = RootlessProgressReporter.NONE,
     private val createHardLink: (Path, Path) -> Path = Files::createLink,
     private val checkCancellation: () -> Unit = {},
+    /** ue2 opens only native-hardlinks storage; never publish an emulated-links rootfs for it. */
+    private val requireNativeLinks: Boolean = false,
 ) {
     private val installMutex = Mutex()
     private val distribution = layout.distribution
@@ -132,6 +134,12 @@ class RootlessBootstrapper(
             require(StatFs(context.filesDir.path).availableBytes >= distribution.minimumFreeMiB * 1024 * 1024) {
                 "최소 ${distribution.minimumFreeMiB} MiB의 여유 공간이 필요합니다"
             }
+            if (requireNativeLinks) {
+                // Refuse before the download; prepareNewInstallation() below stays the authoritative check.
+                val restored = RootlessStorageFormat.restoredDataFormat(layout.root.toPath())
+                require(restored == null || restored == RootlessStorageFormat.LaunchFormat.NATIVE) { UE2_NATIVE_LINKS_REQUIRED }
+                check(rootlessStorageKeepsHardLinks(rootfs.parent, createHardLink)) { UE2_NATIVE_LINKS_REQUIRED }
+            }
         }
 
         val archive = downloadDirectory.resolve("${distribution.directory}-${UUID.randomUUID()}.tar.xz")
@@ -153,8 +161,16 @@ class RootlessBootstrapper(
                         "파일 $entries 개 처리 · ${bytes / (1024 * 1024)} MiB 압축 해제"))
                 }
                 configureRootlessRootfs(staging, distribution)
-                RootlessStorageFormat.prepareNewInstallation(staging,
-                    RootlessStorageFormat.restoredDataFormat(layout.root.toPath()), createHardLink)
+                val restored = RootlessStorageFormat.restoredDataFormat(layout.root.toPath())
+                if (requireNativeLinks) {
+                    // The existing preferred-NATIVE path refuses before any marker is written.
+                    require(restored == null || restored == RootlessStorageFormat.LaunchFormat.NATIVE) { UE2_NATIVE_LINKS_REQUIRED }
+                    try {
+                        RootlessStorageFormat.prepareNewInstallation(staging, RootlessStorageFormat.LaunchFormat.NATIVE, createHardLink)
+                    } catch (refused: IllegalArgumentException) {
+                        throw IllegalStateException(UE2_NATIVE_LINKS_REQUIRED, refused)
+                    }
+                } else RootlessStorageFormat.prepareNewInstallation(staging, restored, createHardLink)
                 if (RootlessStorageFormat.usesEmulatedLinks(staging)) {
                     reporter.report(RootlessPhase.EXTRACT, "하드링크를 사용할 수 없어 PRoot 링크 에뮬레이션으로 설치합니다. 파일 가속은 비활성화됩니다")
                 }
@@ -234,6 +250,31 @@ class RootlessBootstrapper(
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 30_000
         const val BUFFER_SIZE = 64 * 1024
+        const val UE2_NATIVE_LINKS_REQUIRED = "이 기기 저장소가 하드링크를 허용하지 않아 Userspace 엔진 v2(ue2) 실행환경을 설치할 수 없습니다. " +
+            "ue2는 아직 하드링크 에뮬레이션 저장 형식을 지원하지 않습니다"
+    }
+}
+
+/**
+ * Whether [directory] keeps a hard link after its original is unlinked. The probe lives in an
+ * `.rootfs-install-` directory, so an interrupted probe is reclaimed like a partial install.
+ */
+internal fun rootlessStorageKeepsHardLinks(directory: Path, createHardLink: (Path, Path) -> Path = Files::createLink): Boolean {
+    val probe = Files.createTempDirectory(directory, ".rootfs-install-link-probe-")
+    return try {
+        val original = Files.write(probe.resolve("original"), byteArrayOf(1))
+        val linked = probe.resolve("linked")
+        try {
+            createHardLink(linked, original)
+        } catch (_: java.io.IOException) {
+            return false
+        } catch (_: UnsupportedOperationException) {
+            return false
+        }
+        Files.delete(original)
+        Files.readAllBytes(linked).contentEquals(byteArrayOf(1))
+    } finally {
+        deleteRootlessTreeIfPresent(probe)
     }
 }
 

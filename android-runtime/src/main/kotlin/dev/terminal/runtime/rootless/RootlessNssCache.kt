@@ -8,8 +8,8 @@ import java.util.concurrent.TimeUnit
 /** One optional cache per controller. The service owns its stdin write end. */
 internal class RootlessNssCache(
     private val layout: RootlessDebianLayout,
-    private val proot: File,
-    private val loader: File,
+    /** nscd runs under PRoot only; ue2 sessions never start this cache. */
+    private val engine: RootlessEngine.Proot,
     directory: File,
 ) : AutoCloseable {
     private val root = Files.createTempDirectory(directory.toPath(), "nss-").toFile()
@@ -32,7 +32,7 @@ internal class RootlessNssCache(
         process = null
         File(run, "socket").delete()
         File(run, "nscd.pid").delete()
-        val spec = buildRootlessLaunchSpec(layout, proot, loader, "/bin/sh", "/",
+        val spec = buildRootlessLaunchSpec(layout, engine, "/bin/sh", "/",
             mapOf(SessionCommand.KEY to SessionCommand.encode(listOf(
                 "/usr/sbin/nscd", "-F", "-f", "/usr/local/etc/terminal-nscd.conf"))),
             nssBindings = bindings + "${config.path}:/usr/local/etc/terminal-nscd.conf")

@@ -1599,14 +1599,22 @@ class VmRuntimeService : Service() {
             usbBroker = usbBroker,
             storageRoot = dev.terminal.runtime.session.SessionStorage.root(filesDir, environment.sessionRuntime, environment.storage.id),
             internalStorageAccess = { environmentRegistry.transaction(storageDefaults()) { requireEnvironment(environment.id).internalStorageAccess } },
-            sharedFolders = { sharedFolders.bindings(environment.id) }) { phase, detail ->
+            sharedFolders = { sharedFolders.bindings(environment.id) },
+            // Immutable per Environment; a ue2 Environment never falls back to PRoot.
+            engineKind = environment.runtimeMetadata.engine) { phase, detail ->
             broadcast { it.onRootlessProgress("${environment.sessionRuntime.wireName}:${environment.storage.id}", phase.displayName, detail) }
         }
+
+    /** The per-distribution legacy backends have no engine choice: they only serve PRoot Environments. */
+    private fun legacyRootlessBackend(environment: Environment): RootlessDebianBackend {
+        check(environment.runtimeMetadata.engine == null) { "Legacy Userspace Linux storage cannot run a ue2 environment" }
+        return rootlessBackends.getValue(environment.sessionRuntime)
+    }
 
     private fun rootlessEnvironmentBackend(environment: Environment): RootlessDebianBackend {
         check(environment.runtime == dev.terminal.runtime.session.EnvironmentRuntime.ROOTLESS)
         return environmentBackends.getOrPut(environment.id) {
-            if (environment.storage.id == legacyStorageId(environment.sessionRuntime)) rootlessBackends.getValue(environment.sessionRuntime)
+            if (environment.storage.id == legacyStorageId(environment.sessionRuntime)) legacyRootlessBackend(environment)
             else newRootlessEnvironmentBackend(environment)
         } as RootlessDebianBackend
     }
@@ -1825,7 +1833,8 @@ class VmRuntimeService : Service() {
                     }
                     val id = legacyStorageId(runtime)
                     if (id != "legacy" && storageRegistry.transaction { dev.terminal.runtime.session.StorageRegistry.Key(runtime, id) in keys() }) {
-                        rootlessBackends[runtime]?.let { environmentBackends[environmentForStorage(runtime, id).id] = it }
+                        val migrated = environmentForStorage(runtime, id)
+                        if (migrated.runtimeMetadata.engine == null) rootlessBackends[runtime]?.let { environmentBackends[migrated.id] = it }
                     }
                 } catch (failure: Exception) {
                     if (failure is kotlinx.coroutines.CancellationException) throw failure
@@ -1880,7 +1889,7 @@ class VmRuntimeService : Service() {
                     }, usbBroker::unregister)
                 }
                 SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH ->
-                    if (spec.storageId == legacyStorageId(spec.runtime)) rootlessBackends.getValue(spec.runtime)
+                    if (spec.storageId == legacyStorageId(spec.runtime)) legacyRootlessBackend(executionEnvironment)
                     else newRootlessEnvironmentBackend(executionEnvironment)
                 SessionRuntime.AVF -> {
                     require(checkSelfPermission("android.permission.MANAGE_VIRTUAL_MACHINE") == android.content.pm.PackageManager.PERMISSION_GRANTED &&

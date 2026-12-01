@@ -474,13 +474,25 @@ Environment의 엔진을 바꾸지 않는다. 실행 실패 후 같은 명령을
 link 그룹)로 기록하는 새 레코드를 추가하고, 이를 모르는 reader는 명시적으로 거부한다.
 
 **제품 연결 지점**은 기존 경계에 한정한다. UI와 터미널 renderer는 엔진 종류를 알 필요가 없다.
+(2026-12-01 구현에 맞춰 갱신. 연결 현황은 [구현 현황 §9](USERSPACE_ENGINE_V2_IMPLEMENTATION.md#9-제품-연결-현황).)
 
-- `NativeExecutableLoader`: 고정 APK 실행 이름과 artifact 검증에 v2 loader를 추가.
+- `NativeExecutableLoader`: 고정 APK 실행 이름 `ue2` 하나를 추가한다. 별도 v2 loader는 없다.
+  `ue2`가 launcher이자 loader다. artifact 검증은 Gradle이 저장소에 고정한 SHA-256과 ELF 조건으로 한다.
 - `RootlessSessionController`: launch adapter만 교체. PTY·attach/detach·terminate·
-  서비스 소유권 유지. PRoot 인자 대신 설정 manifest FD를 전달.
+  서비스 소유권 유지. 설정 manifest FD가 아니라 **argv**(`--rootfs`, `--bind`, `--share`,
+  `--cwd`, `--supervise`/`--kill-on-exit`, `--`)로 전달한다. bind 계획·게스트 cwd·`env -i`
+  환경은 PRoot와 같은 것을 쓰고, 공유 폴더와 `/sdcard`는 `--share`로 host 의미를 유지한다.
+  대화형 세션은 `--supervise`로 마지막 프로세스까지 기다린다.
 - `RootlessDebianBackend` / `RootlessEnvironmentSetup`: 설치·복구 명령도 선택된 엔진으로 실행.
-- `RootlessEngineInfo`: 실제 엔진/ABI/build와 capability probe 결과 보고.
-- DNS·USB·공유 폴더·백업: 기존 host-selected binding 계약 유지.
+  유지보수 명령은 `--kill-on-exit`.
+- `RootlessEngineInfo`: 빌드 포함 여부, `libue2.so` 실행 가능 여부, 고정 SHA-256 보고.
+- DNS·USB·공유 폴더·백업: 기존 host-selected binding 계약 유지. 백업은 xattr를 잃으므로
+  v2 Environment를 거부한다.
+
+hardlink 표현은 위 형식 호환 문단의 xattr 대신 stub과 link store(I17)이며, link store는
+제품 연결 1단계에 포함하지 않는다. 1단계의 v2 Environment는 `NATIVE` 형식만 쓰고, 엔진 종류는
+`runtimeMetadata.engine`에 기록한다. 저장 형식 버전 필드와 구 앱이 열지 못하게 하는 별도 표지는
+아직 없다.
 
 ## 12. 성능 예산과 측정
 

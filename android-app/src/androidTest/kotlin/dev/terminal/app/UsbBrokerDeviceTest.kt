@@ -33,8 +33,8 @@ class UsbBrokerDeviceTest {
         assumeTrue("Requires a provisioned Debian rootfs", layout.validateInstalledRootfs().isSuccess)
         val loader = ApkNativeExecutableLoader(context)
         val broker = UsbBroker(context)
-        val controller = RootlessSessionController(layout, loader.resolvePackagedExecutable("proot").getOrThrow(),
-            loader.resolvePackagedExecutable("proot-loader").getOrThrow(), usbBroker = broker)
+        val controller = RootlessSessionController(layout, dev.terminal.runtime.rootless.RootlessEngine.Proot(loader.resolvePackagedExecutable("proot").getOrThrow(),
+            loader.resolvePackagedExecutable("proot-loader").getOrThrow()), usbBroker = broker)
         val events = Channel<SessionEvent>(Channel.UNLIMITED)
         val collector = launch(start = CoroutineStart.UNDISPATCHED) { controller.events.collect { events.send(it) } }
         try {

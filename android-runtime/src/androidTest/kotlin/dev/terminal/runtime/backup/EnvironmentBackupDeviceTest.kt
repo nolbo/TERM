@@ -148,8 +148,8 @@ class EnvironmentBackupDeviceTest {
 
     private suspend fun shell(layout: RootlessDebianLayout, command: String): String = coroutineScope {
         val loader = ApkNativeExecutableLoader(context)
-        val controller = RootlessSessionController(layout, loader.resolvePackagedExecutable("proot").getOrThrow(),
-            loader.resolvePackagedExecutable("proot-loader").getOrThrow(), cacheDirectory = context.cacheDir)
+        val controller = RootlessSessionController(layout, dev.terminal.runtime.rootless.RootlessEngine.Proot(loader.resolvePackagedExecutable("proot").getOrThrow(),
+            loader.resolvePackagedExecutable("proot-loader").getOrThrow()), cacheDirectory = context.cacheDir)
         val text = StringBuilder()
         val exited = CompletableDeferred<Int>()
         val reader = launch(start = CoroutineStart.UNDISPATCHED) {

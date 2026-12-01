@@ -76,8 +76,8 @@ class TerminalGraphicsDeviceTest {
         val layout = RootlessDebianLayout(File(context.filesDir, "rootless/debian"))
         assumeTrue("Requires provisioned Rootless Debian; does not install a rootfs", layout.validateInstalledRootfs().isSuccess)
         val loader = ApkNativeExecutableLoader(context)
-        val controller = RootlessSessionController(layout, loader.resolvePackagedExecutable("proot").getOrThrow(),
-            loader.resolvePackagedExecutable("proot-loader").getOrThrow())
+        val controller = RootlessSessionController(layout, dev.terminal.runtime.rootless.RootlessEngine.Proot(loader.resolvePackagedExecutable("proot").getOrThrow(),
+            loader.resolvePackagedExecutable("proot-loader").getOrThrow()))
         val events = Channel<SessionEvent>(Channel.UNLIMITED)
         val collector = launch(start = CoroutineStart.UNDISPATCHED) { controller.events.collect { events.send(it) } }
         try {

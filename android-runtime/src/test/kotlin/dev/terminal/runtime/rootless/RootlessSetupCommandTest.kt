@@ -17,11 +17,11 @@ class RootlessSetupCommandTest {
     @Test fun experimentalStatModeReachesOnlyExplicitlyEnabledSetupProcesses() = runBlocking {
         val fakeProot = executable("printf '%s:%s:%s:%s:%s' \"\${PROOT_STAT_ENTRY-unset}\" \"\${PROOT_STAT_KERNEL-unset}\" \"\${PROOT_PATH_KERNEL-unset}\" \"\${PROOT_MUTATION_ENTRY-unset}\" \"\${PROOT_FSTAT_ENTRY-unset}\"")
         val current = layout()
-        val accelerated = runRootlessSetupCommand(current, fakeProot, fakeProot, listOf("/bin/true"),
+        val accelerated = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"),
             statKernelAcceleration = true, pathKernelAcceleration = true, mutationEntryAcceleration = true, fstatEntryAcceleration = true)
         assertEquals(0, accelerated.exitCode)
         assertEquals("1:1:1:1:1", accelerated.output)
-        val ordinary = runRootlessSetupCommand(current, fakeProot, fakeProot, listOf("/bin/true"))
+        val ordinary = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"))
         assertEquals(0, ordinary.exitCode)
         assertEquals("unset:unset:unset:unset:unset", ordinary.output)
     }
@@ -30,7 +30,7 @@ class RootlessSetupCommandTest {
         val fakeProot = executable("printf '%s:%s\\n' \"\${PROOT_TCGETS_DIRECT-unset}\" \"\${PROOT_ID_ENTRY-unset}\"; printf '%s\\n' \"\$@\"")
         val current = layout()
         for ((tcgets, identity) in listOf(false to false, true to false, false to true, true to true)) {
-            val result = runRootlessSetupCommand(current, fakeProot, fakeProot, listOf("/bin/true"),
+            val result = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"),
                 tcgetsDirect = tcgets, idEntry = identity)
             assertEquals(0, result.exitCode)
             assertTrue(result.output.startsWith("${if (tcgets) "1" else "unset"}:${if (identity) "1" else "unset"}\n"))
@@ -42,11 +42,11 @@ class RootlessSetupCommandTest {
     @Test fun notificationThreadModeDoesNotLeakIntoOrdinarySetup() = runBlocking {
         val fakeProot = executable("printf '%s:%s' \"\${PROOT_OPEN_NOTIFY-unset}\" \"\${PROOT_OPEN_NOTIFY_THREAD-unset}\"")
         val current = layout()
-        val accelerated = runRootlessSetupCommand(current, fakeProot, fakeProot, listOf("/bin/true"),
+        val accelerated = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"),
             openNotifyThread = true)
         assertEquals(0, accelerated.exitCode)
         assertEquals("1:1", accelerated.output)
-        val ordinary = runRootlessSetupCommand(current, fakeProot, fakeProot, listOf("/bin/true"))
+        val ordinary = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"))
         assertEquals(0, ordinary.exitCode)
         assertEquals("unset:unset", ordinary.output)
     }
@@ -55,7 +55,7 @@ class RootlessSetupCommandTest {
         val fakeProot = executable("printf '%s:%s:%s\\n' \"\${PROOT_FASTSTAT-unset}\" \"\${PROOT_FASTFD-unset}\" \"\${LD_PRELOAD-unset}\"; printf '%s\\n' \"\$@\"")
         val library = temporary.newFile("libproot-faststat.so")
         val current = layout()
-        val accelerated = runRootlessSetupCommand(current, fakeProot, fakeProot,
+        val accelerated = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastfdLibrary = library)
         assertEquals(0, accelerated.exitCode)
         assertTrue(accelerated.output.startsWith("2:1:unset\n"))
@@ -63,7 +63,7 @@ class RootlessSetupCommandTest {
         assertTrue(accelerated.output.contains("LD_PRELOAD=/usr/local/lib/terminal-faststat.so\n"))
         assertTrue(accelerated.output.contains("PROOT_FASTFD=1\n"))
         assertTrue(accelerated.output.contains("PROOT_FASTSTAT_PATH=0\n"))
-        val ordinary = runRootlessSetupCommand(current, fakeProot, fakeProot, listOf("/bin/true"))
+        val ordinary = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"))
         assertTrue(ordinary.output.startsWith("unset:unset:unset\n"))
         assertFalse(ordinary.output.contains("terminal-faststat.so"))
         assertFalse(ordinary.output.contains("PROOT_FASTFD="))
@@ -74,26 +74,26 @@ class RootlessSetupCommandTest {
         val fakeProot = executable("printf '%s:%s\\n' \"\${PROOT_FASTPATH-unset}\" \"\${PROOT_FASTOPEN-unset}\"; printf '%s\\n' \"\$@\"")
         val current = layout()
         val library = temporary.newFile("open-dso.so")
-        val enabled = runRootlessSetupCommand(current, fakeProot, fakeProot,
+        val enabled = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastfdLibrary = library, fastOpen = true, fastCreate = true, fastUnlink = true)
         assertEquals(0, enabled.exitCode)
         assertTrue(enabled.output.startsWith("1:unset\n"))
         assertTrue(enabled.output.contains("PROOT_FASTOPEN=1\n"))
         assertTrue(enabled.output.contains("PROOT_FASTCREATE=1\n"))
         assertTrue(enabled.output.contains("PROOT_FASTUNLINK=1\n"))
-        val disabled = runRootlessSetupCommand(current, fakeProot, fakeProot,
+        val disabled = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastfdLibrary = library)
         assertTrue(disabled.output.startsWith("unset:unset\n"))
         assertFalse(disabled.output.contains("PROOT_FASTOPEN="))
         assertFalse(disabled.output.contains("PROOT_FASTCREATE="))
         assertFalse(disabled.output.contains("PROOT_FASTUNLINK="))
-        assertTrue(runCatching { runRootlessSetupCommand(current, fakeProot, fakeProot,
+        assertTrue(runCatching { runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastUnlink = true) }.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(runCatching { runRootlessSetupCommand(current, fakeProot, fakeProot,
+        assertTrue(runCatching { runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastCreate = true) }.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(runCatching { runRootlessSetupCommand(current, fakeProot, fakeProot,
+        assertTrue(runCatching { runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastOpen = true) }.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(runCatching { runRootlessSetupCommand(current, fakeProot, fakeProot,
+        assertTrue(runCatching { runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastfdLibrary = library, fastOpen = true,
             openNotifyThread = true) }.exceptionOrNull() is IllegalArgumentException)
     }
@@ -102,18 +102,18 @@ class RootlessSetupCommandTest {
         val fakeProot = executable("printf '%s:%s\\n' \"\${PROOT_FASTPATH-unset}\" \"\${PROOT_FASTSTAT_SHARED-unset}\"; printf '%s\\n' \"\$@\"")
         val current = layout()
         val library = temporary.newFile("stat-dso.so")
-        val enabled = runRootlessSetupCommand(current, fakeProot, fakeProot,
+        val enabled = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastfdLibrary = library, sharedStat = true)
         assertEquals(0, enabled.exitCode)
         assertTrue(enabled.output.startsWith("1:unset\n"))
         assertTrue(enabled.output.contains("PROOT_FASTSTAT_SHARED=1\n"))
-        val ordinary = runRootlessSetupCommand(current, fakeProot, fakeProot,
+        val ordinary = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), fastfdLibrary = library)
         assertTrue(ordinary.output.startsWith("unset:unset\n"))
         assertFalse(ordinary.output.contains("PROOT_FASTSTAT_SHARED="))
-        assertTrue(runCatching { runRootlessSetupCommand(current, fakeProot, fakeProot,
+        assertTrue(runCatching { runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), sharedStat = true) }.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(runCatching { runRootlessSetupCommand(current, fakeProot, fakeProot,
+        assertTrue(runCatching { runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), sharedStat = true, fastfdLibrary = library,
             openNotifyThread = true) }.exceptionOrNull() is IllegalArgumentException)
     }
@@ -124,7 +124,7 @@ class RootlessSetupCommandTest {
         current.rootfs.mkdirs()
         RootlessStorageFormat.prepareNewInstallation(current.rootfs.toPath())
         val library = temporary.newFile("packaged-stat.so")
-        val result = runRootlessSetupCommand(current, fakeProot, fakeProot, listOf("/bin/true"),
+        val result = runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"),
             accelerationLibrary = library)
         assertEquals(0, result.exitCode)
         assertTrue(result.output.startsWith("1:1:unset\n"))
@@ -134,14 +134,39 @@ class RootlessSetupCommandTest {
             result.output.lineSequence().any { it == "PROOT_STDIO_BUFFER=1" })
         assertTrue(result.output.contains("--kill-on-exit\n"))
         assertEquals(1, result.output.lineSequence().count { it == "${library.absolutePath}:/usr/local/lib/terminal-faststat.so" })
-        assertTrue(runCatching { runRootlessSetupCommand(current, fakeProot, fakeProot,
+        assertTrue(runCatching { runRootlessSetupCommand(current, RootlessEngine.Proot(fakeProot, fakeProot),
             listOf("/bin/true"), accelerationLibrary = library, fastfdLibrary = library)
         }.exceptionOrNull() is IllegalArgumentException)
     }
 
+    @Test fun ue2MaintenanceUsesKillOnExitWithoutPRootStateOrExperiments() = runBlocking {
+        val fakeUe2 = executable("env | sort; printf 'ARG:%s\\n' \"\$@\"")
+        val current = layout()
+        current.rootfs.mkdirs()
+        RootlessStorageFormat.prepareNewInstallation(current.rootfs.toPath())
+        val engine = RootlessEngine.Ue2(fakeUe2)
+        val result = runRootlessSetupCommand(current, engine, listOf("/bin/true"))
+        assertEquals(0, result.exitCode)
+        val arguments = result.output.lineSequence().filter { it.startsWith("ARG:") }.map { it.removePrefix("ARG:") }.toList()
+        assertEquals("--kill-on-exit", arguments.first()) // argv[1], as for PRoot
+        assertEquals(listOf("--rootfs", current.rootfs.absolutePath), arguments.subList(1, 3))
+        assertFalse("--supervise" in arguments)
+        assertEquals("/bin/true", arguments.last())
+        assertTrue(result.output.lineSequence().any { it == "HOME=${current.home.absolutePath}" })
+        assertFalse(result.output.lineSequence().any { it.startsWith("PROOT_") || it.startsWith("ARG:PROOT_") })
+        val library = temporary.newFile("ue2-refused.so")
+        listOf<suspend () -> RootlessCommandResult>(
+            { runRootlessSetupCommand(current, engine, listOf("/bin/true"), statKernelAcceleration = true) },
+            { runRootlessSetupCommand(current, engine, listOf("/bin/true"), idEntry = true) },
+            { runRootlessSetupCommand(current, engine, listOf("/bin/true"), openNotifyThread = true) },
+            { runRootlessSetupCommand(current, engine, listOf("/bin/true"), fastfdLibrary = library) },
+            { runRootlessSetupCommand(current, engine, listOf("/bin/true"), accelerationLibrary = library) },
+        ).forEach { assertTrue(runCatching { it() }.exceptionOrNull() is IllegalArgumentException) }
+    }
+
     @Test fun packageOutputIsBoundedAndExitFailuresRemainVisible() = runBlocking {
         val fakeProot = executable("i=0; while [ \$i -lt 2000 ]; do echo '012345678901234567890123456789'; i=\$((i+1)); done; echo decisive-error; exit 17")
-        val result = runRootlessSetupCommand(layout(), fakeProot, fakeProot, listOf("/bin/true"), 10_000)
+        val result = runRootlessSetupCommand(layout(), RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"), 10_000)
         assertEquals(17, result.exitCode)
         assertTrue(result.output.length <= 8192)
         assertTrue(result.output.endsWith("decisive-error\n"))
@@ -150,7 +175,7 @@ class RootlessSetupCommandTest {
     @Test fun timeoutKillsTheOwnedProcessAndReleasesItsOutputReader() = runBlocking {
         val fakeProot = executable("exec /bin/sleep 60")
         val start = System.nanoTime()
-        val result = runCatching { runRootlessSetupCommand(layout(), fakeProot, fakeProot, listOf("/bin/true"), 100) }
+        val result = runCatching { runRootlessSetupCommand(layout(), RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"), 100) }
         assertTrue(result.exceptionOrNull() is TimeoutCancellationException)
         assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000)
     }
@@ -158,7 +183,7 @@ class RootlessSetupCommandTest {
     @Test fun firstPackageFailureSurvivesLaterVerboseOutputAndLiveLinesArrive() = runBlocking {
         val fakeProot = executable("echo 'sed: cannot rename configuration'; echo 'dpkg: error processing package example'; i=0; while [ \$i -lt 1000 ]; do echo 'later harmless output'; i=\$((i+1)); done; exit 1")
         val lines = mutableListOf<String>()
-        val result = runRootlessSetupCommand(layout(), fakeProot, fakeProot, listOf("/bin/true"), onOutputLine = lines::add)
+        val result = runRootlessSetupCommand(layout(), RootlessEngine.Proot(fakeProot, fakeProot), listOf("/bin/true"), onOutputLine = lines::add)
         assertEquals(1, result.exitCode)
         assertTrue(result.errorContext.contains("sed: cannot rename configuration"))
         assertTrue(result.errorContext.contains("dpkg: error processing package example"))

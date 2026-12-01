@@ -153,7 +153,7 @@ internal class EnvironmentBackupJobs(
     private suspend fun export(uri: Uri, request: JSONObject, password: CharArray, archive: TermBackupArchive,
         check: () -> Unit, update: (BackupProgress) -> Unit) {
         val environment = registry.transaction(defaults()) { requireEnvironment(EnvironmentId(request.getString("environmentId"))) }
-        require(environment.runtime != EnvironmentRuntime.AVF) { "AVF backups are not supported" }
+        requireBackupSupported(environment)
         val kind = BackupKind.valueOf(request.getString("kind"))
         require(kind != BackupKind.FULL || environment.runtime == EnvironmentRuntime.ROOTLESS) { "Full backups require Userspace Linux" }
         val workspace = BackupWorkspace.valueOf(request.getString("workspace"))
@@ -243,4 +243,12 @@ internal class EnvironmentBackupJobs(
         remove("profiles"); put("profileCount", manifest.profiles.size)
     }
     private class BackupCancelledException : java.io.IOException("Backup operation cancelled")
+}
+
+/** Archives keep mode bits but drop xattrs, so a ue2 Environment's ownership records would be lost. */
+internal fun requireBackupSupported(environment: dev.terminal.runtime.session.Environment) {
+    require(environment.runtime != EnvironmentRuntime.AVF) { "AVF backups are not supported" }
+    require(environment.runtimeMetadata.engine == null) {
+        "Userspace 엔진 v2(ue2) 실행환경은 아직 백업할 수 없습니다. 백업 형식이 ue2의 소유권·mode 기록을 보존하지 못합니다"
+    }
 }

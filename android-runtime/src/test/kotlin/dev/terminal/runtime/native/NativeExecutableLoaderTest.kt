@@ -94,6 +94,29 @@ class NativeExecutableLoaderTest {
         assertEquals(proot.canonicalFile, resolver.resolvePackagedExecutable("proot").getOrThrow())
     }
 
+    @Test fun userspaceEngineV2IsOneFixedPackagedNameWithoutASeparateLoader() {
+        val directory = temporary.newFolder("ue2-lib")
+        val resolver = PackagedExecutableResolver(directory) { listOf("arm64-v8a") }
+        val missing = resolver.resolvePackagedExecutable("ue2").exceptionOrNull()?.message.orEmpty()
+        assertTrue(missing.contains("ue2") && missing.contains("arm64-v8a"))
+        // The default engine never depends on ue2 being packaged.
+        val proot = File(directory, "libproot.so").apply { writeText("proot"); assertTrue(setExecutable(true)) }
+        assertEquals(proot.canonicalFile, resolver.resolvePackagedExecutable("proot").getOrThrow())
+        val engine = File(directory, "libue2.so").apply { writeText("engine"); assertTrue(setExecutable(true)) }
+        assertEquals(engine.canonicalFile, resolver.resolvePackagedExecutable("ue2").getOrThrow())
+        listOf("../ue2", "ue2-loader", "userspace-engine", "libue2", "/data/local/tmp/ue2").forEach {
+            assertEquals("Native executable is not allow-listed", resolver.resolvePackagedExecutable(it).exceptionOrNull()?.message)
+        }
+    }
+
+    @Test fun ue2CannotResolveOutsideTheApkLibraryDirectory() {
+        val directory = temporary.newFolder("ue2-escape")
+        val outside = temporary.newFile("downloaded-ue2").apply { setExecutable(true) }
+        Files.createSymbolicLink(File(directory, "libue2.so").toPath(), outside.toPath())
+        val result = PackagedExecutableResolver(directory) { listOf("arm64-v8a") }.resolvePackagedExecutable("ue2")
+        assertTrue(result.exceptionOrNull()?.message?.contains("escaped APK") == true)
+    }
+
     @Test fun iphoneWorkerMustBeAnImmutablePackagedExecutable() {
         val directory = temporary.newFolder("iphone-lib")
         val resolver = PackagedExecutableResolver(directory) { listOf("arm64-v8a") }

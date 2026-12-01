@@ -113,8 +113,8 @@ class VirtualIphoneDeviceTest {
         fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
         try {
             UsbBroker(context).use { broker -> VirtualIphone(broker).use { sim ->
-                val controller = RootlessSessionController(layout, loader.resolvePackagedExecutable("proot").getOrThrow(),
-                    loader.resolvePackagedExecutable("proot-loader").getOrThrow(), usbBroker = broker)
+                val controller = RootlessSessionController(layout, dev.terminal.runtime.rootless.RootlessEngine.Proot(loader.resolvePackagedExecutable("proot").getOrThrow(),
+                    loader.resolvePackagedExecutable("proot-loader").getOrThrow()), usbBroker = broker)
                 try {
                     matrix(sim, directory) { args -> runBlocking {
                         val events = Channel<SessionEvent>(Channel.UNLIMITED)

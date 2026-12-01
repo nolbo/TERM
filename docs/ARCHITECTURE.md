@@ -170,6 +170,18 @@ remaining gates are recorded in [implementation status](USERSPACE_ENGINE_IMPLEME
 The current PRoot backend, session ownership and installed Environment storage
 remain authoritative until those gates pass.
 
+The separately implemented [Userspace engine v2](USERSPACE_ENGINE_V2_DESIGN.md)
+(`ue2`, [implementation status](USERSPACE_ENGINE_V2_IMPLEMENTATION.md)) is wired in
+as an opt-in engine of the same Rootless backend. PRoot stays the default and
+authoritative engine. ue2 is selected per Environment, only when the Environment
+was created with `runtimeMetadata.engine = "ue2"` in a build that packages the
+engine (`rootlessEngineV2Payload`); the choice is immutable, has no Settings option
+and never falls back to PRoot. `RootlessEngine` (Proot or Ue2) is threaded through
+`RootlessDebianBackend`, `RootlessEnvironmentSetup` and `RootlessSessionController`;
+PTY, attach/detach, service ownership and UI are unchanged and do not know the
+engine. Until the enforcing-device gate (P0) passes this is for local or flagged
+builds only; see [RUNTIMES.md](RUNTIMES.md#userspace-engine-v2-opt-in).
+
 AVF Linux is a separate, optional real-kernel environment. It requires device
 support and privileged/product deployment. Normal APK permission declarations
 cannot grant signature permissions. Keep AVF-specific APIs behind the AVF
@@ -360,7 +372,7 @@ android-app (UI process / renderer)
 android-runtime :vmhost (session owner)
         │ UnifiedSessionRegistry
         ├── NativeSessionController ── Bionic PTY
-        ├── RootlessSessionController ── packaged PRoot + selected distribution rootfs
+        ├── RootlessSessionController ── packaged PRoot (or opt-in ue2) + selected distribution rootfs
         └── ProtocolSessionClient ── vsock ── droid-sessiond (AVF PTY owner)
 ```
 
@@ -535,6 +547,8 @@ See `ROOTLESS_DISTRIBUTIONS.md` for catalog details. Its PRoot executable may on
 downloaded executable code under writable app data is rejected by design.
 The checked payload is staged into the APK as `libproot.so` and
 `libproot-loader.so`; a clean build does not depend on ignored local JNI files.
+An opt-in build also stages the pinned Userspace engine v2 as `libue2.so`, resolved
+through the same allow-list; without `rootlessEngineV2Payload` the APK has no ue2.
 
 ## Alternatives considered
 

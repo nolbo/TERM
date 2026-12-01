@@ -33,5 +33,8 @@
     <string name="userspace_faststat">Faststat</string>
     <string name="userspace_abi">ABI</string>
     <string name="userspace_storage_links">스토리지 링크 방식</string>
+    <string name="userspace_engine_v2">Userspace 엔진 v2(ue2)</string>
+    <string name="userspace_engine_v2_not_included">이 빌드에 없음</string>
+    <string name="userspace_engine_v2_digest">SHA-256 %1$s</string>
     <string name="userspace_limitations_note">PRoot는 실제 root 권한·Linux namespace·cgroup·커널 마운트·완전한 systemd 부팅을 지원하지 않습니다. 시스템 호출·파일 변환에 성능 비용이 있으며 실제 Linux 커널이 필요한 기능에는 AVF가 필요할 수 있습니다.</string>
 </resources>

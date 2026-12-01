@@ -20,7 +20,7 @@ class RootlessStorageFormatTest {
             RootlessStorageFormat.prepareNewInstallation(layout.rootfs.toPath())
             assertTrue(RootlessStorageFormat.usesNativeLinks(layout.rootfs.toPath()))
             assertEquals(permissions, Files.getPosixFilePermissions(layout.rootfs.toPath()))
-            val launch = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"),
+            val launch = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")),
                 "/bin/sh", "/root", emptyMap()).arguments.toList()
             assertFalse(launch.contains("--link2symlink"))
             assertTrue(launch.contains("-0"))
@@ -49,6 +49,16 @@ class RootlessStorageFormatTest {
         }
     }
 
+    @Test fun earlyHardLinkProbeReportsRefusalAndLeavesNothingBehind() {
+        val root = temporary.newFolder("early-probe").toPath()
+        assertTrue(rootlessStorageKeepsHardLinks(root))
+        assertFalse(rootlessStorageKeepsHardLinks(root) { link, original ->
+            throw java.nio.file.FileSystemException(link.toString(), original.toString(), "Operation not permitted")
+        })
+        assertFalse(rootlessStorageKeepsHardLinks(root) { link, _ -> Files.write(link, byteArrayOf(2)) })
+        Files.list(root).use { assertEquals(0L, it.count()) }
+    }
+
     @Test fun failedProbeIntegrityDoesNotPublishAFormat() {
         val root = temporary.newFolder("bad-link").toPath()
         assertTrue(runCatching {
@@ -62,7 +72,7 @@ class RootlessStorageFormatTest {
     @Test fun unmarkedUserImageIsNotSilentlyReinterpreted() {
         val layout = RootlessDebianLayout(File(temporary.root, "rootless/debian"))
         assertFalse(RootlessStorageFormat.usesNativeLinks(layout.rootfs.toPath()))
-        val launch = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"),
+        val launch = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")),
             "/bin/sh", "/root", emptyMap()).arguments.toList()
         assertTrue(launch.contains("--link2symlink"))
     }
@@ -82,7 +92,7 @@ class RootlessStorageFormatTest {
             repeat(2) {
                 assertEquals(RootlessStorageFormat.LaunchFormat.LEGACY_EMULATED,
                     RootlessStorageFormat.resolveForLaunch(root))
-                val spec = buildRootlessLaunchSpec(layout, File("/proot"), File("/loader"),
+                val spec = buildRootlessLaunchSpec(layout, RootlessEngine.Proot(File("/proot"), File("/loader")),
                     "/bin/sh", "/root", emptyMap(), accelerationLibrary = library)
                 assertTrue(spec.arguments.contains("--link2symlink"))
                 assertTrue(spec.arguments.any { it.contains("terminal-faststat.so") })

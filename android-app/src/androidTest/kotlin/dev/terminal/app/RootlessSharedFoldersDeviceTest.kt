@@ -48,7 +48,7 @@ class RootlessSharedFoldersDeviceTest {
             Os.prctl(OsConstants.PR_SET_DUMPABLE, 0, 0, 0, 0)
             layouts.forEach { layout ->
                 File(directory, "guest.txt").delete()
-                val controller = RootlessSessionController(layout, proot, loader,
+                val controller = RootlessSessionController(layout, dev.terminal.runtime.rootless.RootlessEngine.Proot(proot, loader),
                     sharedFolders = { listOf(SharedFolderBinding(folder, directory)) })
                 val events = Channel<SessionEvent>(Channel.UNLIMITED)
                 val collector = launch(start = CoroutineStart.UNDISPATCHED) { controller.events.collect { events.send(it) } }

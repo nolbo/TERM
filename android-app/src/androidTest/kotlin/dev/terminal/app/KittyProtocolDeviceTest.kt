@@ -143,8 +143,8 @@ class KittyProtocolDeviceTest {
         val shm = File(layout.tmp, "graphics-shm").apply { mkdirs() }
         val shared = File(shm, "kitty-$token")
         val loader = ApkNativeExecutableLoader(context)
-        val controller = RootlessSessionController(layout, loader.resolvePackagedExecutable("proot").getOrThrow(),
-            loader.resolvePackagedExecutable("proot-loader").getOrThrow())
+        val controller = RootlessSessionController(layout, dev.terminal.runtime.rootless.RootlessEngine.Proot(loader.resolvePackagedExecutable("proot").getOrThrow(),
+            loader.resolvePackagedExecutable("proot-loader").getOrThrow()))
         try {
             val script = "printf '\\000\\000\\377' > /dev/shm/${shared.name}; " + shellGraphic("a=T,i=52,t=t,f=24,s=1,v=1,C=1,q=2", "/tmp/${source.name}") +
                 shellGraphic("a=T,i=53,t=s,f=24,s=1,v=1,C=1,q=2", "/${shared.name}")
