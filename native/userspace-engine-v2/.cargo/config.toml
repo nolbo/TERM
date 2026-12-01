@@ -1,0 +1,4 @@
+# The engine must not depend on libc, so atomics are inlined instead of
+# calling the outlined helpers that probe hwcaps through getauxval.
+[build]
+rustflags = ["-C", "target-feature=-outline-atomics"]
