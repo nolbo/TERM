@@ -1,0 +1,172 @@
+//! Starting a session: the only code that runs without the filter.
+
+use ue2_core::abi::*;
+use ue2_core::bpf::{self, Insn};
+use ue2_core::path::Bind;
+use ue2_core::state::{encode_config, CONFIG_MAX, FLAG_DEBUG, MAX_BINDS};
+use ue2_core::syscalls::nr;
+
+use crate::exec;
+use crate::fs::{resolve_buffered, Loc};
+use crate::loader::Stack;
+use crate::log::{fatal, Arg};
+use crate::pool::{self, Work};
+use crate::state::{self, session};
+use crate::sys::{self, sys};
+
+const MFD_CLOEXEC: usize = 1;
+const MFD_ALLOW_SEALING: usize = 2;
+const F_ADD_SEALS: usize = 1033;
+const ALL_SEALS: usize = 0xf;
+const PR_SET_NO_NEW_PRIVS: usize = 38;
+const SECCOMP_SET_MODE_FILTER: usize = 1;
+
+const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--cwd DIR] [--debug] [--] PROGRAM [ARG]...\n";
+
+unsafe fn cstr(ptr: usize) -> &'static [u8] {
+    let mut len = 0;
+    while *((ptr + len) as *const u8) != 0 {
+        len += 1;
+    }
+    core::slice::from_raw_parts(ptr as *const u8, len)
+}
+
+fn usage(problem: &[u8]) -> ! {
+    crate::log::write(&[Arg::S(b"ue2: "), Arg::S(problem), Arg::S(b"\n"), Arg::S(USAGE)]);
+    sys::exit_group(2)
+}
+
+/// Stores the configuration in a sealed memory file on `CONFIG_FD`.
+fn publish_config(flags: u32, root: &[u8], binds: &[Bind]) {
+    let Ok(area) = sys::mmap(0, CONFIG_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) else {
+        fatal(&[Arg::S(b"out of memory")]);
+    };
+    // SAFETY: a fresh private mapping of that length.
+    let blob = unsafe { core::slice::from_raw_parts_mut(area as *mut u8, CONFIG_MAX) };
+    let Ok(len) = encode_config(flags, root, binds, blob) else {
+        usage(b"paths must be absolute, without `.`, `..` or doubled or trailing slashes");
+    };
+    let stored = (|| -> Result<(), i32> {
+        let memory = sys!(nr::MEMFD_CREATE, b"ue2-session\0".as_ptr(), MFD_CLOEXEC | MFD_ALLOW_SEALING)? as i32;
+        sys::write_all(memory, &blob[..len])?;
+        sys!(nr::FCNTL, memory, F_ADD_SEALS, ALL_SEALS)?;
+        sys::dup3(memory, CONFIG_FD)?;
+        sys::close(memory);
+        Ok(())
+    })();
+    if let Err(errno) = stored {
+        fatal(&[Arg::S(b"cannot store the session configuration: errno "), Arg::D(errno as i64)]);
+    }
+    sys::munmap(area, CONFIG_MAX);
+}
+
+fn install_filter() {
+    #[repr(C)]
+    struct Program {
+        len: u16,
+        insns: *const Insn,
+    }
+    let program = bpf::build(session().vestibule_offset);
+    let insns = program.as_slice();
+    let descriptor = Program { len: insns.len() as u16, insns: insns.as_ptr() };
+    let installed = sys!(nr::PRCTL, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+        .and_then(|_| sys!(nr::SECCOMP, SECCOMP_SET_MODE_FILTER, 0, &descriptor as *const Program));
+    if let Err(errno) = installed {
+        fatal(&[Arg::S(b"cannot install the session filter: errno "), Arg::D(errno as i64)]);
+    }
+}
+
+/// Resolves a guest path given on the command line into `work.r1`.
+fn enter(work: &mut Work, path: &[u8]) {
+    if path.len() >= work.bufs.upath.len() {
+        fatal(&[Arg::S(b"path too long: "), Arg::S(path)]);
+    }
+    work.bufs.upath[..path.len()].copy_from_slice(path);
+    match resolve_buffered(&mut work.bufs, &mut work.r1, AT_FDCWD, path.len(), true) {
+        Ok(Loc::Host) => {}
+        _ => fatal(&[Arg::S(b"cannot resolve "), Arg::S(path)]),
+    }
+}
+
+/// Parses the command line, establishes the session and execs the program.
+///
+/// # Safety
+///
+/// Called once, single threaded, with the vestibule already mapped.
+pub unsafe fn run(stack: &Stack) -> ! {
+    let arg = |index: usize| -> &'static [u8] { cstr(*stack.argv.add(index)) };
+    let mut root: &[u8] = b"";
+    let mut cwd: &[u8] = b"/";
+    let mut flags = 0;
+    let mut binds = [Bind { guest: b"", host: b"" }; MAX_BINDS];
+    let mut nbinds = 0;
+    let mut index = 1;
+    while index < stack.argc {
+        let word = arg(index);
+        let mut value = || -> &'static [u8] {
+            index += 1;
+            if index >= stack.argc {
+                usage(b"an option is missing its value");
+            }
+            arg(index)
+        };
+        match word {
+            b"--rootfs" => root = value(),
+            b"--cwd" => cwd = value(),
+            b"--bind" => {
+                let spec = value();
+                let Some(colon) = spec.iter().position(|byte| *byte == b':') else {
+                    usage(b"--bind takes HOST:GUEST");
+                };
+                if nbinds == MAX_BINDS {
+                    usage(b"too many binds");
+                }
+                binds[nbinds] = Bind { host: &spec[..colon], guest: &spec[colon + 1..] };
+                nbinds += 1;
+            }
+            b"--debug" => flags |= FLAG_DEBUG,
+            b"--" => {
+                index += 1;
+                break;
+            }
+            _ if word.first() == Some(&b'-') => usage(b"unknown option"),
+            _ => break,
+        }
+        index += 1;
+    }
+    if root.is_empty() {
+        usage(b"--rootfs is required");
+    }
+    if index >= stack.argc {
+        usage(b"no program given");
+    }
+
+    publish_config(flags, root, &binds[..nbinds]);
+    state::load_config();
+
+    let top = pool::ue2_stack_acquire();
+    let work = pool::work_of(top);
+    if cwd.first() != Some(&b'/') {
+        usage(b"--cwd must be an absolute guest path");
+    }
+    enter(work, cwd);
+    if let Err(errno) = sys!(nr::CHDIR, work.r1.host.as_ptr()) {
+        fatal(&[Arg::S(b"cannot enter "), Arg::S(cwd), Arg::S(b": errno "), Arg::D(errno as i64)]);
+    }
+
+    // From here on only the gate may issue system calls.
+    install_filter();
+
+    let program = arg(index);
+    enter(work, program);
+    let argv = stack.argv.add(index) as usize;
+    let errno = match exec::prepare(work, program, argv, stack.envp as usize, sys::sigmask() & !UNBLOCKABLE) {
+        Ok(tail) => {
+            let errno = exec::commit(&tail);
+            exec::abandon(&tail);
+            errno
+        }
+        Err(errno) => errno,
+    };
+    fatal(&[Arg::S(b"cannot execute "), Arg::S(program), Arg::S(b": errno "), Arg::D(errno as i64)])
+}

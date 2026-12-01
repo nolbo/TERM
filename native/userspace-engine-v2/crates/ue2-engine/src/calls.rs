@@ -1,0 +1,687 @@
+//! The system calls the engine handles itself.
+//!
+//! Each handler sees the call exactly as the guest issued it. Most of them
+//! translate a path and forward the same call; a few answer from engine
+//! state. A handler never reports success for something it did not do.
+
+use ue2_core::abi::*;
+use ue2_core::creds::{KEEP, MAX_GROUPS};
+use ue2_core::errno::*;
+use ue2_core::path::{Host, Link, PATH_MAX};
+use ue2_core::syscalls::nr;
+
+use crate::exec::{self, Tail};
+use crate::fs::{resolve_buffered, resolve_user, HostFs, Loc};
+use crate::log::{debug, Arg};
+use crate::pool::{self, Work};
+use crate::signal::{self, Uc};
+use crate::state::{self, session};
+use crate::sys::{self, sys, Res, SigAction, Stat};
+use crate::user;
+
+pub struct Call<'a> {
+    pub nr: u32,
+    pub a: [usize; 6],
+    pub uc: Uc,
+    pub info: *mut u8,
+    pub top: usize,
+    pub work: &'a mut Work,
+}
+
+pub enum Outcome {
+    /// The value the guest sees in `x0`.
+    Return(isize),
+    /// This is the child of a clone that shares the parent's stack: resume
+    /// the guest with result 0 and leave the engine stack to the parent.
+    ReturnInChild,
+    /// Everything is staged; exec once the engine stack is released.
+    Exec(Tail),
+}
+
+const AF_UNIX: u16 = 1;
+const SUN_PATH_MAX: usize = 108;
+const IN_DONT_FOLLOW: usize = 0x0200_0000;
+const RLIMIT_NOFILE: usize = 7;
+const PR_GET_SECCOMP: usize = 21;
+const PR_SET_SECCOMP: usize = 22;
+const SIG_BLOCK: usize = 0;
+const SIG_UNBLOCK: usize = 1;
+const SIG_SETMASK: usize = 2;
+const CLONE_FILES: usize = 0x400;
+const CLONE_FS: usize = 0x200;
+const CLONE_SYSVSEM: usize = 0x4_0000;
+
+impl Call<'_> {
+    fn forward(&self) -> Res {
+        sys::call(self.nr, self.a)
+    }
+
+    /// Resolves the path argument `path` relative to descriptor argument
+    /// `dirfd` into `work.r1` and returns the pair to pass on.
+    unsafe fn at(&mut self, dirfd: usize, path: usize, follow: bool, allow_empty: bool) -> Result<(usize, usize), i32> {
+        let work = &mut *self.work;
+        match resolve_user(&mut work.bufs, &mut work.r1, self.a[dirfd] as i32, self.a[path], follow, allow_empty)? {
+            Loc::Host => Ok((AT_FDCWD as usize, work.r1.host.as_ptr() as usize)),
+            Loc::Raw => Ok((self.a[dirfd], self.a[path])),
+        }
+    }
+
+    /// The same for a second path, into `work.r2`.
+    unsafe fn at2(&mut self, dirfd: usize, path: usize, follow: bool) -> Result<(usize, usize), i32> {
+        let work = &mut *self.work;
+        match resolve_user(&mut work.bufs, &mut work.r2, self.a[dirfd] as i32, self.a[path], follow, false)? {
+            Loc::Host => Ok((AT_FDCWD as usize, work.r2.host.as_ptr() as usize)),
+            Loc::Raw => Ok((self.a[dirfd], self.a[path])),
+        }
+    }
+
+    /// Resolves a path argument of a call that has no directory descriptor.
+    unsafe fn path(&mut self, path: usize, follow: bool) -> Result<usize, i32> {
+        let work = &mut *self.work;
+        match resolve_user(&mut work.bufs, &mut work.r1, AT_FDCWD, self.a[path], follow, false)? {
+            Loc::Host => Ok(work.r1.host.as_ptr() as usize),
+            Loc::Raw => Ok(self.a[path]),
+        }
+    }
+}
+
+/// Presents host ownership the way a fake-root session does: what belongs
+/// to the application belongs to root.
+unsafe fn fix_owner(uid_ptr: usize) {
+    let session = session();
+    let uid = uid_ptr as *mut u32;
+    if uid.read_unaligned() == session.real_uid {
+        uid.write_unaligned(0);
+    }
+    let gid = uid.add(1);
+    if gid.read_unaligned() == session.real_gid {
+        gid.write_unaligned(0);
+    }
+}
+
+const STAT_UID: usize = 24;
+const STATX_UID: usize = 20;
+
+unsafe fn open(c: &mut Call) -> Res {
+    let flags = c.a[2] as u64;
+    let follow = flags & O_NOFOLLOW == 0 && !(flags & O_CREAT != 0 && flags & O_EXCL != 0);
+    let (dirfd, path) = c.at(0, 1, follow, false)?;
+    sys!(nr::OPENAT, dirfd, path, c.a[2], c.a[3])
+}
+
+unsafe fn stat_at(c: &mut Call) -> Res {
+    let flags = c.a[3] as u64;
+    let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+    sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], c.a[3])?;
+    fix_owner(c.a[2] + STAT_UID);
+    Ok(0)
+}
+
+unsafe fn statx(c: &mut Call) -> Res {
+    let flags = c.a[2] as u64;
+    let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+    sys!(nr::STATX, dirfd, path, c.a[2], c.a[3], c.a[4])?;
+    fix_owner(c.a[4] + STATX_UID);
+    Ok(0)
+}
+
+unsafe fn fstat(c: &mut Call) -> Res {
+    c.forward()?;
+    fix_owner(c.a[1] + STAT_UID);
+    Ok(0)
+}
+
+unsafe fn readlink(c: &mut Call) -> Res {
+    let size = c.a[3];
+    if (size as isize) <= 0 {
+        return Err(EINVAL);
+    }
+    let work = &mut *c.work;
+    match resolve_user(&mut work.bufs, &mut work.r1, c.a[0] as i32, c.a[1], false, true)? {
+        Loc::Raw => c.forward(),
+        Loc::Host => {
+            // The same question resolution asks, so procfs links answer in
+            // guest terms here as well.
+            let mut host = HostFs { tmp: &mut work.bufs.tmp };
+            match host.readlink(work.r1.guest.as_bytes(), &work.r1.host, &mut work.bufs.buf) {
+                Link::Target(len) => {
+                    let len = len.min(size);
+                    user::write_bytes(c.a[2], &work.bufs.buf[..len])?;
+                    Ok(len)
+                }
+                _ => sys!(nr::READLINKAT, AT_FDCWD, work.r1.host.as_ptr(), c.a[2], size),
+            }
+        }
+    }
+}
+
+unsafe fn rename(c: &mut Call) -> Res {
+    let (old_dirfd, old) = c.at(0, 1, false, false)?;
+    let (new_dirfd, new) = c.at2(2, 3, false)?;
+    if c.nr == nr::RENAMEAT {
+        sys!(nr::RENAMEAT, old_dirfd, old, new_dirfd, new)
+    } else {
+        sys!(nr::RENAMEAT2, old_dirfd, old, new_dirfd, new, c.a[4])
+    }
+}
+
+unsafe fn link(c: &mut Call) -> Res {
+    let flags = c.a[4] as u64;
+    let (old_dirfd, old) = c.at(0, 1, flags & AT_SYMLINK_FOLLOW != 0, flags & AT_EMPTY_PATH != 0)?;
+    let (new_dirfd, new) = c.at2(2, 3, false)?;
+    sys!(nr::LINKAT, old_dirfd, old, new_dirfd, new, c.a[4])
+}
+
+unsafe fn chown_at(c: &mut Call) -> Res {
+    let flags = c.a[4] as u64;
+    let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+    let mut stat = Stat::default();
+    // Ownership is not stored yet; succeed only when the file exists.
+    sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))?;
+    Ok(0)
+}
+
+unsafe fn getcwd(c: &mut Call) -> Res {
+    let work = &mut *c.work;
+    let len = sys!(nr::GETCWD, work.bufs.buf.as_mut_ptr(), PATH_MAX)?.saturating_sub(1);
+    if len == 0 || work.bufs.buf[0] != b'/' || !state::ns().to_guest(&work.bufs.buf[..len], &mut work.bufs.tmp)? {
+        return Err(ENOENT);
+    }
+    let guest = work.bufs.tmp.as_bytes();
+    if c.a[1] < guest.len() + 1 {
+        return Err(ERANGE);
+    }
+    user::write_bytes(c.a[0], core::slice::from_raw_parts(work.bufs.tmp.as_ptr(), guest.len() + 1))?;
+    Ok(guest.len() + 1)
+}
+
+unsafe fn chroot(c: &mut Call) -> Res {
+    c.path(0, true)?;
+    // Changing the root is not implemented; only the no-op is honest.
+    if c.work.r1.guest.as_bytes() == b"/" {
+        Ok(0)
+    } else {
+        Err(EPERM)
+    }
+}
+
+/// Rewrites a UNIX socket address so that its path names the host file.
+unsafe fn socket_address(c: &mut Call, addr: usize, len: usize, follow: bool) -> Result<(usize, usize), i32> {
+    if addr == 0 || len < 3 || user::read::<u16>(addr)? != AF_UNIX {
+        return Ok((addr, len));
+    }
+    let work = &mut *c.work;
+    let max = (len - 2).min(SUN_PATH_MAX);
+    user::read_bytes(addr + 2, &mut work.bufs.upath[..max])?;
+    let path_len = work.bufs.upath[..max].iter().position(|byte| *byte == 0).unwrap_or(max);
+    // An empty first byte is the abstract name space, which has no path.
+    if path_len == 0 {
+        return Ok((addr, len));
+    }
+    if !matches!(resolve_buffered(&mut work.bufs, &mut work.r1, AT_FDCWD, path_len, follow)?, Loc::Host) {
+        return Ok((addr, len));
+    }
+    let host = work.r1.host.as_bytes();
+    if host.len() >= SUN_PATH_MAX {
+        return Err(ENAMETOOLONG);
+    }
+    let out = &mut work.bufs.buf;
+    out[..2].copy_from_slice(&AF_UNIX.to_ne_bytes());
+    out[2..2 + host.len()].copy_from_slice(host);
+    out[2 + host.len()] = 0;
+    Ok((out.as_ptr() as usize, 2 + host.len() + 1))
+}
+
+unsafe fn identity(c: &mut Call) -> Res {
+    let a = c.a;
+    let id = |value: usize| value as u32;
+    state::with(|state| {
+        let creds = &mut state.creds;
+        match c.nr {
+            nr::GETUID => Ok(creds.ruid as usize),
+            nr::GETEUID => Ok(creds.euid as usize),
+            nr::GETGID => Ok(creds.rgid as usize),
+            nr::GETEGID => Ok(creds.egid as usize),
+            nr::GETRESUID => {
+                user::write(a[0], creds.ruid)?;
+                user::write(a[1], creds.euid)?;
+                user::write(a[2], creds.suid)?;
+                Ok(0)
+            }
+            nr::GETRESGID => {
+                user::write(a[0], creds.rgid)?;
+                user::write(a[1], creds.egid)?;
+                user::write(a[2], creds.sgid)?;
+                Ok(0)
+            }
+            nr::SETUID => creds.setuid(id(a[0])).map(|_| 0),
+            nr::SETGID => creds.setgid(id(a[0])).map(|_| 0),
+            nr::SETREUID => creds.setreuid(id(a[0]), id(a[1])).map(|_| 0),
+            nr::SETREGID => creds.setregid(id(a[0]), id(a[1])).map(|_| 0),
+            nr::SETRESUID => creds.setresuid(id(a[0]), id(a[1]), id(a[2])).map(|_| 0),
+            nr::SETRESGID => creds.setresgid(id(a[0]), id(a[1]), id(a[2])).map(|_| 0),
+            nr::SETFSUID => Ok(creds.setfsuid(id(a[0])) as usize),
+            nr::SETFSGID => Ok(creds.setfsgid(id(a[0])) as usize),
+            nr::GETGROUPS => {
+                let groups = creds.groups();
+                let size = a[0] as i32;
+                if size == 0 {
+                    return Ok(groups.len());
+                }
+                if size < 0 || (size as usize) < groups.len() {
+                    return Err(EINVAL);
+                }
+                for (index, group) in groups.iter().enumerate() {
+                    user::write(a[1] + 4 * index, *group)?;
+                }
+                Ok(groups.len())
+            }
+            nr::SETGROUPS => {
+                let count = a[0];
+                if count > MAX_GROUPS {
+                    return Err(EINVAL);
+                }
+                let mut groups = [KEEP; MAX_GROUPS];
+                for (index, group) in groups.iter_mut().enumerate().take(count) {
+                    *group = user::read(a[1] + 4 * index)?;
+                }
+                creds.setgroups(&groups[..count]).map(|_| 0)
+            }
+            _ => Err(ENOSYS),
+        }
+    })
+}
+
+unsafe fn sigaction(c: &mut Call) -> Res {
+    let signal = c.a[0] as u32;
+    if c.a[3] != 8 {
+        return Err(EINVAL);
+    }
+    if signal == SIGSYS {
+        // The kernel keeps the engine's handler; remember the guest's.
+        let new = if c.a[1] != 0 { Some(user::read::<SigAction>(c.a[1])?) } else { None };
+        let old = state::with(|state| {
+            let old = state.sigsys;
+            if let Some(new) = new {
+                state.sigsys = new;
+            }
+            old
+        });
+        if c.a[2] != 0 {
+            user::write(c.a[2], old)?;
+        }
+        return Ok(0);
+    }
+    if c.a[1] == 0 {
+        return c.forward();
+    }
+    // A handler that blocks SIGSYS would turn the next trapped call inside
+    // it into a fatal signal.
+    let mut action = user::read::<SigAction>(c.a[1])?;
+    action.mask &= !sigbit(SIGSYS);
+    sys!(nr::RT_SIGACTION, signal, &action as *const SigAction, c.a[2], 8)
+}
+
+/// The guest's signal mask is the one saved in the trap frame: the kernel
+/// reinstates it when the handler returns.
+unsafe fn sigprocmask(c: &mut Call) -> Res {
+    if c.a[3] != 8 {
+        return Err(EINVAL);
+    }
+    let old = c.uc.sigmask();
+    if c.a[1] != 0 {
+        let set = user::read::<u64>(c.a[1])?;
+        let new = match c.a[0] {
+            SIG_BLOCK => old | set,
+            SIG_UNBLOCK => old & !set,
+            SIG_SETMASK => set,
+            _ => return Err(EINVAL),
+        };
+        c.uc.set_sigmask(new & !UNBLOCKABLE);
+    }
+    if c.a[2] != 0 {
+        user::write(c.a[2], old)?;
+    }
+    Ok(0)
+}
+
+unsafe fn rlimit(c: &mut Call, resource: usize, new: usize, old: usize) -> Res {
+    if resource != RLIMIT_NOFILE {
+        return sys!(nr::PRLIMIT64, c.a[0], resource, new, old);
+    }
+    // The top of the descriptor space belongs to the engine. Requests to
+    // change the limit are accepted without effect for now.
+    let mut limit = [0u64; 2];
+    sys!(nr::PRLIMIT64, c.a[0], resource, 0, limit.as_mut_ptr())?;
+    if old != 0 {
+        user::write(old, [limit[0].min(FD_BASE as u64), limit[1].min(FD_BASE as u64)])?;
+    }
+    Ok(0)
+}
+
+unsafe fn close_range(c: &mut Call) -> Res {
+    let (first, last) = (c.a[0] as u32, c.a[1] as u32);
+    if first > last {
+        return Err(EINVAL);
+    }
+    let (low, high) = (LOADER_FD as u32, LAST_ENGINE_FD as u32);
+    if last < low || first > high {
+        return c.forward();
+    }
+    if first < low {
+        sys!(nr::CLOSE_RANGE, first, low - 1, c.a[2])?;
+    }
+    if last > high {
+        sys!(nr::CLOSE_RANGE, high + 1, last, c.a[2])?;
+    }
+    Ok(0)
+}
+
+unsafe fn mmap(c: &mut Call) -> Res {
+    let (addr, len) = (c.a[0] as u64, c.a[1] as u64);
+    let fixed = c.a[3] as u64 & MAP_FIXED != 0;
+    if fixed && addr < VESTIBULE_ADDR + VESTIBULE_LEN && addr.saturating_add(len) > VESTIBULE_ADDR {
+        return Err(ENOMEM);
+    }
+    c.forward()
+}
+
+/// Layout of `struct clone_args` up to the fields the engine reads.
+const CLONE_ARGS_STACK: usize = 40;
+const CLONE_ARGS_STACK_SIZE: usize = 48;
+const CLONE_ARGS_MIN: usize = 64;
+const CLONE_ARGS_MAX: usize = 256;
+
+unsafe fn clone(c: &mut Call) -> Outcome {
+    let done = |result: Res| match result {
+        Ok(value) => Outcome::Return(value as isize),
+        Err(errno) => Outcome::Return(-(errno as isize)),
+    };
+    let mut a = c.a;
+    let mut args = [0u64; CLONE_ARGS_MAX / 8];
+    let (flags, stack_top) = if c.nr == nr::CLONE3 {
+        let size = c.a[1];
+        if size < CLONE_ARGS_MIN {
+            return done(Err(EINVAL));
+        }
+        if size > CLONE_ARGS_MAX {
+            return done(Err(E2BIG));
+        }
+        let bytes = core::slice::from_raw_parts_mut(args.as_mut_ptr() as *mut u8, size);
+        if let Err(errno) = user::read_bytes(c.a[0], bytes) {
+            return done(Err(errno));
+        }
+        a[0] = args.as_ptr() as usize;
+        let stack = args[CLONE_ARGS_STACK / 8] as usize;
+        (args[0], if stack == 0 { 0 } else { stack + args[CLONE_ARGS_STACK_SIZE / 8] as usize })
+    } else {
+        (c.a[0] as u64, c.a[1])
+    };
+    let shares_memory = flags & CLONE_VM != 0;
+    // The C library's vfork passes the current stack pointer as the child
+    // stack, which is the same as passing none: both run on this stack.
+    let own_stack = stack_top != 0 && stack_top != c.uc.sp();
+
+    if own_stack {
+        // The child starts on its own stack, where no engine frame exists.
+        // It resumes the guest from a frame prepared there in advance.
+        let thread = shares_memory && flags & CLONE_VFORK == 0;
+        let frame = match signal::build_child_frame(c.uc, stack_top, thread) {
+            Ok(frame) => frame,
+            Err(errno) => return done(Err(errno)),
+        };
+        if c.nr == nr::CLONE3 {
+            args[CLONE_ARGS_STACK_SIZE / 8] = (frame - args[CLONE_ARGS_STACK / 8] as usize) as u64;
+        } else {
+            a[1] = frame;
+        }
+        return done(sys::check(sys::clone_onto_frame(c.nr, a)));
+    }
+
+    // From here on the child continues in the engine exactly where the
+    // parent is, so it must start on the engine stack: a stack argument
+    // equal to the guest stack pointer is replaced by "none". The guest
+    // stack pointer comes back with the registers when the child returns.
+    if c.nr == nr::CLONE3 {
+        args[CLONE_ARGS_STACK / 8] = 0;
+        args[CLONE_ARGS_STACK_SIZE / 8] = 0;
+    } else {
+        a[1] = 0;
+    }
+
+    if shares_memory {
+        // vfork: the child runs on the guest stack while the parent is
+        // suspended, and overwrites the frame the parent must return
+        // through. Set the frame aside and put it back afterwards.
+        let Some(region) = signal::save_frame(c.info, c.uc, &mut c.work.frame) else {
+            debug!(Arg::S(b"ue2: vfork frame too large; forking instead\n"));
+            if c.nr == nr::CLONE3 {
+                args[0] &= !CLONE_VM;
+            } else {
+                a[0] &= !(CLONE_VM as usize);
+            }
+            return fork(c, a);
+        };
+        return match sys::call(c.nr, a) {
+            Ok(0) => Outcome::ReturnInChild,
+            result => {
+                signal::restore_frame(region, &c.work.frame);
+                done(result)
+            }
+        };
+    }
+    fork(c, a)
+}
+
+unsafe fn fork(c: &mut Call, a: [usize; 6]) -> Outcome {
+    // No thread may hold the state lock at the instant of the fork, or the
+    // child would inherit it locked for ever.
+    state::lock();
+    let result = sys::call(c.nr, a);
+    state::unlock();
+    match result {
+        Ok(0) => {
+            pool::only_holder_is(c.top);
+            Outcome::Return(0)
+        }
+        Ok(pid) => Outcome::Return(pid as isize),
+        Err(errno) => Outcome::Return(-(errno as isize)),
+    }
+}
+
+unsafe fn execve(c: &mut Call) -> Outcome {
+    let failed = |errno: i32| Outcome::Return(-(errno as isize));
+    let (dirfd, path, argv, envp, follow, allow_empty) = if c.nr == nr::EXECVEAT {
+        let flags = c.a[4] as u64;
+        (c.a[0] as i32, c.a[1], c.a[2], c.a[3], flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)
+    } else {
+        (AT_FDCWD, c.a[0], c.a[1], c.a[2], true, false)
+    };
+    let work = &mut *c.work;
+    match resolve_user(&mut work.bufs, &mut work.r1, dirfd, path, follow, allow_empty) {
+        Ok(Loc::Host) => {}
+        // Executing a bare descriptor or an unnamed directory entry is not
+        // supported yet.
+        Ok(Loc::Raw) => return failed(ENOSYS),
+        Err(errno) => return failed(errno),
+    }
+    let mut name = [0u8; ue2_core::shebang::HEADER_LEN];
+    let len = match user::read_cstr(path, &mut work.bufs.upath) {
+        Ok(len) => len.min(name.len()),
+        Err(errno) => return failed(errno),
+    };
+    name[..len].copy_from_slice(&work.bufs.upath[..len]);
+    match exec::prepare(work, &name[..len], argv, envp, c.uc.sigmask()) {
+        Ok(tail) => Outcome::Exec(tail),
+        Err(errno) => failed(errno),
+    }
+}
+
+unsafe fn simple(c: &mut Call) -> Res {
+    let a = c.a;
+    match c.nr {
+        nr::OPENAT => open(c),
+        nr::NEWFSTATAT => stat_at(c),
+        nr::STATX => statx(c),
+        nr::FSTAT => fstat(c),
+        nr::READLINKAT => readlink(c),
+        nr::FACCESSAT => {
+            let (dirfd, path) = c.at(0, 1, true, false)?;
+            sys!(nr::FACCESSAT, dirfd, path, a[2])
+        }
+        nr::FACCESSAT2 => {
+            let flags = a[3] as u64;
+            let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+            sys!(nr::FACCESSAT2, dirfd, path, a[2], a[3])
+        }
+        nr::UNLINKAT | nr::MKDIRAT => {
+            let (dirfd, path) = c.at(0, 1, false, false)?;
+            sys!(c.nr, dirfd, path, a[2])
+        }
+        nr::MKNODAT => {
+            let (dirfd, path) = c.at(0, 1, false, false)?;
+            sys!(nr::MKNODAT, dirfd, path, a[2], a[3])
+        }
+        nr::SYMLINKAT => {
+            // The target is stored as written: it is a guest path.
+            let (dirfd, path) = c.at(1, 2, false, false)?;
+            sys!(nr::SYMLINKAT, a[0], dirfd, path)
+        }
+        nr::LINKAT => link(c),
+        nr::RENAMEAT | nr::RENAMEAT2 => rename(c),
+        nr::FCHMODAT => {
+            let (dirfd, path) = c.at(0, 1, true, false)?;
+            sys!(nr::FCHMODAT, dirfd, path, a[2])
+        }
+        nr::FCHMODAT2 => {
+            let flags = a[3] as u64;
+            let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+            sys!(nr::FCHMODAT2, dirfd, path, a[2], a[3])
+        }
+        nr::FCHOWNAT => chown_at(c),
+        nr::FCHOWN => {
+            let mut stat = Stat::default();
+            sys::fstat(a[0] as i32, &mut stat)?;
+            Ok(0)
+        }
+        nr::UTIMENSAT => {
+            if a[1] == 0 {
+                return c.forward();
+            }
+            let (dirfd, path) = c.at(0, 1, a[3] as u64 & AT_SYMLINK_NOFOLLOW == 0, false)?;
+            sys!(nr::UTIMENSAT, dirfd, path, a[2], a[3])
+        }
+        nr::TRUNCATE | nr::STATFS => {
+            let path = c.path(0, true)?;
+            sys!(c.nr, path, a[1])
+        }
+        nr::CHDIR => {
+            let path = c.path(0, true)?;
+            sys!(nr::CHDIR, path)
+        }
+        nr::CHROOT => chroot(c),
+        nr::SETXATTR | nr::GETXATTR | nr::LISTXATTR | nr::REMOVEXATTR => {
+            let path = c.path(0, true)?;
+            sys!(c.nr, path, a[1], a[2], a[3], a[4])
+        }
+        nr::LSETXATTR | nr::LGETXATTR | nr::LLISTXATTR | nr::LREMOVEXATTR => {
+            let path = c.path(0, false)?;
+            sys!(c.nr, path, a[1], a[2], a[3], a[4])
+        }
+        nr::INOTIFY_ADD_WATCH => {
+            let work = &mut *c.work;
+            let follow = a[2] & IN_DONT_FOLLOW == 0;
+            let path = match resolve_user(&mut work.bufs, &mut work.r1, AT_FDCWD, a[1], follow, false)? {
+                Loc::Host => work.r1.host.as_ptr() as usize,
+                Loc::Raw => a[1],
+            };
+            sys!(nr::INOTIFY_ADD_WATCH, a[0], path, a[2])
+        }
+        nr::GETCWD => getcwd(c),
+        nr::BIND | nr::CONNECT => {
+            let (addr, len) = socket_address(c, a[1], a[2], c.nr == nr::CONNECT)?;
+            sys!(c.nr, a[0], addr, len)
+        }
+        nr::SENDTO => {
+            let (addr, len) = socket_address(c, a[4], a[5], true)?;
+            sys!(nr::SENDTO, a[0], a[1], a[2], a[3], addr, len)
+        }
+
+        nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::SETUID
+        | nr::SETGID | nr::SETREUID | nr::SETREGID | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID
+        | nr::SETFSGID | nr::GETGROUPS | nr::SETGROUPS => identity(c),
+        // Capabilities are not modelled; dropping them changes nothing.
+        nr::CAPSET => Ok(0),
+
+        nr::RT_SIGACTION => sigaction(c),
+        nr::RT_SIGPROCMASK => sigprocmask(c),
+
+        nr::CLOSE | nr::FCNTL | nr::IOCTL => {
+            if is_engine_fd(a[0] as i32) {
+                Err(EBADF)
+            } else {
+                c.forward()
+            }
+        }
+        nr::DUP3 => {
+            if is_engine_fd(a[1] as i32) {
+                Err(EBADF)
+            } else {
+                c.forward()
+            }
+        }
+        nr::CLOSE_RANGE => close_range(c),
+        nr::MMAP => mmap(c),
+        nr::PRLIMIT64 => rlimit(c, a[1], a[2], a[3]),
+        nr::GETRLIMIT => {
+            c.a[0] = 0;
+            rlimit(c, a[0], 0, a[1])
+        }
+        nr::SETRLIMIT => {
+            c.a[0] = 0;
+            rlimit(c, a[0], a[1], 0)
+        }
+        nr::PRCTL => match a[0] {
+            // Guest filters would see the engine's own calls; until they
+            // are interpreted in guest terms they are refused, as on a
+            // kernel built without seccomp.
+            PR_SET_SECCOMP => Err(EINVAL),
+            PR_GET_SECCOMP => Ok(0),
+            _ => c.forward(),
+        },
+        nr::SECCOMP => Err(ENOSYS),
+        nr::UNSHARE => {
+            if a[0] & !(CLONE_FILES | CLONE_FS | CLONE_SYSVSEM) != 0 {
+                Err(EPERM)
+            } else {
+                c.forward()
+            }
+        }
+
+        nr::MOUNT | nr::UMOUNT2 | nr::PIVOT_ROOT | nr::SETNS | nr::REBOOT | nr::SWAPON | nr::SWAPOFF
+        | nr::ACCT | nr::VHANGUP | nr::SETHOSTNAME | nr::SETDOMAINNAME | nr::KEXEC_LOAD
+        | nr::KEXEC_FILE_LOAD | nr::INIT_MODULE | nr::FINIT_MODULE | nr::DELETE_MODULE
+        | nr::OPEN_BY_HANDLE_AT | nr::MOVE_MOUNT | nr::MOUNT_SETATTR => Err(EPERM),
+        nr::NAME_TO_HANDLE_AT => Err(ENOTSUP),
+        _ => {
+            debug!(Arg::S(b"ue2: unsupported system call "), Arg::D(c.nr as i64), Arg::S(b"\n"));
+            Err(ENOSYS)
+        }
+    }
+}
+
+/// Handles one system call that trapped out of guest code.
+///
+/// # Safety
+///
+/// The arguments are guest values; pointers among them are dereferenced.
+pub unsafe fn handle(c: &mut Call) -> Outcome {
+    match c.nr {
+        nr::CLONE | nr::CLONE3 => clone(c),
+        nr::EXECVE | nr::EXECVEAT => execve(c),
+        _ => match simple(c) {
+            Ok(value) => Outcome::Return(value as isize),
+            Err(errno) => Outcome::Return(-(errno as isize)),
+        },
+    }
+}

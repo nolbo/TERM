@@ -33,10 +33,15 @@ pub const HANDOFF_FD: i32 = FD_BASE as i32 + 2;
 pub const EXE_FD: i32 = FD_BASE as i32 + 3;
 /// The guest program interpreter, open only across an exec.
 pub const INTERP_FD: i32 = FD_BASE as i32 + 4;
+/// The executable of the image being exec'd. The loader moves it to
+/// `EXE_FD`; until then a failed exec leaves the current one untouched.
+pub const NEXT_EXE_FD: i32 = FD_BASE as i32 + 5;
+/// Last descriptor number the engine owns.
+pub const LAST_ENGINE_FD: i32 = NEXT_EXE_FD;
 
 /// Returns true when `fd` is one of the descriptors the engine owns.
 pub const fn is_engine_fd(fd: i32) -> bool {
-    fd >= LOADER_FD && fd <= INTERP_FD
+    fd >= LOADER_FD && fd <= LAST_ENGINE_FD
 }
 
 pub const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;

@@ -1,0 +1,262 @@
+//! The assembly the engine cannot do without.
+//!
+//! Exactly two `svc` instructions exist in the whole executable: the gate in
+//! the vestibule, which every process maps at a fixed address and which the
+//! session filter recognises by that address, and the pre-gate call used
+//! before the vestibule exists. The test suite counts them.
+
+use core::arch::global_asm;
+
+global_asm!(
+    r#"
+    .section .text.ue2_start,"ax",%progbits
+    .globl _start
+    .hidden _start
+    .hidden _DYNAMIC
+    .hidden __ehdr_start
+    .type _start,%function
+_start:
+    mov     x29, #0
+    mov     x30, #0
+    mov     x0, sp
+    adrp    x1, _DYNAMIC
+    add     x1, x1, :lo12:_DYNAMIC
+    adrp    x2, __ehdr_start
+    add     x2, x2, :lo12:__ehdr_start
+    bl      ue2_entry
+    brk     #1
+    .size _start, . - _start
+
+    // The vestibule. Position independent, mapped by every process at
+    // VESTIBULE_ADDR straight from the executable file.
+    //
+    //   x8, x0-x5  system call
+    //   x9         non-zero for a clone whose child starts on a prepared
+    //              signal frame: the child has no engine frames to return
+    //              through, so it resumes the guest with rt_sigreturn.
+    .section .ue2.vestibule,"ax",%progbits
+    .balign 65536
+    .globl ue2_vestibule
+    .hidden ue2_vestibule
+    .type ue2_vestibule,%function
+ue2_vestibule:
+    svc     #0
+    cbnz    x9, 1f
+    ret
+1:  cbnz    x0, 2f
+    mov     x8, #139
+    mov     x9, #0
+    b       ue2_vestibule
+2:  ret
+    .size ue2_vestibule, . - ue2_vestibule
+    .balign 65536
+
+    .section .text.ue2_sys,"ax",%progbits
+
+    // isize ue2_gate_syscall(nr, a0, a1, a2, a3, a4, a5, child_on_frame)
+    .globl ue2_gate_syscall
+    .hidden ue2_gate_syscall
+    .type ue2_gate_syscall,%function
+ue2_gate_syscall:
+    mov     x8, x0
+    mov     x0, x1
+    mov     x1, x2
+    mov     x2, x3
+    mov     x3, x4
+    mov     x4, x5
+    mov     x5, x6
+    mov     x9, x7
+    mov     x16, #0x3000000000
+    br      x16
+    .size ue2_gate_syscall, . - ue2_gate_syscall
+
+    // isize ue2_pregate_syscall(nr, a0, a1, a2, a3, a4, a5)
+    // Only for the calls a process makes before its vestibule is mapped.
+    .globl ue2_pregate_syscall
+    .hidden ue2_pregate_syscall
+    .type ue2_pregate_syscall,%function
+ue2_pregate_syscall:
+    mov     x8, x0
+    mov     x0, x1
+    mov     x1, x2
+    mov     x2, x3
+    mov     x3, x4
+    mov     x4, x5
+    mov     x5, x6
+    svc     #0
+    ret
+    .size ue2_pregate_syscall, . - ue2_pregate_syscall
+
+    // SIGSYS handler. Runs on the stack the kernel chose (the guest stack or
+    // its alternate stack) and moves to an engine stack at once.
+    //
+    // Nothing is kept on the signal stack across the dispatch: a vfork child
+    // shares that stack with its suspended parent and overwrites it. A
+    // signal handler may clobber every register, because rt_sigreturn
+    // restores them all, so the callee-saved registers hold our state.
+    .globl ue2_sigsys_entry
+    .hidden ue2_sigsys_entry
+    .type ue2_sigsys_entry,%function
+ue2_sigsys_entry:
+    mov     x19, sp
+    mov     x20, x30
+    mov     x21, x1
+    mov     x22, x2
+    bl      ue2_stack_acquire
+    mov     x23, x0
+    mov     sp, x0
+    mov     x0, x21
+    mov     x1, x22
+    mov     x2, x23
+    bl      ue2_sigsys_dispatch
+    mov     sp, x19
+    mov     x24, x0
+    cmp     x24, #1
+    b.eq    1f
+    mov     x0, x23
+    bl      ue2_stack_release
+    cmp     x24, #2
+    b.ne    1f
+    mov     x0, x21
+    mov     x1, x22
+    bl      ue2_exec_tail
+1:  mov     x30, x20
+    ret
+    .size ue2_sigsys_entry, . - ue2_sigsys_entry
+
+    // void ue2_enter_guest(entry, sp) -- start a freshly loaded image with
+    // the register state the kernel gives a new program.
+    .globl ue2_enter_guest
+    .hidden ue2_enter_guest
+    .type ue2_enter_guest,%function
+ue2_enter_guest:
+    mov     sp, x1
+    mov     x16, x0
+    msr     fpcr, xzr
+    msr     fpsr, xzr
+    msr     nzcv, xzr
+    mov     x0, #0
+    mov     x1, #0
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    mov     x5, #0
+    mov     x6, #0
+    mov     x7, #0
+    mov     x8, #0
+    mov     x9, #0
+    mov     x10, #0
+    mov     x11, #0
+    mov     x12, #0
+    mov     x13, #0
+    mov     x14, #0
+    mov     x15, #0
+    mov     x17, #0
+    mov     x18, #0
+    mov     x19, #0
+    mov     x20, #0
+    mov     x21, #0
+    mov     x22, #0
+    mov     x23, #0
+    mov     x24, #0
+    mov     x25, #0
+    mov     x26, #0
+    mov     x27, #0
+    mov     x28, #0
+    mov     x29, #0
+    mov     x30, #0
+    br      x16
+    .size ue2_enter_guest, . - ue2_enter_guest
+
+    // The memory routines the compiler expects from a C library.
+    .section .text.ue2_mem,"ax",%progbits
+    .globl memcpy
+    .hidden memcpy
+    .type memcpy,%function
+memcpy:
+    mov     x3, x0
+    cmp     x2, #16
+    b.lo    2f
+1:  ldp     x4, x5, [x1], #16
+    stp     x4, x5, [x3], #16
+    sub     x2, x2, #16
+    cmp     x2, #16
+    b.hs    1b
+2:  cbz     x2, 4f
+3:  ldrb    w4, [x1], #1
+    strb    w4, [x3], #1
+    subs    x2, x2, #1
+    b.ne    3b
+4:  ret
+    .size memcpy, . - memcpy
+
+    .globl memmove
+    .hidden memmove
+    .type memmove,%function
+memmove:
+    sub     x3, x0, x1
+    cmp     x3, x2
+    b.hs    memcpy
+    add     x3, x0, x2
+    add     x1, x1, x2
+    cbz     x2, 2f
+1:  ldrb    w4, [x1, #-1]!
+    strb    w4, [x3, #-1]!
+    subs    x2, x2, #1
+    b.ne    1b
+2:  ret
+    .size memmove, . - memmove
+
+    .globl memset
+    .hidden memset
+    .type memset,%function
+memset:
+    mov     x3, x0
+    and     x1, x1, #0xff
+    orr     x1, x1, x1, lsl #8
+    orr     x1, x1, x1, lsl #16
+    orr     x1, x1, x1, lsl #32
+    cmp     x2, #16
+    b.lo    2f
+1:  stp     x1, x1, [x3], #16
+    sub     x2, x2, #16
+    cmp     x2, #16
+    b.hs    1b
+2:  cbz     x2, 4f
+3:  strb    w1, [x3], #1
+    subs    x2, x2, #1
+    b.ne    3b
+4:  ret
+    .size memset, . - memset
+
+    .globl memcmp
+    .hidden memcmp
+    .globl bcmp
+    .hidden bcmp
+    .type memcmp,%function
+    .type bcmp,%function
+memcmp:
+bcmp:
+    cbz     x2, 2f
+1:  ldrb    w3, [x0], #1
+    ldrb    w4, [x1], #1
+    subs    w3, w3, w4
+    b.ne    3f
+    subs    x2, x2, #1
+    b.ne    1b
+2:  mov     w0, #0
+    ret
+3:  mov     w0, w3
+    ret
+    .size memcmp, . - memcmp
+    .size bcmp, . - bcmp
+"#
+);
+
+extern "C" {
+    pub fn ue2_gate_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize, child_on_frame: usize) -> isize;
+    pub fn ue2_pregate_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> isize;
+    pub fn ue2_vestibule();
+    pub fn ue2_sigsys_entry();
+    pub fn ue2_enter_guest(entry: usize, sp: usize) -> !;
+}
