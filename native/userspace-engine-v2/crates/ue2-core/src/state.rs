@@ -128,15 +128,18 @@ pub struct Handoff {
     pub flags: u32,
     exe_len: u32,
     pub creds: Creds,
+    /// Process name: the last component of the path the program was
+    /// executed by, as the kernel would name it.
+    comm: [u8; 16],
     exe: [u8; PATH_MAX],
 }
 
-const _: () = assert!(core::mem::size_of::<Handoff>() == 8 + 8 + 16 + 8 + 4 + 4 + core::mem::size_of::<Creds>() + PATH_MAX);
+const _: () = assert!(core::mem::size_of::<Handoff>() == 8 + 8 + 16 + 8 + 4 + 4 + core::mem::size_of::<Creds>() + 16 + PATH_MAX);
 const _: () = assert!(core::mem::size_of::<Creds>() % 8 == 0 && core::mem::align_of::<Handoff>() == 8);
 
 impl Handoff {
     pub const fn new(creds: Creds, sigmask: u64) -> Self {
-        Self { magic: HANDOFF_MAGIC, sigmask, nofile: NO_LIMIT_OVERRIDE, ignored: 0, flags: 0, exe_len: 0, creds, exe: [0; PATH_MAX] }
+        Self { magic: HANDOFF_MAGIC, sigmask, nofile: NO_LIMIT_OVERRIDE, ignored: 0, flags: 0, exe_len: 0, creds, comm: [0; 16], exe: [0; PATH_MAX] }
     }
 
     /// An all-zero value for use as a read buffer; not valid until filled.
@@ -154,6 +157,19 @@ impl Handoff {
         self.exe[guest_path.len()] = 0;
         self.exe_len = guest_path.len() as u32;
         Ok(())
+    }
+
+    /// Records the process name for a program executed by `path`.
+    pub fn set_comm(&mut self, path: &[u8]) {
+        let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
+        let len = name.len().min(15);
+        self.comm = [0; 16];
+        self.comm[..len].copy_from_slice(&name[..len]);
+    }
+
+    /// The process name, NUL-terminated.
+    pub fn comm(&self) -> &[u8; 16] {
+        &self.comm
     }
 
     /// Canonical guest path of the executable.

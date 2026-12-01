@@ -392,6 +392,11 @@ static void exec(void) {
     run_expect(nested, "[args][/t/script][/t/script-nested][n]\n", 0);
     char *by_link[] = {"/links/suite", "args", 0};
     run_expect(by_link, "[args]\n", 0);
+    /* The process is named after the path it was executed by. */
+    char *named[] = {"/links/suite", "comm", 0};
+    run_expect(named, "suite\n", 0);
+    char *by_script[] = {"/t/script-comm", 0};
+    run_expect(by_script, "script-comm\n", 0);
     char *missing[] = {"/t/missing", 0};
     run_expect(missing, "", 100 + ENOENT);
     char *not_exec[] = {"/etc/target", 0};
@@ -866,6 +871,12 @@ int main(int argc, char **argv) {
     if (!strcmp(group, "nofile")) {
         struct rlimit limit;
         return !(getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur == (rlim_t)atoi(argv[2]));
+    }
+    if (!strcmp(group, "comm") || (argc == 2 && !strcmp(argv[1], "/t/script-comm"))) {
+        char name[32] = "";
+        slurp("/proc/self/comm", name, sizeof name);
+        fputs(name, stdout);
+        return 0;
     }
     if (!strcmp(group, "env")) {
         puts(getenv(argv[2]) ? getenv(argv[2]) : "(unset)");

@@ -225,6 +225,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     creds.exec();
     let nofile = (handoff.nofile != NO_LIMIT_OVERRIDE).then_some(handoff.nofile);
     let ignored = handoff.ignored;
+    let comm = *handoff.comm();
 
     state::load_config();
     crate::shared::map();
@@ -268,10 +269,8 @@ pub unsafe fn run(stack: &Stack) -> ! {
     stack.set_aux(AT_EXECFN, exe.as_ptr() as usize);
 
     // The kernel named the process after the engine file; tools such as
-    // `ps` and `pgrep` expect the program's own name.
-    let bytes = exe.as_bytes();
-    let name = bytes.iter().rposition(|byte| *byte == b'/').map_or(0, |slash| slash + 1);
-    let _ = sys!(nr::PRCTL, PR_SET_NAME, exe.as_ptr().add(name));
+    // `ps` and `pgrep` expect the name the program was executed by.
+    let _ = sys!(nr::PRCTL, PR_SET_NAME, comm.as_ptr());
 
     let entry = interp.map_or(program.entry, |mapped| mapped.entry);
     pool::ue2_stack_release(top);
