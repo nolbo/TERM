@@ -26,10 +26,11 @@ pub fn raw(number: u32, a: [usize; 6]) -> isize {
 }
 
 /// A clone whose child resumes the guest from the signal frame its new
-/// stack pointer designates. Only the parent returns.
-pub fn clone_onto_frame(number: u32, a: [usize; 6]) -> isize {
+/// stack pointer designates, after running `hook(frame)` there. Only the
+/// parent returns.
+pub fn clone_onto_frame(number: u32, a: [usize; 6], hook: unsafe extern "C" fn(usize)) -> isize {
     // SAFETY: as for `raw`; the caller prepared the child's frame.
-    unsafe { ue2_gate_syscall(number as usize, a[0], a[1], a[2], a[3], a[4], a[5], 1) }
+    unsafe { ue2_gate_syscall(number as usize, a[0], a[1], a[2], a[3], a[4], a[5], hook as usize) }
 }
 
 pub type Res = Result<usize, i32>;

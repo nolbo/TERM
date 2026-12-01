@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Builds the engine and runs the guest behaviour suite on an ARM64 Linux host.
+#
+#   tests/run.sh [group...]
+#
+# Every group runs as a guest of the engine, once dynamically and once
+# statically linked. Where bubblewrap can create a real chroot-like sandbox
+# over the same test root, the group first runs there: a check that fails
+# under the real kernel is a wrong check, not an engine defect.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+workspace=$(dirname "$here")
+export PATH="$HOME/.cargo/bin:$PATH"
+
+work=${UE2_TEST_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/ue2-test.XXXXXX")}
+root=$work/root
+mkdir -p "$work"
+trap '[ -n "${UE2_TEST_DIR:-}" ] || rm -rf "$work"' EXIT
+
+say() { printf '%s\n' "$*"; }
+die() { say "error: $*" >&2; exit 2; }
+
+say "== build"
+(cd "$workspace" && cargo build --release -p ue2-engine 2>&1 | grep -E '^(error|warning: unused)' -A 8)
+engine=$workspace/target/release/ue2
+[ -x "$engine" ] || die "engine was not built"
+
+say "== artifact"
+artifact_failures=0
+expect() { # description, actual, wanted
+    if [ "$2" = "$3" ]; then say "ok    $1"; else say "FAIL  $1: got '$2', want '$3'"; artifact_failures=$((artifact_failures + 1)); fi
+}
+expect "static position-independent executable" "$(file -b "$engine" | grep -c 'static-pie linked')" 1
+expect "system call instructions (gate and pre-gate)" "$(objdump -d "$engine" | grep -cE '\ssvc\s')" 2
+expect "undefined symbols" "$(nm -u "$engine" | wc -l)" 0
+expect "relocation kinds other than relative" "$(readelf -rW "$engine" | awk '$3 ~ /^R_/ && $3 != "R_AARCH64_RELATIVE"' | wc -l)" 0
+expect "program interpreter" "$(readelf -lW "$engine" | grep -c INTERP)" 0
+expect "writable and executable segments" "$(readelf -lW "$engine" | grep -cE 'LOAD.* RWE ')" 0
+
+say "== fixtures"
+fixtures=$here/fixtures
+mkdir -p "$root"/{etc,tmp,proc,dev,sys,usr,t,links,root}
+cc=${CC:-gcc}
+$cc -O1 -Wall -pthread -o "$root/t/suite" "$fixtures/suite.c" || die "cannot build the suite"
+$cc -O1 -Wall -pthread -static -o "$root/t/suite-static" "$fixtures/suite.c" 2>/dev/null || die "cannot build the static suite"
+$cc -nostdlib -static -o "$root/t/raw" "$fixtures/raw.S" || die "cannot build the raw fixture"
+printf 'inside\n' > "$root/etc/target"
+printf '#!/t/suite\n' > "$root/t/script"
+printf '#!/t/suite fixed arg\n' > "$root/t/script-arg"
+printf '#!/t/script\n' > "$root/t/script-nested"
+printf '#!/t/nope\n' > "$root/t/script-missing"
+head -c 4096 /dev/urandom > "$root/t/garbage"
+chmod 755 "$root"/t/script* "$root/t/garbage"
+ln -sfn usr/bin "$root/bin"
+ln -sfn usr/lib "$root/lib"
+ln -sfn /etc/target "$root/links/absolute"
+ln -sfn ../../../../etc/target "$root/links/climbing"
+ln -sfn /etc "$root/links/dir"
+ln -sfn absolute "$root/links/chain"
+ln -sfn /links/loop "$root/links/loop"
+ln -sfn /nowhere "$root/links/dangling"
+ln -sfn /tmp/made "$root/links/dangling-tmp"
+ln -sfn /t/suite "$root/links/suite"
+
+guest() { # program args...
+    timeout 60 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --bind /sys:/sys -- "$@"
+}
+have_oracle=0
+oracle() {
+    timeout 60 bwrap --bind "$root" / --ro-bind /usr /usr --proc /proc --dev /dev --uid 0 --gid 0 --chdir / "$@"
+}
+if command -v bwrap >/dev/null && oracle /t/suite exit 0 2>/dev/null; then have_oracle=1; fi
+[ $have_oracle = 1 ] || say "note: no usable bubblewrap; checks are not validated against a real chroot"
+
+# Groups that assert engine properties have no meaning under the oracle.
+engine_only=" identity descriptors vestibule "
+all_groups="paths files procfs identity descriptors processes exec signals sockets memory vestibule"
+groups=${*:-$all_groups}
+
+say "== suite"
+failures=$artifact_failures
+total=0
+run_group() { # label, command...
+    local label=$1 output status
+    shift
+    output=$("$@" 2>&1)
+    status=$?
+    total=$((total + 1))
+    if [ $status -eq 0 ]; then
+        say "ok    $label"
+    else
+        failures=$((failures + 1))
+        say "FAIL  $label (status $status)"
+        [ -z "$output" ] || say "$output" | sed 's/^/      /' | head -20
+    fi
+}
+for group in $groups; do
+    if [ $have_oracle = 1 ] && [[ $engine_only != *" $group "* ]]; then
+        run_group "kernel   $group" oracle /t/suite "$group"
+    fi
+    run_group "dynamic  $group" guest /t/suite "$group"
+    # The static binary execs itself, so its scripts must name it too.
+    run_group "static   $group" guest /t/suite-static "$group"
+done
+
+total=$((total + 1))
+raw_output=$(guest /t/raw 2>&1)
+raw_status=$?
+if [ "$raw_output" = "inside" ] && [ $raw_status -eq 0 ]; then
+    say "ok    raw system calls without a C library"
+else
+    failures=$((failures + 1))
+    say "FAIL  raw system calls (status $raw_status, output '$raw_output')"
+fi
+
+say "== $((total - failures + artifact_failures)) of $total groups passed, $artifact_failures artifact failures"
+[ $failures -eq 0 ]

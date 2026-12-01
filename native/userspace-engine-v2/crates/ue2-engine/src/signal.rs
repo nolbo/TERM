@@ -100,10 +100,15 @@ pub unsafe fn restore_frame(region: (usize, usize), save: &[u8; pool::FRAME_SAVE
 /// Writes, below `child_sp`, a signal frame from which `rt_sigreturn`
 /// resumes the guest in a clone child: same registers and signal mask as
 /// the parent, result 0, on the child's own stack.
-pub unsafe fn build_child_frame(uc: Uc, child_sp: usize, thread: bool) -> Result<usize, i32> {
+///
+/// `reinstall` tells the child hook that the kernel will have reset the
+/// child's signal handlers, the engine's among them.
+pub unsafe fn build_child_frame(uc: Uc, child_sp: usize, thread: bool, reinstall: bool) -> Result<usize, i32> {
     let frame = (child_sp & !15).checked_sub(CHILD_FRAME_LEN).ok_or(EINVAL)?;
     let dst = frame as *mut u8;
     core::ptr::write_bytes(dst, 0, CHILD_FRAME_LEN);
+    // The signal information part of the frame is not read by the kernel.
+    *(dst as *mut usize) = reinstall as usize;
     let child = Uc(dst.add(SIGINFO_LEN));
     core::ptr::copy_nonoverlapping(uc.0, child.0, UC_RESERVED);
     child.set_reg(0, 0);
@@ -131,6 +136,14 @@ pub unsafe fn build_child_frame(uc: Uc, child_sp: usize, thread: bool) -> Result
         record = record.add(size);
     }
     Err(EINVAL)
+}
+
+/// First code of a clone child that starts on a prepared frame. It runs on
+/// the child's new stack, just below that frame.
+pub unsafe extern "C" fn child_hook(frame: usize) {
+    if *(frame as *const usize) != 0 {
+        install();
+    }
 }
 
 /// A SIGSYS that did not come from the session filter.

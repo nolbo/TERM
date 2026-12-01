@@ -391,6 +391,8 @@ const CLONE_ARGS_STACK: usize = 40;
 const CLONE_ARGS_STACK_SIZE: usize = 48;
 const CLONE_ARGS_MIN: usize = 64;
 const CLONE_ARGS_MAX: usize = 256;
+/// `clone3` only: the child starts with every handler reset to default.
+const CLONE_CLEAR_SIGHAND: u64 = 0x1_0000_0000;
 
 unsafe fn clone(c: &mut Call) -> Outcome {
     let done = |result: Res| match result {
@@ -418,6 +420,8 @@ unsafe fn clone(c: &mut Call) -> Outcome {
         (c.a[0] as u64, c.a[1])
     };
     let shares_memory = flags & CLONE_VM != 0;
+    // The engine's own handler must survive a reset of the guest's.
+    let clears_handlers = c.nr == nr::CLONE3 && flags & CLONE_CLEAR_SIGHAND != 0;
     // The C library's vfork passes the current stack pointer as the child
     // stack, which is the same as passing none: both run on this stack.
     let own_stack = stack_top != 0 && stack_top != c.uc.sp();
@@ -426,7 +430,7 @@ unsafe fn clone(c: &mut Call) -> Outcome {
         // The child starts on its own stack, where no engine frame exists.
         // It resumes the guest from a frame prepared there in advance.
         let thread = shares_memory && flags & CLONE_VFORK == 0;
-        let frame = match signal::build_child_frame(c.uc, stack_top, thread) {
+        let frame = match signal::build_child_frame(c.uc, stack_top, thread, clears_handlers) {
             Ok(frame) => frame,
             Err(errno) => return done(Err(errno)),
         };
@@ -435,7 +439,7 @@ unsafe fn clone(c: &mut Call) -> Outcome {
         } else {
             a[1] = frame;
         }
-        return done(sys::check(sys::clone_onto_frame(c.nr, a)));
+        return done(sys::check(sys::clone_onto_frame(c.nr, a, signal::child_hook)));
     }
 
     // From here on the child continues in the engine exactly where the
@@ -460,20 +464,25 @@ unsafe fn clone(c: &mut Call) -> Outcome {
             } else {
                 a[0] &= !(CLONE_VM as usize);
             }
-            return fork(c, a);
+            return fork(c, a, clears_handlers);
         };
         return match sys::call(c.nr, a) {
-            Ok(0) => Outcome::ReturnInChild,
+            Ok(0) => {
+                if clears_handlers {
+                    signal::install();
+                }
+                Outcome::ReturnInChild
+            }
             result => {
                 signal::restore_frame(region, &c.work.frame);
                 done(result)
             }
         };
     }
-    fork(c, a)
+    fork(c, a, clears_handlers)
 }
 
-unsafe fn fork(c: &mut Call, a: [usize; 6]) -> Outcome {
+unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool) -> Outcome {
     // No thread may hold the state lock at the instant of the fork, or the
     // child would inherit it locked for ever.
     state::lock();
@@ -482,6 +491,9 @@ unsafe fn fork(c: &mut Call, a: [usize; 6]) -> Outcome {
     match result {
         Ok(0) => {
             pool::only_holder_is(c.top);
+            if clears_handlers {
+                signal::install();
+            }
             Outcome::Return(0)
         }
         Ok(pid) => Outcome::Return(pid as isize),

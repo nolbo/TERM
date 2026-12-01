@@ -15,7 +15,7 @@ use crate::state;
 use crate::sys::{self, sys, Stat, S_IFMT, S_IFREG};
 
 const MFD_CLOEXEC: usize = 1;
-const MAX_SCRIPT_DEPTH: u32 = 4;
+const MAX_SCRIPT_DEPTH: usize = 4;
 const MAX_ARGS: usize = 1 << 20;
 
 /// What the final exec needs, and what to undo if it fails. This is stored
@@ -25,13 +25,19 @@ const MAX_ARGS: usize = 1 << 20;
 pub struct Tail {
     pub argv: usize,
     pub envp: usize,
-    /// Rewritten argument vector of a script, to unmap on failure.
-    region: usize,
-    region_len: usize,
+    /// Argument vectors rewritten for scripts. A later one points into the
+    /// strings of the earlier ones, so all of them live until the end.
+    regions: [(usize, usize); MAX_SCRIPT_DEPTH],
+    nregions: usize,
 }
 
-/// Builds `[interpreter, argument?, script, old[1..]]` in a new mapping.
-unsafe fn script_argv(old: usize, interpreter: &[u8], argument: Option<&[u8]>, script: &[u8]) -> Result<Tail, i32> {
+/// Builds `[interpreter, argument?, script, old[1..]]` in a new mapping
+/// and makes it the argument vector of `tail`.
+unsafe fn script_argv(tail: &mut Tail, interpreter: &[u8], argument: Option<&[u8]>, script: &[u8]) -> Result<(), i32> {
+    if tail.nregions == MAX_SCRIPT_DEPTH {
+        return Err(ELOOP);
+    }
+    let old = tail.argv;
     let mut count = 0usize;
     if old != 0 {
         while *((old + count * 8) as *const usize) != 0 {
@@ -65,12 +71,15 @@ unsafe fn script_argv(old: usize, interpreter: &[u8], argument: Option<&[u8]>, s
         slot = slot.add(1);
     }
     *slot = 0;
-    Ok(Tail { argv: region + strings, envp: 0, region, region_len: len })
+    tail.regions[tail.nregions] = (region, len);
+    tail.nregions += 1;
+    tail.argv = region + strings;
+    Ok(())
 }
 
 fn release(tail: &Tail) {
-    if tail.region != 0 {
-        sys::munmap(tail.region, tail.region_len);
+    for (region, len) in &tail.regions[..tail.nregions] {
+        sys::munmap(*region, *len);
     }
 }
 
@@ -104,11 +113,10 @@ fn open_program(work: &Work) -> Result<i32, i32> {
 ///
 /// `argv` and `envp` must be valid NULL-terminated pointer arrays.
 pub unsafe fn prepare(work: &mut Work, name: &[u8], argv: usize, envp: usize, sigmask: u64) -> Result<Tail, i32> {
-    let mut tail = Tail { argv, envp, region: 0, region_len: 0 };
+    let mut tail = Tail { argv, envp, regions: [(0, 0); MAX_SCRIPT_DEPTH], nregions: 0 };
     let mut script = [0u8; HEADER_LEN];
     let mut script_len = name.len().min(HEADER_LEN);
     script[..script_len].copy_from_slice(&name[..script_len]);
-    let mut depth = 0;
 
     let (fd, image) = loop {
         let fd = match open_program(work) {
@@ -122,14 +130,10 @@ pub unsafe fn prepare(work: &mut Work, name: &[u8], argv: usize, envp: usize, si
         let got = sys::pread(fd, &mut header, 0).unwrap_or(0);
         if let Some(line) = shebang::parse(&header[..got]) {
             sys::close(fd);
-            depth += 1;
-            let rewritten = if depth > MAX_SCRIPT_DEPTH {
-                Err(ELOOP)
-            } else {
-                script_argv(tail.argv, line.interpreter, line.argument, &script[..script_len])
-            };
-            release(&tail);
-            tail = Tail { envp, ..rewritten? };
+            if let Err(errno) = script_argv(&mut tail, line.interpreter, line.argument, &script[..script_len]) {
+                release(&tail);
+                return Err(errno);
+            }
             // The interpreter is the next program, and the name a nested
             // interpreter would be handed.
             script_len = line.interpreter.len();

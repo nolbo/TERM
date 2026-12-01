@@ -31,9 +31,11 @@ _start:
     // VESTIBULE_ADDR straight from the executable file.
     //
     //   x8, x0-x5  system call
-    //   x9         non-zero for a clone whose child starts on a prepared
-    //              signal frame: the child has no engine frames to return
-    //              through, so it resumes the guest with rt_sigreturn.
+    //   x9         zero, or for a clone whose child starts on a prepared
+    //              signal frame, the address of the engine's child hook.
+    //              Such a child has no engine frames to return through: it
+    //              runs the hook on its new stack, below the frame, and
+    //              resumes the guest with rt_sigreturn.
     .section .ue2.vestibule,"ax",%progbits
     .balign 65536
     .globl ue2_vestibule
@@ -44,6 +46,8 @@ ue2_vestibule:
     cbnz    x9, 1f
     ret
 1:  cbnz    x0, 2f
+    mov     x0, sp
+    blr     x9
     mov     x8, #139
     mov     x9, #0
     b       ue2_vestibule
@@ -53,7 +57,7 @@ ue2_vestibule:
 
     .section .text.ue2_sys,"ax",%progbits
 
-    // isize ue2_gate_syscall(nr, a0, a1, a2, a3, a4, a5, child_on_frame)
+    // isize ue2_gate_syscall(nr, a0, a1, a2, a3, a4, a5, child_hook)
     .globl ue2_gate_syscall
     .hidden ue2_gate_syscall
     .type ue2_gate_syscall,%function
@@ -254,7 +258,7 @@ bcmp:
 );
 
 extern "C" {
-    pub fn ue2_gate_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize, child_on_frame: usize) -> isize;
+    pub fn ue2_gate_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize, child_hook: usize) -> isize;
     pub fn ue2_pregate_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> isize;
     pub fn ue2_vestibule();
     pub fn ue2_sigsys_entry();
