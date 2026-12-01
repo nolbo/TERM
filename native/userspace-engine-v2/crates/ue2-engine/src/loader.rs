@@ -9,7 +9,7 @@
 use ue2_core::abi::*;
 use ue2_core::elf::{self, Image, EHDR_LEN, PF_R, PF_W, PF_X};
 use ue2_core::errno::{ENOEXEC, ENOMEM};
-use ue2_core::state::HANDOFF_HAS_INTERP;
+use ue2_core::state::{HANDOFF_HAS_INTERP, NO_LIMIT_OVERRIDE};
 use ue2_core::syscalls::nr;
 
 use crate::arch::ue2_enter_guest;
@@ -218,27 +218,31 @@ pub unsafe fn run(stack: &Stack) -> ! {
     if sys::pread_exact(HANDOFF_FD, handoff.as_bytes_mut(), 0).is_err() || !handoff.is_valid() {
         fatal(&[Arg::S(b"exec handoff is missing or damaged")]);
     }
-    sys::close(HANDOFF_FD);
+    sys::park(HANDOFF_FD);
     let has_interp = handoff.flags & HANDOFF_HAS_INTERP != 0;
     let sigmask = handoff.sigmask;
     let creds = handoff.creds;
+    let nofile = (handoff.nofile != NO_LIMIT_OVERRIDE).then_some(handoff.nofile);
 
     state::load_config();
     if session_mut().exe.set(handoff.exe()).is_err() {
         fatal(&[Arg::S(b"exec handoff names no program")]);
     }
-    state::with(|state| state.creds = creds);
+    state::with(|state| {
+        state.creds = creds;
+        state.nofile = nofile;
+    });
 
     if sys::dup3(NEXT_EXE_FD, EXE_FD).is_err() {
         fatal(&[Arg::S(b"the program descriptor was not handed over")]);
     }
-    sys::close(NEXT_EXE_FD);
+    sys::park(NEXT_EXE_FD);
     signal::install();
 
     let program = load(EXE_FD, work, b"program");
     let interp = if has_interp {
         let mapped = load(INTERP_FD, work, b"program interpreter");
-        sys::close(INTERP_FD);
+        sys::park(INTERP_FD);
         Some(mapped)
     } else {
         None

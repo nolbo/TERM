@@ -17,31 +17,38 @@ pub const VESTIBULE_LEN: u64 = 0x1_0000;
 /// kernel in `seccomp_data.instruction_pointer`.
 pub const GATE_RETURN_PC: u64 = VESTIBULE_ADDR + 4;
 
-/// First descriptor number reserved for the engine. Android applications run
-/// with `RLIMIT_NOFILE` 32768; the engine keeps the top 1024 numbers.
-pub const FD_BASE: u32 = 31744;
+/// The engine's descriptors live on a small island of fixed numbers.
+///
+/// The numbers are low on purpose. The kernel sizes a process's descriptor
+/// table by its highest open descriptor and copies the whole table at every
+/// fork: with the engine near the top of the number space each fork and
+/// vfork cost about 100 microseconds more (measured). Below 1024 the table
+/// is the size any ordinary process has. Guest descriptors simply flow
+/// around the island; only an explicit request for one of these numbers is
+/// refused.
+pub const FD_ISLAND_FIRST: u32 = 1000;
+pub const FD_ISLAND_LAST: u32 = 1023;
 
 /// The engine executable itself, kept open so that guest exec can re-exec it
 /// and so that the vestibule can be mapped before any other system call.
-pub const LOADER_FD: i32 = FD_BASE as i32;
+pub const LOADER_FD: i32 = FD_ISLAND_FIRST as i32;
 /// Sealed session configuration (root, binds), shared by every process.
-pub const CONFIG_FD: i32 = FD_BASE as i32 + 1;
+pub const CONFIG_FD: i32 = LOADER_FD + 1;
 /// Per-exec handoff written by the old image and consumed by the loader.
-pub const HANDOFF_FD: i32 = FD_BASE as i32 + 2;
+pub const HANDOFF_FD: i32 = LOADER_FD + 2;
 /// The guest executable. Stays open for the life of the process so that
 /// other processes can answer `/proc/<pid>/exe` from it.
-pub const EXE_FD: i32 = FD_BASE as i32 + 3;
+pub const EXE_FD: i32 = LOADER_FD + 3;
 /// The guest program interpreter, open only across an exec.
-pub const INTERP_FD: i32 = FD_BASE as i32 + 4;
+pub const INTERP_FD: i32 = LOADER_FD + 4;
 /// The executable of the image being exec'd. The loader moves it to
 /// `EXE_FD`; until then a failed exec leaves the current one untouched.
-pub const NEXT_EXE_FD: i32 = FD_BASE as i32 + 5;
-/// Last descriptor number the engine owns.
-pub const LAST_ENGINE_FD: i32 = NEXT_EXE_FD;
+pub const NEXT_EXE_FD: i32 = LOADER_FD + 5;
 
-/// Returns true when `fd` is one of the descriptors the engine owns.
+/// Returns true when `fd` lies on the engine's island. The whole island is
+/// off limits to the guest, including the numbers not yet in use.
 pub const fn is_engine_fd(fd: i32) -> bool {
-    fd >= LOADER_FD && fd <= LAST_ENGINE_FD
+    fd >= FD_ISLAND_FIRST as i32 && fd <= FD_ISLAND_LAST as i32
 }
 
 pub const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;

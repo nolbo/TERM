@@ -345,16 +345,33 @@ unsafe fn sigprocmask(c: &mut Call) -> Res {
     Ok(0)
 }
 
-unsafe fn rlimit(c: &mut Call, resource: usize, new: usize, old: usize) -> Res {
-    if resource != RLIMIT_NOFILE {
-        return sys!(nr::PRLIMIT64, c.a[0], resource, new, old);
+/// The descriptor limit. The real limit must stay above the engine's
+/// island or the next exec could not place its descriptors, so a lower
+/// request is remembered and reported back without being applied.
+unsafe fn rlimit(c: &mut Call, pid: usize, resource: usize, new: usize, old: usize) -> Res {
+    if resource != RLIMIT_NOFILE || (pid != 0 && pid as i32 != sys::getpid()) {
+        return sys!(nr::PRLIMIT64, pid, resource, new, old);
     }
-    // The top of the descriptor space belongs to the engine. Requests to
-    // change the limit are accepted without effect for now.
-    let mut limit = [0u64; 2];
-    sys!(nr::PRLIMIT64, c.a[0], resource, 0, limit.as_mut_ptr())?;
+    let _ = c;
+    let floor = FD_ISLAND_LAST as u64 + 1;
+    let mut real = [0u64; 2];
+    sys!(nr::PRLIMIT64, 0, RLIMIT_NOFILE, 0, real.as_mut_ptr())?;
+    let shown = state::with(|state| state.nofile).unwrap_or(real);
+    if new != 0 {
+        let want = user::read::<[u64; 2]>(new)?;
+        if want[0] > want[1] {
+            return Err(EINVAL);
+        }
+        // Raising the hard limit takes a capability nobody here has.
+        if want[1] > shown[1] {
+            return Err(EPERM);
+        }
+        let applied = [want[0].max(floor), want[1].max(floor)];
+        sys!(nr::PRLIMIT64, 0, RLIMIT_NOFILE, applied.as_ptr(), 0)?;
+        state::with(|state| state.nofile = (applied != want).then_some(want));
+    }
     if old != 0 {
-        user::write(old, [limit[0].min(FD_BASE as u64), limit[1].min(FD_BASE as u64)])?;
+        user::write(old, shown)?;
     }
     Ok(0)
 }
@@ -364,15 +381,14 @@ unsafe fn close_range(c: &mut Call) -> Res {
     if first > last {
         return Err(EINVAL);
     }
-    let (low, high) = (LOADER_FD as u32, LAST_ENGINE_FD as u32);
-    if last < low || first > high {
+    if last < FD_ISLAND_FIRST || first > FD_ISLAND_LAST {
         return c.forward();
     }
-    if first < low {
-        sys!(nr::CLOSE_RANGE, first, low - 1, c.a[2])?;
+    if first < FD_ISLAND_FIRST {
+        sys!(nr::CLOSE_RANGE, first, FD_ISLAND_FIRST - 1, c.a[2])?;
     }
-    if last > high {
-        sys!(nr::CLOSE_RANGE, high + 1, last, c.a[2])?;
+    if last > FD_ISLAND_LAST {
+        sys!(nr::CLOSE_RANGE, FD_ISLAND_LAST + 1, last, c.a[2])?;
     }
     Ok(0)
 }
@@ -628,31 +644,14 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::RT_SIGACTION => sigaction(c),
         nr::RT_SIGPROCMASK => sigprocmask(c),
 
-        nr::CLOSE | nr::FCNTL | nr::IOCTL => {
-            if is_engine_fd(a[0] as i32) {
-                Err(EBADF)
-            } else {
-                c.forward()
-            }
-        }
-        nr::DUP3 => {
-            if is_engine_fd(a[1] as i32) {
-                Err(EBADF)
-            } else {
-                c.forward()
-            }
-        }
+        // These trap only for a descriptor on the engine's island, which
+        // the guest must find closed.
+        nr::CLOSE | nr::FCNTL | nr::IOCTL | nr::DUP3 => Err(EBADF),
         nr::CLOSE_RANGE => close_range(c),
         nr::MMAP => mmap(c),
-        nr::PRLIMIT64 => rlimit(c, a[1], a[2], a[3]),
-        nr::GETRLIMIT => {
-            c.a[0] = 0;
-            rlimit(c, a[0], 0, a[1])
-        }
-        nr::SETRLIMIT => {
-            c.a[0] = 0;
-            rlimit(c, a[0], a[1], 0)
-        }
+        nr::PRLIMIT64 => rlimit(c, a[0], a[1], a[2], a[3]),
+        nr::GETRLIMIT => rlimit(c, 0, a[0], 0, a[1]),
+        nr::SETRLIMIT => rlimit(c, 0, a[0], a[1], 0),
         nr::PRCTL => match a[0] {
             // Guest filters would see the engine's own calls; until they
             // are interpreted in guest terms they are refused, as on a

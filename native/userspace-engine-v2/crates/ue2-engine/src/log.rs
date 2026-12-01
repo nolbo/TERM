@@ -5,6 +5,7 @@ use crate::sys;
 pub enum Arg<'a> {
     S(&'a [u8]),
     D(i64),
+    #[allow(dead_code)]
     X(u64),
 }
 

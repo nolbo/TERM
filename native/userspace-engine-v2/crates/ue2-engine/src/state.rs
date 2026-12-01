@@ -107,10 +107,13 @@ pub struct Mutable {
     pub creds: Creds,
     /// What the guest registered for SIGSYS; the kernel keeps the engine's.
     pub sigsys: SigAction,
+    /// The descriptor limit the guest believes it set, when the real one
+    /// had to stay high enough for the engine's descriptors.
+    pub nofile: Option<[u64; 2]>,
 }
 
 static MUTABLE: Global<Mutable> =
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 } });
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None });
 static LOCK: AtomicBool = AtomicBool::new(false);
 
 pub fn lock() {

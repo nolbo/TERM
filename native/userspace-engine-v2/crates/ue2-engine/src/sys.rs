@@ -147,6 +147,12 @@ pub fn dup3(old: i32, new: i32) -> Res {
     sys!(nr::DUP3, old, new, 0)
 }
 
+/// Returns an island descriptor to its idle state. Idle slots stay open on
+/// a placeholder so that the kernel never hands their numbers to the guest.
+pub fn park(fd: i32) {
+    let _ = dup3(LOADER_FD, fd);
+}
+
 pub fn fstat(fd: i32, stat: &mut Stat) -> Res {
     sys!(nr::FSTAT, fd, stat as *mut Stat)
 }

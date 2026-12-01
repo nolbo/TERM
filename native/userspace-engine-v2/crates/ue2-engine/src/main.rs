@@ -28,7 +28,7 @@ use ue2_core::syscalls::nr;
 
 use loader::{Stack, AT_GID, AT_PAGESZ, AT_PHDR, AT_PHNUM, AT_UID};
 use log::{fatal, Arg};
-use sys::{sys, Stat};
+use sys::sys;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -60,7 +60,10 @@ unsafe fn vestibule_offset(stack: &Stack, base: usize) -> u64 {
 /// Maps the vestibule. In an exec'd image this must be the very first
 /// system call: the session filter admits exactly this mapping from
 /// outside the gate and nothing else.
-unsafe fn map_vestibule(offset: u64) {
+///
+/// Returns true in the first process of a session, which is recognised by
+/// the engine's descriptors not being there yet.
+unsafe fn map_vestibule(offset: u64) -> bool {
     let map = || {
         sys::mmap(
             VESTIBULE_ADDR as usize,
@@ -72,11 +75,12 @@ unsafe fn map_vestibule(offset: u64) {
         )
     };
     let mut mapped = map();
-    if mapped == Err(EBADF) {
+    let new_session = mapped == Err(EBADF);
+    if new_session {
         // A new session: nothing is inherited, and no filter is active yet.
         let mut limit = [0u64; 2];
         let _ = sys!(nr::PRLIMIT64, 0, RLIMIT_NOFILE, 0, limit.as_mut_ptr());
-        let needed = LAST_ENGINE_FD as u64 + 1;
+        let needed = FD_ISLAND_LAST as u64 + 1;
         if limit[0] < needed {
             if limit[1] < needed {
                 fatal(&[Arg::S(b"the open file limit is below "), Arg::D(needed as i64)]);
@@ -92,6 +96,11 @@ unsafe fn map_vestibule(offset: u64) {
             fatal(&[Arg::S(b"cannot reserve the engine descriptors")]);
         }
         sys::close(own);
+        // Claim the rest of the island. Whatever was inherited on these
+        // numbers is dropped; a session never shares them with its caller.
+        for fd in LOADER_FD + 1..=FD_ISLAND_LAST as i32 {
+            sys::park(fd);
+        }
         mapped = map();
     }
     match mapped {
@@ -103,6 +112,7 @@ unsafe fn map_vestibule(offset: u64) {
         Err(errno) => fatal(&[Arg::S(b"cannot map the vestibule: errno "), Arg::D(errno as i64)]),
     }
     sys::gate_is_ready();
+    new_session
 }
 
 /// Entry from `_start`, on the stack the kernel prepared.
@@ -116,12 +126,9 @@ unsafe extern "C" fn ue2_entry(sp: *mut usize, dynamic: *const reloc::Dyn, base:
     session.real_uid = stack.aux(AT_UID).unwrap_or(0) as u32;
     session.real_gid = stack.aux(AT_GID).unwrap_or(0) as u32;
     session.vestibule_offset = vestibule_offset(&stack, base);
-    map_vestibule(session.vestibule_offset);
-
-    let mut stat = Stat::default();
-    if sys::fstat(HANDOFF_FD, &mut stat).is_ok() {
-        loader::run(&stack)
-    } else {
+    if map_vestibule(session.vestibule_offset) {
         launch::run(&stack)
+    } else {
+        loader::run(&stack)
     }
 }

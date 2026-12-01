@@ -12,7 +12,7 @@ use crate::errno::ENOSYS;
 pub enum Class {
     /// The kernel executes it directly; the engine never sees it.
     Allow,
-    /// Direct unless argument `n` names a descriptor in the reserved range.
+    /// Direct unless argument `n` names a descriptor on the engine's island.
     FdArg(u8),
     /// Direct when a condition on the arguments holds.
     Cond(Cond),
@@ -378,17 +378,10 @@ syscall_table! {
     461 LSM_LIST_MODULES E;
 }
 
-/// Calls tested first by the filter, most frequent first. Only the order of
-/// evaluation depends on this list, never the outcome.
-pub const HOT: &[u32] = &[
-    nr::FUTEX, nr::READ, nr::WRITE, nr::EPOLL_PWAIT, nr::PPOLL, nr::RECVFROM, nr::SENDTO,
-    nr::MMAP, nr::MUNMAP, nr::MPROTECT, nr::MADVISE, nr::BRK, nr::CLOSE, nr::LSEEK, nr::PREAD64,
-    nr::PWRITE64, nr::READV, nr::WRITEV, nr::GETDENTS64, nr::FCNTL, nr::IOCTL, nr::RT_SIGRETURN,
-    nr::CLOCK_GETTIME, nr::CLOCK_NANOSLEEP, nr::NANOSLEEP, nr::GETPID, nr::GETTID, nr::GETRANDOM,
-    nr::WAIT4, nr::PIPE2, nr::DUP, nr::DUP3, nr::SCHED_YIELD, nr::RECVMSG, nr::SENDMSG,
-    nr::OPENAT, nr::NEWFSTATAT, nr::FSTAT, nr::STATX, nr::READLINKAT, nr::FACCESSAT,
-    nr::RT_SIGPROCMASK, nr::RT_SIGACTION, nr::CLONE, nr::EXECVE, nr::GETCWD,
-];
+/// Calls the filter tests before anything else, most frequent first. Only
+/// the order of evaluation depends on this list, never the outcome, and
+/// only calls that are always direct may appear in it.
+pub const HOT: &[u32] = &[nr::FUTEX, nr::READ, nr::WRITE, nr::EPOLL_PWAIT, nr::PPOLL, nr::RECVFROM];
 
 /// Class of system call `number`; unknown numbers belong to the engine.
 pub fn class_of(number: u32) -> Class {
@@ -409,10 +402,11 @@ pub fn decide(number: u32, args: &[u64; 6]) -> Action {
         Class::Errno(errno) => Action::Errno(errno),
         Class::FdArg(index) => {
             // Descriptor arguments are C ints: only the low half is defined.
-            if (args[index as usize] as u32) < FD_BASE {
-                Action::Allow
-            } else {
+            let fd = args[index as usize] as u32;
+            if (FD_ISLAND_FIRST..=FD_ISLAND_LAST).contains(&fd) {
                 Action::Trap
+            } else {
+                Action::Allow
             }
         }
         Class::Cond(Cond::MmapPlainAnonymous) => {
@@ -453,9 +447,10 @@ mod tests {
     }
 
     #[test]
-    fn hot_list_has_no_duplicates() {
+    fn hot_list_is_unique_and_always_direct() {
         for (index, number) in HOT.iter().enumerate() {
             assert!(!HOT[..index].contains(number), "duplicate hot entry {number}");
+            assert_eq!(class_of(*number), Class::Allow, "hot entry {number}");
         }
     }
 
@@ -499,9 +494,11 @@ mod tests {
         assert_eq!(decide(9999, &none), Action::Trap);
         assert_eq!(decide(nr::IO_URING_SETUP, &none), Action::Errno(ENOSYS));
         assert_eq!(decide(nr::CLOSE, &[3, 0, 0, 0, 0, 0]), Action::Allow);
-        assert_eq!(decide(nr::CLOSE, &[FD_BASE as u64, 0, 0, 0, 0, 0]), Action::Trap);
-        assert_eq!(decide(nr::CLOSE, &[u64::MAX, 0, 0, 0, 0, 0]), Action::Trap);
-        assert_eq!(decide(nr::DUP3, &[3, FD_BASE as u64 + 1, 0, 0, 0, 0]), Action::Trap);
+        assert_eq!(decide(nr::CLOSE, &[FD_ISLAND_FIRST as u64, 0, 0, 0, 0, 0]), Action::Trap);
+        assert_eq!(decide(nr::CLOSE, &[FD_ISLAND_LAST as u64, 0, 0, 0, 0, 0]), Action::Trap);
+        assert_eq!(decide(nr::CLOSE, &[FD_ISLAND_LAST as u64 + 1, 0, 0, 0, 0, 0]), Action::Allow);
+        assert_eq!(decide(nr::CLOSE, &[u64::MAX, 0, 0, 0, 0, 0]), Action::Allow);
+        assert_eq!(decide(nr::DUP3, &[3, FD_ISLAND_FIRST as u64 + 1, 0, 0, 0, 0]), Action::Trap);
         let anon = MAP_PRIVATE | MAP_ANONYMOUS;
         assert_eq!(decide(nr::MMAP, &[0, 4096, 3, anon, u64::MAX, 0]), Action::Allow);
         assert_eq!(decide(nr::MMAP, &[0, 4096, 3, anon | MAP_FIXED, 0, 0]), Action::Trap);

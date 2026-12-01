@@ -212,25 +212,37 @@ static void identity(void) {
 
 /* --- guest: the engine's descriptors are out of reach -------------------- */
 static void descriptors(void) {
-    struct rlimit limit;
-    CHECK(getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur <= 31744);
-    for (int fd = 31744; fd < 31750; fd++) {
+    struct rlimit limit, low = {64, 64}, back;
+    for (int fd = 1000; fd <= 1023; fd++) {
         FAILS(close(fd), EBADF);
         FAILS(fcntl(fd, F_SETFD, FD_CLOEXEC), EBADF);
         FAILS(dup2(1, fd), EBADF);
     }
-    int high = fcntl(1, F_DUPFD, 1000);
-    CHECK(high >= 1000);
+    /* Descriptors flow around the island instead of into it. */
+    int above = fcntl(1, F_DUPFD, 1000);
+    CHECK(above >= 1024 && close(above) == 0);
+    CHECK(dup2(1, 999) == 999 && close(999) == 0);
+    CHECK(dup2(1, 1024) == 1024 && close(1024) == 0);
+
+    int high = fcntl(1, F_DUPFD, 500);
+    CHECK(high >= 500);
     CHECK(syscall(SYS_close_range, 3, ~0U, 0) == 0);
     FAILS(fcntl(high, F_GETFD), EBADF);
-    /* The session still works afterwards: exec needs those descriptors. */
+
+    /* A limit below the island is reported back, and exec still works. */
+    CHECK(getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur >= 1024);
+    CHECK(setrlimit(RLIMIT_NOFILE, &low) == 0);
+    CHECK(getrlimit(RLIMIT_NOFILE, &back) == 0 && back.rlim_cur == 64 && back.rlim_max == 64);
+    limit.rlim_cur = 64;
+    limit.rlim_max = back.rlim_max + 1;
+    FAILS(setrlimit(RLIMIT_NOFILE, &limit), EPERM);
     pid_t pid = fork();
     if (pid == 0) {
-        execl(self, self, "exit", "23", (char *)0);
+        execl(self, self, "nofile", "64", (char *)0);
         _exit(99);
     }
     int status = wait_status(pid);
-    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 23);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
 /* --- processes and threads ---------------------------------------------- */
@@ -507,6 +519,10 @@ int main(int argc, char **argv) {
     if (!strcmp(group, "exit")) return atoi(argv[2]);
     if (!strcmp(group, "whoami")) return !(getuid() == (uid_t)atoi(argv[2]) && geteuid() == (uid_t)atoi(argv[2]));
     if (!strcmp(group, "inherited")) return inherited();
+    if (!strcmp(group, "nofile")) {
+        struct rlimit limit;
+        return !(getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur == (rlim_t)atoi(argv[2]));
+    }
     if (!strcmp(group, "env")) {
         puts(getenv(argv[2]) ? getenv(argv[2]) : "(unset)");
         return 0;

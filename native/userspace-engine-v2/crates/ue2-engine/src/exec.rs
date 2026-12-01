@@ -5,7 +5,7 @@ use ue2_core::abi::*;
 use ue2_core::elf::EHDR_LEN;
 use ue2_core::errno::{E2BIG, EACCES, ELOOP, ENOEXEC};
 use ue2_core::shebang::{self, HEADER_LEN};
-use ue2_core::state::{Handoff, HANDOFF_HAS_INTERP};
+use ue2_core::state::{Handoff, HANDOFF_HAS_INTERP, NO_LIMIT_OVERRIDE};
 use ue2_core::syscalls::nr;
 
 use crate::fs::{resolve_buffered, Loc};
@@ -85,9 +85,9 @@ fn release(tail: &Tail) {
 
 /// Undoes `prepare` after the final exec failed.
 pub fn abandon(tail: &Tail) {
-    sys::close(HANDOFF_FD);
-    sys::close(NEXT_EXE_FD);
-    sys::close(INTERP_FD);
+    sys::park(HANDOFF_FD);
+    sys::park(NEXT_EXE_FD);
+    sys::park(INTERP_FD);
     release(tail);
 }
 
@@ -167,7 +167,9 @@ pub unsafe fn prepare(work: &mut Work, name: &[u8], argv: usize, envp: usize, si
     };
 
     let staged = (|| -> Result<(), i32> {
-        work.handoff = Handoff::new(state::with(|state| state.creds), sigmask);
+        let (creds, nofile) = state::with(|state| (state.creds, state.nofile));
+        work.handoff = Handoff::new(creds, sigmask);
+        work.handoff.nofile = nofile.unwrap_or(NO_LIMIT_OVERRIDE);
         work.handoff.set_exe(work.r1.guest.as_bytes())?;
         if let Some((offset, len)) = image.interp {
             sys::pread_exact(fd, &mut work.bufs.upath[..len], offset).map_err(|_| ENOEXEC)?;

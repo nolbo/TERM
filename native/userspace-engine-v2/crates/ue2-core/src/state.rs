@@ -106,22 +106,35 @@ const HANDOFF_MAGIC: u64 = u64::from_le_bytes(*b"UE2HAND\x01");
 /// The guest image has a program interpreter open on `INTERP_FD`.
 pub const HANDOFF_HAS_INTERP: u32 = 1;
 
+/// Marks an absent descriptor-limit override.
+pub const NO_LIMIT_OVERRIDE: [u64; 2] = [u64::MAX; 2];
+
 /// State handed from an exec'ing image to the loader that replaces it.
+///
+/// The fields are ordered so that the layout has no padding: the value is
+/// written to and read from a file as plain bytes.
 #[repr(C)]
 #[derive(Clone)]
 pub struct Handoff {
     magic: u64,
-    pub flags: u32,
-    exe_len: u32,
     /// Signal mask to restore once the guest image is in place.
     pub sigmask: u64,
+    /// The descriptor limit the guest set, when the engine could not apply
+    /// it to the real process (see the engine's `prlimit` handling).
+    pub nofile: [u64; 2],
+    pub flags: u32,
+    exe_len: u32,
     pub creds: Creds,
+    reserved: u32,
     exe: [u8; PATH_MAX],
 }
 
+const _: () = assert!(core::mem::size_of::<Handoff>() == 8 + 8 + 16 + 4 + 4 + core::mem::size_of::<Creds>() + 4 + PATH_MAX);
+const _: () = assert!(core::mem::size_of::<Creds>() % 8 == 4 && core::mem::align_of::<Handoff>() == 8);
+
 impl Handoff {
     pub const fn new(creds: Creds, sigmask: u64) -> Self {
-        Self { magic: HANDOFF_MAGIC, flags: 0, exe_len: 0, sigmask, creds, exe: [0; PATH_MAX] }
+        Self { magic: HANDOFF_MAGIC, sigmask, nofile: NO_LIMIT_OVERRIDE, flags: 0, exe_len: 0, creds, reserved: 0, exe: [0; PATH_MAX] }
     }
 
     /// An all-zero value for use as a read buffer; not valid until filled.
@@ -148,8 +161,7 @@ impl Handoff {
 
     pub fn as_bytes(&self) -> &[u8] {
         // SAFETY: `Handoff` is `repr(C)`, made only of integers and byte
-        // arrays, and has no padding (all fields are 4-byte aligned or less
-        // after the two leading 8-byte groups).
+        // arrays, and has no padding (checked at compile time above).
         unsafe { core::slice::from_raw_parts(self as *const Self as *const u8, core::mem::size_of::<Self>()) }
     }
 
