@@ -192,7 +192,29 @@ static void identity(void) {
     CHECK(getgroups(8, groups) == 1 && groups[0] == 0);
     CHECK(chown("/etc/target", 12, 34) == 0);
     FAILS(chown("/etc/missing", 12, 34), ENOENT);
+    /* setpriv --reuid --regid --init-groups: users first, then groups
+     * through a capability kept across the change. */
     pid_t pid = fork();
+    if (pid == 0) {
+        struct { unsigned version; int pid; } header = {0x20080522, 0};
+        struct { unsigned effective, permitted, inheritable; } data[2];
+        int bad = 0;
+        bad += prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) != 0;
+        bad += setresuid(7, 7, 7) != 0;
+        bad += setresgid(9, 9, 9) != -1;
+        bad += syscall(SYS_capget, &header, data) != 0 || data[0].effective != 0 || !(data[0].permitted & (1 << 6));
+        data[0].effective = 1 << 6;
+        bad += syscall(SYS_capset, &header, data) != 0;
+        bad += setresgid(9, 9, 9) != 0 || getegid() != 9;
+        data[0].effective = data[0].permitted = data[1].effective = data[1].permitted = 0;
+        bad += syscall(SYS_capset, &header, data) != 0;
+        bad += setresgid(0, 0, 0) != -1;
+        _exit(bad);
+    }
+    int status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    pid = fork();
     if (pid == 0) {
         /* Children keep the credentials; dropping them is one way. */
         int bad = 0;
@@ -205,7 +227,7 @@ static void identity(void) {
         if (!bad) execl(self, self, "whoami", "1000", (char *)0);
         _exit(40 + bad);
     }
-    int status = wait_status(pid);
+    status = wait_status(pid);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     CHECK(getuid() == 0);
 }

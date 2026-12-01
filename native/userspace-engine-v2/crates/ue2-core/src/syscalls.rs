@@ -149,7 +149,7 @@ syscall_table! {
     87 TIMERFD_GETTIME A;
     88 UTIMENSAT E;
     89 ACCT E;
-    90 CAPGET A;
+    90 CAPGET E;
     91 CAPSET E;
     92 PERSONALITY A;
     93 EXIT A;

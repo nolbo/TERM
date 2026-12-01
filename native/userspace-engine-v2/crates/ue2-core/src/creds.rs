@@ -1,8 +1,9 @@
 //! Virtual credentials of a guest process.
 //!
 //! The Android UID never changes. These values are what the guest observes
-//! through the identity system calls, with the transition rules of Linux
-//! where the superuser is whoever has effective user id 0.
+//! through the identity system calls, with the transition rules of Linux:
+//! privilege is a capability, and capabilities follow user id changes as
+//! described in capabilities(7).
 
 use crate::errno::{EINVAL, EPERM};
 
@@ -10,6 +11,53 @@ use crate::errno::{EINVAL, EPERM};
 pub const KEEP: u32 = u32::MAX;
 
 pub const MAX_GROUPS: usize = 32;
+
+pub const CAP_CHOWN: u32 = 0;
+pub const CAP_DAC_OVERRIDE: u32 = 1;
+pub const CAP_DAC_READ_SEARCH: u32 = 2;
+pub const CAP_FOWNER: u32 = 3;
+pub const CAP_FSETID: u32 = 4;
+pub const CAP_SETGID: u32 = 6;
+pub const CAP_SETUID: u32 = 7;
+pub const CAP_LINUX_IMMUTABLE: u32 = 9;
+pub const CAP_MKNOD: u32 = 27;
+pub const CAP_MAC_OVERRIDE: u32 = 32;
+pub const CAP_LAST_CAP: u32 = 40;
+
+/// Every capability the kernel knows.
+pub const CAP_ALL: u64 = (1u64 << (CAP_LAST_CAP + 1)) - 1;
+
+const fn cap(bit: u32) -> u64 {
+    1u64 << bit
+}
+
+/// Capabilities that follow the file-system user id.
+const CAP_FS_MASK: u64 = cap(CAP_CHOWN)
+    | cap(CAP_DAC_OVERRIDE)
+    | cap(CAP_DAC_READ_SEARCH)
+    | cap(CAP_FOWNER)
+    | cap(CAP_FSETID)
+    | cap(CAP_LINUX_IMMUTABLE)
+    | cap(CAP_MKNOD)
+    | cap(CAP_MAC_OVERRIDE);
+
+/// A capability set split in two words, so that the structure has no
+/// padding and can be copied as bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CapSet {
+    lo: u32,
+    hi: u32,
+}
+
+impl CapSet {
+    pub const fn new(bits: u64) -> Self {
+        Self { lo: bits as u32, hi: (bits >> 32) as u32 }
+    }
+    pub const fn bits(self) -> u64 {
+        self.lo as u64 | (self.hi as u64) << 32
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,20 +72,72 @@ pub struct Creds {
     pub fsgid: u32,
     pub ngroups: u32,
     pub groups: [u32; MAX_GROUPS],
+    pub permitted: CapSet,
+    pub effective: CapSet,
+    pub inheritable: CapSet,
+    /// `PR_SET_KEEPCAPS`; cleared by exec.
+    pub keepcaps: u32,
 }
 
 impl Creds {
     /// The superuser, which is how a session starts.
     pub const fn root() -> Self {
-        Self { ruid: 0, euid: 0, suid: 0, fsuid: 0, rgid: 0, egid: 0, sgid: 0, fsgid: 0, ngroups: 1, groups: [0; MAX_GROUPS] }
+        Self {
+            ruid: 0,
+            euid: 0,
+            suid: 0,
+            fsuid: 0,
+            rgid: 0,
+            egid: 0,
+            sgid: 0,
+            fsgid: 0,
+            ngroups: 1,
+            groups: [0; MAX_GROUPS],
+            permitted: CapSet::new(CAP_ALL),
+            effective: CapSet::new(CAP_ALL),
+            inheritable: CapSet::new(0),
+            keepcaps: 0,
+        }
     }
 
-    fn privileged(&self) -> bool {
-        self.euid == 0
+    pub fn capable(&self, capability: u32) -> bool {
+        self.effective.bits() & cap(capability) != 0
+    }
+
+    /// Applies the capability consequences of a change of user ids, given
+    /// the ids before the change.
+    fn uid_changed(&mut self, old: [u32; 4]) {
+        let [ruid, euid, suid, fsuid] = old;
+        let mut permitted = self.permitted.bits();
+        let mut effective = self.effective.bits();
+        let had_root = ruid == 0 || euid == 0 || suid == 0;
+        if had_root && self.ruid != 0 && self.euid != 0 && self.suid != 0 && self.keepcaps == 0 {
+            permitted = 0;
+            effective = 0;
+        }
+        if euid == 0 && self.euid != 0 {
+            effective = 0;
+        }
+        if euid != 0 && self.euid == 0 {
+            effective = permitted;
+        }
+        if fsuid == 0 && self.fsuid != 0 {
+            effective &= !CAP_FS_MASK;
+        }
+        if fsuid != 0 && self.fsuid == 0 {
+            effective |= permitted & CAP_FS_MASK;
+        }
+        self.permitted = CapSet::new(permitted);
+        self.effective = CapSet::new(effective);
+    }
+
+    fn uids(&self) -> [u32; 4] {
+        [self.ruid, self.euid, self.suid, self.fsuid]
     }
 
     pub fn setuid(&mut self, uid: u32) -> Result<(), i32> {
-        if self.privileged() {
+        let old = self.uids();
+        if self.capable(CAP_SETUID) {
             self.ruid = uid;
             self.suid = uid;
         } else if uid != self.ruid && uid != self.suid {
@@ -45,11 +145,12 @@ impl Creds {
         }
         self.euid = uid;
         self.fsuid = uid;
+        self.uid_changed(old);
         Ok(())
     }
 
     pub fn setgid(&mut self, gid: u32) -> Result<(), i32> {
-        if self.privileged() {
+        if self.capable(CAP_SETGID) {
             self.rgid = gid;
             self.sgid = gid;
         } else if gid != self.rgid && gid != self.sgid {
@@ -61,9 +162,10 @@ impl Creds {
     }
 
     pub fn setresuid(&mut self, ruid: u32, euid: u32, suid: u32) -> Result<(), i32> {
+        let old = self.uids();
         let current = [self.ruid, self.euid, self.suid];
         let allowed = |id: u32| id == KEEP || current.contains(&id);
-        if !self.privileged() && !(allowed(ruid) && allowed(euid) && allowed(suid)) {
+        if !self.capable(CAP_SETUID) && !(allowed(ruid) && allowed(euid) && allowed(suid)) {
             return Err(EPERM);
         }
         if ruid != KEEP {
@@ -76,13 +178,14 @@ impl Creds {
             self.suid = suid;
         }
         self.fsuid = self.euid;
+        self.uid_changed(old);
         Ok(())
     }
 
     pub fn setresgid(&mut self, rgid: u32, egid: u32, sgid: u32) -> Result<(), i32> {
         let current = [self.rgid, self.egid, self.sgid];
         let allowed = |id: u32| id == KEEP || current.contains(&id);
-        if !self.privileged() && !(allowed(rgid) && allowed(egid) && allowed(sgid)) {
+        if !self.capable(CAP_SETGID) && !(allowed(rgid) && allowed(egid) && allowed(sgid)) {
             return Err(EPERM);
         }
         if rgid != KEEP {
@@ -99,8 +202,9 @@ impl Creds {
     }
 
     pub fn setreuid(&mut self, ruid: u32, euid: u32) -> Result<(), i32> {
+        let old = self.uids();
         let old_ruid = self.ruid;
-        if !self.privileged() {
+        if !self.capable(CAP_SETUID) {
             if ruid != KEEP && ruid != self.ruid && ruid != self.euid {
                 return Err(EPERM);
             }
@@ -118,12 +222,13 @@ impl Creds {
             self.suid = self.euid;
         }
         self.fsuid = self.euid;
+        self.uid_changed(old);
         Ok(())
     }
 
     pub fn setregid(&mut self, rgid: u32, egid: u32) -> Result<(), i32> {
         let old_rgid = self.rgid;
-        if !self.privileged() {
+        if !self.capable(CAP_SETGID) {
             if rgid != KEEP && rgid != self.rgid && rgid != self.egid {
                 return Err(EPERM);
             }
@@ -146,23 +251,25 @@ impl Creds {
 
     /// Returns the previous value, as the system call does. It never fails.
     pub fn setfsuid(&mut self, uid: u32) -> u32 {
-        let old = self.fsuid;
-        if self.privileged() || [self.ruid, self.euid, self.suid, self.fsuid].contains(&uid) {
+        let old = self.uids();
+        let previous = self.fsuid;
+        if self.capable(CAP_SETUID) || [self.ruid, self.euid, self.suid, self.fsuid].contains(&uid) {
             self.fsuid = uid;
+            self.uid_changed(old);
         }
-        old
+        previous
     }
 
     pub fn setfsgid(&mut self, gid: u32) -> u32 {
-        let old = self.fsgid;
-        if self.privileged() || [self.rgid, self.egid, self.sgid, self.fsgid].contains(&gid) {
+        let previous = self.fsgid;
+        if self.capable(CAP_SETGID) || [self.rgid, self.egid, self.sgid, self.fsgid].contains(&gid) {
             self.fsgid = gid;
         }
-        old
+        previous
     }
 
     pub fn setgroups(&mut self, groups: &[u32]) -> Result<(), i32> {
-        if !self.privileged() {
+        if !self.capable(CAP_SETGID) {
             return Err(EPERM);
         }
         if groups.len() > MAX_GROUPS {
@@ -175,6 +282,37 @@ impl Creds {
 
     pub fn groups(&self) -> &[u32] {
         &self.groups[..self.ngroups as usize]
+    }
+
+    /// `capset` on the calling thread: sets may only shrink, except that
+    /// the inheritable set may take any permitted capability.
+    pub fn capset(&mut self, effective: u64, permitted: u64, inheritable: u64) -> Result<(), i32> {
+        let old_permitted = self.permitted.bits();
+        if (effective | permitted | inheritable) & !CAP_ALL != 0 {
+            return Err(EPERM);
+        }
+        if permitted & !old_permitted != 0 || effective & !permitted != 0 {
+            return Err(EPERM);
+        }
+        if inheritable & !(self.inheritable.bits() | old_permitted) != 0 {
+            return Err(EPERM);
+        }
+        self.effective = CapSet::new(effective);
+        self.permitted = CapSet::new(permitted);
+        self.inheritable = CapSet::new(inheritable);
+        Ok(())
+    }
+
+    /// Capabilities after exec of an ordinary file (no set-id bits, no file
+    /// capabilities): root gets everything, anyone else nothing.
+    pub fn exec(&mut self) {
+        let root = self.euid == 0 || self.ruid == 0;
+        let permitted = if root { CAP_ALL } else { 0 };
+        self.permitted = CapSet::new(permitted);
+        self.effective = CapSet::new(if self.euid == 0 { permitted } else { 0 });
+        self.keepcaps = 0;
+        self.suid = self.euid;
+        self.sgid = self.egid;
     }
 }
 
@@ -207,6 +345,50 @@ mod tests {
         creds.setreuid(1000, 1000).unwrap();
         assert_eq!((creds.ruid, creds.euid, creds.suid), (1000, 1000, 1000));
         assert_eq!(creds.setreuid(KEEP, 0), Err(EPERM));
+    }
+
+    #[test]
+    fn keepcaps_lets_a_process_change_groups_after_users() {
+        // The order setpriv(1) uses for --reuid --regid --init-groups.
+        let mut creds = Creds::root();
+        creds.keepcaps = 1;
+        creds.setresuid(6, 6, 6).unwrap();
+        assert_eq!(creds.permitted.bits(), CAP_ALL);
+        assert_eq!(creds.effective.bits(), 0);
+        assert_eq!(creds.setresgid(12, 12, 12), Err(EPERM));
+        creds.capset(cap(CAP_SETGID), CAP_ALL, 0).unwrap();
+        creds.setresgid(12, 12, 12).unwrap();
+        creds.setgroups(&[12]).unwrap();
+        assert_eq!(creds.setresuid(0, 0, 0), Err(EPERM));
+        creds.capset(0, 0, 0).unwrap();
+        assert_eq!(creds.capset(cap(CAP_SETGID), cap(CAP_SETGID), 0), Err(EPERM));
+    }
+
+    #[test]
+    fn capabilities_follow_user_ids() {
+        let mut creds = Creds::root();
+        creds.setresuid(0, 1000, 0).unwrap();
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (CAP_ALL, 0));
+        creds.setresuid(KEEP, 0, KEEP).unwrap();
+        assert_eq!(creds.effective.bits(), CAP_ALL);
+        creds.setfsuid(1000);
+        assert_eq!(creds.effective.bits(), CAP_ALL & !CAP_FS_MASK);
+        creds.setfsuid(0);
+        assert_eq!(creds.effective.bits(), CAP_ALL);
+        creds.setuid(1000).unwrap();
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0, 0));
+    }
+
+    #[test]
+    fn exec_grants_root_everything_and_others_nothing() {
+        let mut creds = Creds::root();
+        creds.keepcaps = 1;
+        creds.capset(0, cap(CAP_SETUID), 0).unwrap();
+        creds.exec();
+        assert_eq!((creds.permitted.bits(), creds.effective.bits(), creds.keepcaps), (CAP_ALL, CAP_ALL, 0));
+        creds.setresuid(1000, 1000, 1000).unwrap();
+        creds.exec();
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0, 0));
     }
 
     #[test]

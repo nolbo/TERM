@@ -221,7 +221,8 @@ pub unsafe fn run(stack: &Stack) -> ! {
     sys::park(HANDOFF_FD);
     let has_interp = handoff.flags & HANDOFF_HAS_INTERP != 0;
     let sigmask = handoff.sigmask;
-    let creds = handoff.creds;
+    let mut creds = handoff.creds;
+    creds.exec();
     let nofile = (handoff.nofile != NO_LIMIT_OVERRIDE).then_some(handoff.nofile);
 
     state::load_config();

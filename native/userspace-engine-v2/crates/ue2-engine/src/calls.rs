@@ -5,7 +5,7 @@
 //! state. A handler never reports success for something it did not do.
 
 use ue2_core::abi::*;
-use ue2_core::creds::{KEEP, MAX_GROUPS};
+use ue2_core::creds::{CAP_LAST_CAP, KEEP, MAX_GROUPS};
 use ue2_core::errno::*;
 use ue2_core::path::{Host, Link, PATH_MAX};
 use ue2_core::syscalls::nr;
@@ -61,6 +61,17 @@ const PR_SET_SECCOMP: usize = 22;
 /// `prctl` option answered by the engine: writes the number of trapped
 /// calls and of host calls made by this process to the two words at `arg2`.
 const PR_UE2_COUNTERS: usize = 0x5545_3200;
+const PR_GET_KEEPCAPS: usize = 7;
+const PR_SET_KEEPCAPS: usize = 8;
+const PR_CAPBSET_READ: usize = 23;
+const PR_CAPBSET_DROP: usize = 24;
+const PR_CAP_AMBIENT: usize = 47;
+const PR_CAP_AMBIENT_IS_SET: usize = 1;
+const PR_CAP_AMBIENT_LOWER: usize = 3;
+const PR_CAP_AMBIENT_CLEAR_ALL: usize = 4;
+const CAP_VERSION_1: u32 = 0x1998_0330;
+const CAP_VERSION_2: u32 = 0x2007_1026;
+const CAP_VERSION_3: u32 = 0x2008_0522;
 const SIG_BLOCK: usize = 0;
 const SIG_UNBLOCK: usize = 1;
 const SIG_SETMASK: usize = 2;
@@ -450,6 +461,45 @@ unsafe fn identity(c: &mut Call) -> Res {
     })
 }
 
+/// `capget` and `capset` for the calling process, in the emulated sets.
+unsafe fn capabilities(c: &mut Call) -> Res {
+    let version = user::read::<u32>(c.a[0])?;
+    let words = match version {
+        CAP_VERSION_1 => 1,
+        CAP_VERSION_2 | CAP_VERSION_3 => 2,
+        _ => {
+            user::write(c.a[0], CAP_VERSION_3)?;
+            return if c.nr == nr::CAPGET && c.a[1] == 0 { Ok(0) } else { Err(EINVAL) };
+        }
+    };
+    let pid = user::read::<i32>(c.a[0] + 4)?;
+    if pid != 0 && pid != sys::getpid() {
+        // Another process: only the kernel knows, and only for reading.
+        return if c.nr == nr::CAPGET { c.forward() } else { Err(EPERM) };
+    }
+    if c.a[1] == 0 {
+        return if c.nr == nr::CAPGET { Ok(0) } else { Err(EFAULT) };
+    }
+    if c.nr == nr::CAPGET {
+        let creds = state::with(|state| state.creds);
+        let sets = [creds.effective.bits(), creds.permitted.bits(), creds.inheritable.bits()];
+        for word in 0..words {
+            let shift = 32 * word;
+            let data = [(sets[0] >> shift) as u32, (sets[1] >> shift) as u32, (sets[2] >> shift) as u32];
+            user::write(c.a[1] + 12 * word, data)?;
+        }
+        return Ok(0);
+    }
+    let mut sets = [0u64; 3];
+    for word in 0..words {
+        let data = user::read::<[u32; 3]>(c.a[1] + 12 * word)?;
+        for (set, value) in sets.iter_mut().zip(data) {
+            *set |= (value as u64) << (32 * word);
+        }
+    }
+    state::with(|state| state.creds.capset(sets[0], sets[1], sets[2])).map(|_| 0)
+}
+
 unsafe fn sigaction(c: &mut Call) -> Res {
     let signal = c.a[0] as u32;
     if c.a[3] != 8 {
@@ -800,8 +850,7 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::SETUID
         | nr::SETGID | nr::SETREUID | nr::SETREGID | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID
         | nr::SETFSGID | nr::GETGROUPS | nr::SETGROUPS => identity(c),
-        // Capabilities are not modelled; dropping them changes nothing.
-        nr::CAPSET => Ok(0),
+        nr::CAPGET | nr::CAPSET => capabilities(c),
 
         nr::RT_SIGACTION => sigaction(c),
         nr::RT_SIGPROCMASK => sigprocmask(c),
@@ -818,6 +867,35 @@ unsafe fn simple(c: &mut Call) -> Res {
             // Guest filters would see the engine's own calls; until they
             // are interpreted in guest terms they are refused, as on a
             // kernel built without seccomp.
+            PR_GET_KEEPCAPS => Ok(state::with(|state| state.creds.keepcaps) as usize),
+            PR_SET_KEEPCAPS => {
+                if a[1] > 1 {
+                    return Err(EINVAL);
+                }
+                state::with(|state| state.creds.keepcaps = a[1] as u32);
+                Ok(0)
+            }
+            // The bounding set is not modelled: every capability is in it,
+            // and dropping one is accepted.
+            PR_CAPBSET_READ => {
+                if a[1] as u32 > CAP_LAST_CAP {
+                    Err(EINVAL)
+                } else {
+                    Ok(1)
+                }
+            }
+            PR_CAPBSET_DROP => {
+                if a[1] as u32 > CAP_LAST_CAP {
+                    Err(EINVAL)
+                } else {
+                    Ok(0)
+                }
+            }
+            PR_CAP_AMBIENT => match a[1] {
+                PR_CAP_AMBIENT_IS_SET => Ok(0),
+                PR_CAP_AMBIENT_CLEAR_ALL | PR_CAP_AMBIENT_LOWER => Ok(0),
+                _ => Err(EPERM),
+            },
             PR_SET_SECCOMP => Err(EINVAL),
             PR_GET_SECCOMP => Ok(0),
             PR_UE2_COUNTERS => {

@@ -125,16 +125,15 @@ pub struct Handoff {
     pub flags: u32,
     exe_len: u32,
     pub creds: Creds,
-    reserved: u32,
     exe: [u8; PATH_MAX],
 }
 
-const _: () = assert!(core::mem::size_of::<Handoff>() == 8 + 8 + 16 + 4 + 4 + core::mem::size_of::<Creds>() + 4 + PATH_MAX);
-const _: () = assert!(core::mem::size_of::<Creds>() % 8 == 4 && core::mem::align_of::<Handoff>() == 8);
+const _: () = assert!(core::mem::size_of::<Handoff>() == 8 + 8 + 16 + 4 + 4 + core::mem::size_of::<Creds>() + PATH_MAX);
+const _: () = assert!(core::mem::size_of::<Creds>() % 8 == 0 && core::mem::align_of::<Handoff>() == 8);
 
 impl Handoff {
     pub const fn new(creds: Creds, sigmask: u64) -> Self {
-        Self { magic: HANDOFF_MAGIC, sigmask, nofile: NO_LIMIT_OVERRIDE, flags: 0, exe_len: 0, creds, reserved: 0, exe: [0; PATH_MAX] }
+        Self { magic: HANDOFF_MAGIC, sigmask, nofile: NO_LIMIT_OVERRIDE, flags: 0, exe_len: 0, creds, exe: [0; PATH_MAX] }
     }
 
     /// An all-zero value for use as a read buffer; not valid until filled.
