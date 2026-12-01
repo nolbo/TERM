@@ -70,6 +70,7 @@ pub const MAP_PRIVATE: u64 = 0x02;
 pub const MAP_FIXED: u64 = 0x10;
 pub const MAP_ANONYMOUS: u64 = 0x20;
 pub const MAP_NORESERVE: u64 = 0x4000;
+pub const MADV_DONTNEED: usize = 4;
 pub const MAP_STACK: u64 = 0x20000;
 pub const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
 

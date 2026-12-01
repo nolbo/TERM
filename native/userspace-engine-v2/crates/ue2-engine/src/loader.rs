@@ -273,6 +273,8 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let _ = sys!(nr::PRCTL, PR_SET_NAME, comm.as_ptr());
 
     let entry = interp.map_or(program.entry, |mapped| mapped.entry);
+    // Nothing in the slot's working memory is needed from here on.
+    pool::discard_work(top);
     pool::ue2_stack_release(top);
     sys::set_sigmask(sigmask);
     ue2_enter_guest(entry, stack.sp as usize)

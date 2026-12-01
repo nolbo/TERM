@@ -129,6 +129,18 @@ pub unsafe fn work_of(top: usize) -> &'static mut Work {
     &mut *(*(top as *const Footer)).work
 }
 
+/// Gives the working memory of the slot at `top` back to the kernel; it
+/// reads as zero next time. The loader fills it once per exec (handoff,
+/// path resolution, image loading) and most programs never need that much
+/// again, so without this every process would keep those pages.
+pub fn discard_work(top: usize) {
+    let page = session().page;
+    // SAFETY: `top` came from `ue2_stack_acquire`.
+    let work = unsafe { (*(top as *const Footer)).work } as usize;
+    let len = round_up(core::mem::size_of::<Work>(), page);
+    let _ = sys!(nr::MADVISE, work, len, ue2_core::abi::MADV_DONTNEED);
+}
+
 /// In a forked child no other thread exists, so every slot but the
 /// caller's is free again.
 pub fn only_holder_is(top: usize) {
