@@ -5,7 +5,7 @@
 //! state. A handler never reports success for something it did not do.
 
 use ue2_core::abi::*;
-use ue2_core::creds::{CAP_FOWNER, CAP_LAST_CAP, CAP_SYS_ADMIN, KEEP, MAX_GROUPS};
+use ue2_core::creds::{CAP_DAC_OVERRIDE, CAP_FOWNER, CAP_LAST_CAP, CAP_SYS_ADMIN, KEEP, MAX_GROUPS};
 use ue2_core::errno::*;
 use ue2_core::path::{Host, Link, PATH_MAX};
 use ue2_core::syscalls::nr;
@@ -175,20 +175,58 @@ unsafe fn open(c: &mut Call) -> Res {
     // A path descriptor cannot tell a link from its target afterwards, so
     // that combination is resolved in full.
     let fast = !follow || flags & O_PATH == 0;
-    let (dirfd, path) = match c.place(0, 1, follow, false, false, fast)? {
-        Where::Full(dirfd, path) => (dirfd, path),
+    let (dirfd, path, flags) = match c.place(0, 1, follow, false, false, fast)? {
+        Where::Full(dirfd, path) => (dirfd, path, flags),
         Where::Fast(dirfd, path) => {
             // Ask without following; only a link (or what may be one behind
             // O_DIRECTORY) needs the engine to look at the final component.
-            match sys::interruptible(nr::OPENAT, [dirfd, path, (flags | O_NOFOLLOW) as usize, c.a[3], 0, 0]) {
+            let nofollow = flags | O_NOFOLLOW;
+            match sys::interruptible(nr::OPENAT, [dirfd, path, nofollow as usize, c.a[3], 0, 0]) {
                 Err(ELOOP) | Err(ENOTDIR) if follow => match c.full(0, 1, true, false)? {
-                    Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path),
+                    Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path, flags),
                 },
+                Err(EACCES) => return open_as_root(dirfd, path, nofollow, c.a[3]),
                 result => return result,
             }
         }
     };
-    sys::interruptible(nr::OPENAT, [dirfd, path, c.a[2], c.a[3], 0, 0])
+    match sys::interruptible(nr::OPENAT, [dirfd, path, flags as usize, c.a[3], 0, 0]) {
+        Err(EACCES) => open_as_root(dirfd, path, flags, c.a[3]),
+        result => result,
+    }
+}
+
+/// Opens a file the guest may open as root although its permission bits
+/// keep out its Android owner: owner access is granted for the moment of
+/// the open and the bits are put back. Only for files the session owns.
+unsafe fn open_as_root(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+    if !state::with(|state| state.creds.capable(CAP_DAC_OVERRIDE)) {
+        return Err(EACCES);
+    }
+    let pin = sys!(nr::OPENAT, dirfd, path, (flags & (O_NOFOLLOW | O_DIRECTORY)) | O_PATH | O_CLOEXEC)
+        .map_err(|_| EACCES)? as i32;
+    let result = (|| {
+        let mut stat = Stat::default();
+        sys::fstat(pin, &mut stat)?;
+        let want = match flags & O_ACCMODE {
+            0 => 0o400,
+            1 => 0o200,
+            _ => 0o600,
+        };
+        if stat.uid != session().real_uid || stat.mode & want == want {
+            return Err(EACCES);
+        }
+        let mut name = ue2_core::path::PathBuf::new();
+        name.set(b"/proc/self/fd/")?;
+        fs::push_decimal(&mut name, pin as u64)?;
+        let original = stat.mode & 0o7777;
+        sys!(nr::FCHMODAT, AT_FDCWD, name.as_ptr(), original | want)?;
+        let opened = sys!(nr::OPENAT, AT_FDCWD, name.as_ptr(), flags & !(O_CREAT | O_EXCL | O_NOFOLLOW), mode);
+        let _ = sys!(nr::FCHMODAT, AT_FDCWD, name.as_ptr(), original);
+        opened
+    })();
+    sys::close(pin);
+    result
 }
 
 unsafe fn stat_at(c: &mut Call) -> Res {
@@ -242,14 +280,34 @@ unsafe fn fstat(c: &mut Call) -> Res {
     Ok(0)
 }
 
+/// `access` for root: read and write are granted, execute only when some
+/// execute bit is set or the file is a directory.
+unsafe fn access_as_root(result: Res, dirfd: usize, path: usize, mode: usize, flags: u64) -> Res {
+    if result != Err(EACCES) || !state::with(|state| state.creds.capable(CAP_DAC_OVERRIDE)) {
+        return result;
+    }
+    let mut stat = Stat::default();
+    let follow = flags & AT_SYMLINK_NOFOLLOW;
+    if sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, follow | (flags & AT_EMPTY_PATH)).is_err()
+        || stat.uid != session().real_uid
+    {
+        return result;
+    }
+    if mode & 1 != 0 && stat.mode & S_IFMT != S_IFDIR && stat.mode & 0o111 == 0 {
+        return result;
+    }
+    Ok(0)
+}
+
 unsafe fn access(c: &mut Call, flags: u64) -> Res {
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
     let forward = |c: &Call, dirfd: usize, path: usize| {
-        if c.nr == nr::FACCESSAT {
+        let result = if c.nr == nr::FACCESSAT {
             sys!(nr::FACCESSAT, dirfd, path, c.a[2])
         } else {
             sys!(nr::FACCESSAT2, dirfd, path, c.a[2], c.a[3])
-        }
+        };
+        access_as_root(result, dirfd, path, c.a[2], flags)
     };
     match c.place(0, 1, follow, flags & AT_EMPTY_PATH != 0, false, true)? {
         Where::Full(dirfd, path) => forward(c, dirfd, path),
@@ -279,7 +337,7 @@ unsafe fn readlink(c: &mut Call) -> Res {
         return sys!(nr::READLINKAT, dirfd, path, c.a[2], size);
     }
     if c.len == 0 {
-        return c.forward();
+        return readlink_handle(c, size);
     }
     let work = &mut *c.work;
     match resolve_buffered(&mut work.bufs, &mut work.r1, c.a[0] as i32, c.len, false)? {
@@ -298,6 +356,27 @@ unsafe fn readlink(c: &mut Call) -> Res {
             }
         }
     }
+}
+
+/// `readlinkat(fd, "")`: the link the descriptor itself refers to. When
+/// that is a procfs link opened with `O_PATH|O_NOFOLLOW`, its target is a
+/// host path, which is translated like any other procfs link.
+unsafe fn readlink_handle(c: &mut Call, size: usize) -> Res {
+    let work = &mut *c.work;
+    let len = sys!(nr::READLINKAT, c.a[0], b"\0".as_ptr(), work.bufs.buf.as_mut_ptr(), PATH_MAX - 1)?;
+    let mut target_len = len;
+    if len > 0 && work.bufs.buf[0] == b'/' {
+        work.bufs.tmp.set(b"/proc/self/fd/")?;
+        fs::push_decimal(&mut work.bufs.tmp, c.a[0] as u32 as u64)?;
+        let handle = sys::readlink(work.bufs.tmp.as_ptr(), &mut work.bufs.upath[..PATH_MAX - 1]).unwrap_or(0);
+        if work.bufs.upath[..handle].starts_with(b"/proc/") && state::ns().to_guest(&work.bufs.buf[..len], &mut work.bufs.tmp)? {
+            target_len = work.bufs.tmp.len();
+            work.bufs.buf[..target_len].copy_from_slice(work.bufs.tmp.as_bytes());
+        }
+    }
+    let shown = target_len.min(size);
+    user::write_bytes(c.a[2], &work.bufs.buf[..shown])?;
+    Ok(shown)
 }
 
 unsafe fn unlink(c: &mut Call) -> Res {
@@ -449,6 +528,32 @@ fn as_root(result: Res, capability: u32) -> Res {
         Err(EPERM) | Err(EACCES) if state::with(|state| state.creds.capable(capability)) => Ok(0),
         result => result,
     }
+}
+
+/// Owner permissions every directory keeps on the host. Root is not bound
+/// by permission bits, but the Android user that owns the files is: a
+/// directory dpkg creates with mode 0 and fixes up later would otherwise
+/// refuse the files dpkg extracts into it.
+const OWNER_DIR: u32 = 0o700;
+
+unsafe fn stat_mode(dirfd: usize, path: usize, flags: u64) -> Result<u32, i32> {
+    let mut stat = Stat::default();
+    sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, flags)?;
+    Ok(stat.mode)
+}
+
+/// After a successful chmod that took owner access away, gives it back if
+/// the file is a directory. Costs nothing for ordinary modes.
+fn keep_directory_open(
+    result: Res,
+    mode: usize,
+    kind: impl FnOnce() -> Result<u32, i32>,
+    chmod: impl FnOnce(usize) -> Res,
+) -> Res {
+    if result.is_ok() && mode as u32 & OWNER_DIR != OWNER_DIR && kind().is_ok_and(|mode| mode & S_IFMT == S_IFDIR) {
+        let _ = chmod(mode | OWNER_DIR as usize);
+    }
+    result
 }
 
 /// Whether an extended attribute name is one only a privileged process may set.
@@ -821,7 +926,7 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::UNLINKAT => unlink(c),
         nr::MKDIRAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
-            sys!(nr::MKDIRAT, dirfd, path, a[2])
+            sys!(nr::MKDIRAT, dirfd, path, a[2] | OWNER_DIR as usize)
         }
         nr::MKNODAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
@@ -834,15 +939,25 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::LINKAT => link(c),
         nr::RENAMEAT | nr::RENAMEAT2 => rename(c),
-        nr::FCHMOD => as_root(c.forward(), CAP_FOWNER),
+        nr::FCHMOD => {
+            let fd = a[0];
+            let result = as_root(c.forward(), CAP_FOWNER);
+            keep_directory_open(result, a[1], || {
+                let mut stat = Stat::default();
+                sys::fstat(fd as i32, &mut stat).map(|_| stat.mode)
+            }, |mode| sys!(nr::FCHMOD, fd, mode))
+        }
         nr::FCHMODAT => {
             let (dirfd, path) = c.at(0, 1, true, false)?;
-            as_root(sys!(nr::FCHMODAT, dirfd, path, a[2]), CAP_FOWNER)
+            let result = as_root(sys!(nr::FCHMODAT, dirfd, path, a[2]), CAP_FOWNER);
+            keep_directory_open(result, a[2], || stat_mode(dirfd, path, 0), |mode| sys!(nr::FCHMODAT, dirfd, path, mode))
         }
         nr::FCHMODAT2 => {
             let flags = a[3] as u64;
             let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
-            as_root(sys!(nr::FCHMODAT2, dirfd, path, a[2], a[3]), CAP_FOWNER)
+            let result = as_root(sys!(nr::FCHMODAT2, dirfd, path, a[2], a[3]), CAP_FOWNER);
+            let stat_flags = flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH);
+            keep_directory_open(result, a[2], || stat_mode(dirfd, path, stat_flags), |mode| sys!(nr::FCHMODAT2, dirfd, path, mode, a[3]))
         }
         nr::FCHOWNAT => chown_at(c),
         nr::FCHOWN => {

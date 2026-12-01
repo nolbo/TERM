@@ -432,7 +432,23 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
     };
     match calls::handle(&mut call) {
         Outcome::Return(value) => {
-            debug!(Arg::S(b"ue2: "), Arg::D(call.nr as i64), Arg::S(b" -> "), Arg::D(value as i64), Arg::S(b"\n"));
+            debug!(
+                Arg::S(b"ue2: "),
+                Arg::D(call.nr as i64),
+                Arg::S(b" ("),
+                Arg::X(call.a[0] as u64),
+                Arg::S(b", "),
+                Arg::X(call.a[1] as u64),
+                Arg::S(b", "),
+                Arg::X(call.a[2] as u64),
+                Arg::S(b", "),
+                Arg::X(call.a[3] as u64),
+                Arg::S(b") "),
+                Arg::S(&call.work.bufs.upath[..call.len.min(160)]),
+                Arg::S(b" -> "),
+                Arg::D(value as i64),
+                Arg::S(b"\n")
+            );
             uc.set_reg(0, value as usize);
             0
         }

@@ -67,7 +67,7 @@ guest() { # program args...
 }
 have_oracle=0
 oracle() {
-    timeout 60 bwrap --bind "$root" / --ro-bind /usr /usr --proc /proc --dev /dev --uid 0 --gid 0 --chdir / "$@"
+    timeout 60 bwrap --bind "$root" / --ro-bind /usr /usr --proc /proc --dev /dev --uid 0 --gid 0 --cap-add ALL --chdir / "$@"
 }
 if command -v bwrap >/dev/null && oracle /t/suite exit 0 2>/dev/null; then have_oracle=1; fi
 [ $have_oracle = 1 ] || say "note: no usable bubblewrap; checks are not validated against a real chroot"

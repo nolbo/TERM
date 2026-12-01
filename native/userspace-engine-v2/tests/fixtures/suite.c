@@ -167,6 +167,14 @@ static void procfs(void) {
     CHECK(len == 11 && !memcmp(link, "/etc/target", 11));
     close(fd);
     CHECK(slurp("/proc/self/cwd/target", link, sizeof link) > 0);
+    /* A handle on the procfs link itself reads back the same target. */
+    fd = open("/etc/target", O_RDONLY);
+    snprintf(want, sizeof want, "/proc/self/fd/%d", fd);
+    int handle = open(want, O_PATH | O_NOFOLLOW);
+    len = readlinkat(handle, "", link, sizeof link - 1);
+    CHECK(handle >= 0 && len == 11 && !memcmp(link, "/etc/target", 11));
+    close(handle);
+    close(fd);
     CHECK(chdir("/") == 0);
 
     /* Another process of the session answers for its own program. */
@@ -186,12 +194,31 @@ static void procfs(void) {
 /* --- guest: identity ---------------------------------------------------- */
 static void identity(void) {
     struct stat st;
+    char text[16];
     uid_t r, e, s;
     gid_t groups[8];
     CHECK(getuid() == 0 && geteuid() == 0 && getgid() == 0 && getegid() == 0);
     CHECK(stat(self, &st) == 0 && st.st_uid == 0 && st.st_gid == 0);
     CHECK(getgroups(8, groups) == 1 && groups[0] == 0);
     CHECK(chown("/etc/target", 12, 34) == 0);
+
+    /* Root may fill a directory whatever its permission bits, as dpkg
+     * expects. (A user namespace on this host cannot show it: AppArmor
+     * withholds the capabilities.) */
+    CHECK(mkdir("/tmp/closed", 0) == 0);
+    int fd = open("/tmp/closed/f", O_WRONLY | O_CREAT | O_EXCL, 0);
+    CHECK(fd >= 0 && write(fd, "x", 1) == 1 && close(fd) == 0);
+    CHECK(chmod("/tmp/closed", 0500) == 0 && mkdir("/tmp/closed/sub", 0755) == 0 && rmdir("/tmp/closed/sub") == 0);
+    /* ...and open files whatever theirs, as dpkg's fsync pass does. */
+    CHECK(chmod("/tmp/closed/f", 0440) == 0);
+    fd = open("/tmp/closed/f", O_WRONLY);
+    CHECK(fd >= 0 && write(fd, "y", 1) == 1 && fsync(fd) == 0 && close(fd) == 0);
+    CHECK(chmod("/tmp/closed/f", 0) == 0 && slurp("/tmp/closed/f", text, sizeof text) == 1 && !strcmp(text, "y"));
+    struct stat closed;
+    CHECK(stat("/tmp/closed/f", &closed) == 0 && (closed.st_mode & 07777) == 0);
+    CHECK(access("/tmp/closed/f", R_OK | W_OK) == 0);
+    FAILS(access("/tmp/closed/f", X_OK), EACCES);
+    CHECK(unlink("/tmp/closed/f") == 0 && rmdir("/tmp/closed") == 0);
     FAILS(chown("/etc/missing", 12, 34), ENOENT);
     /* setpriv --reuid --regid --init-groups: users first, then groups
      * through a capability kept across the change. */
