@@ -41,6 +41,9 @@ pub enum Outcome {
     ReturnInChild,
     /// Everything is staged; exec once the engine stack is released.
     Exec(Tail),
+    /// A guest signal interrupted the call and its handler restarts system
+    /// calls: re-execute the guest's instruction after delivering it.
+    Restart,
 }
 
 /// Where a path argument ended up, as the pair `(dirfd, path)` to pass on.
@@ -177,7 +180,7 @@ unsafe fn open(c: &mut Call) -> Res {
         Where::Fast(dirfd, path) => {
             // Ask without following; only a link (or what may be one behind
             // O_DIRECTORY) needs the engine to look at the final component.
-            match sys!(nr::OPENAT, dirfd, path, flags | O_NOFOLLOW, c.a[3]) {
+            match sys::interruptible(nr::OPENAT, [dirfd, path, (flags | O_NOFOLLOW) as usize, c.a[3], 0, 0]) {
                 Err(ELOOP) | Err(ENOTDIR) if follow => match c.full(0, 1, true, false)? {
                     Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path),
                 },
@@ -185,7 +188,7 @@ unsafe fn open(c: &mut Call) -> Res {
             }
         }
     };
-    sys!(nr::OPENAT, dirfd, path, c.a[2], c.a[3])
+    sys::interruptible(nr::OPENAT, [dirfd, path, c.a[2], c.a[3], 0, 0])
 }
 
 unsafe fn stat_at(c: &mut Call) -> Res {
@@ -505,29 +508,23 @@ unsafe fn sigaction(c: &mut Call) -> Res {
     if c.a[3] != 8 {
         return Err(EINVAL);
     }
-    if signal == SIGSYS {
+    let new = if c.a[1] != 0 { Some(user::read::<SigAction>(c.a[1])?) } else { None };
+    let old = if signal == SIGSYS {
         // The kernel keeps the engine's handler; remember the guest's.
-        let new = if c.a[1] != 0 { Some(user::read::<SigAction>(c.a[1])?) } else { None };
-        let old = state::with(|state| {
+        state::with(|state| {
             let old = state.sigsys;
             if let Some(new) = new {
                 state.sigsys = new;
             }
             old
-        });
-        if c.a[2] != 0 {
-            user::write(c.a[2], old)?;
-        }
-        return Ok(0);
+        })
+    } else {
+        signal::guest_sigaction(signal, new)?
+    };
+    if c.a[2] != 0 {
+        user::write(c.a[2], old)?;
     }
-    if c.a[1] == 0 {
-        return c.forward();
-    }
-    // A handler that blocks SIGSYS would turn the next trapped call inside
-    // it into a fatal signal.
-    let mut action = user::read::<SigAction>(c.a[1])?;
-    action.mask &= !sigbit(SIGSYS);
-    sys!(nr::RT_SIGACTION, signal, &action as *const SigAction, c.a[2], 8)
+    Ok(0)
 }
 
 /// The guest's signal mask is the one saved in the trap frame: the kernel
@@ -693,11 +690,13 @@ unsafe fn clone(c: &mut Call) -> Outcome {
         return match sys::call(c.nr, a) {
             Ok(0) => {
                 if clears_handlers {
-                    signal::install();
+                    signal::install(signal::ignored_faults());
                 }
+                state::enter_vfork_child();
                 Outcome::ReturnInChild
             }
             result => {
+                state::leave_vfork_child();
                 signal::restore_frame(region, &c.work.frame);
                 // The child may have changed directory while this side's
                 // knowledge of the current directory was shared with it.
@@ -719,7 +718,7 @@ unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool) -> Outcome {
         Ok(0) => {
             pool::only_holder_is(c.top);
             if clears_handlers {
-                signal::install();
+                signal::install(signal::ignored_faults());
             }
             Outcome::Return(0)
         }
@@ -838,13 +837,17 @@ unsafe fn simple(c: &mut Call) -> Res {
             sys!(nr::INOTIFY_ADD_WATCH, a[0], path, a[2])
         }
         nr::GETCWD => getcwd(c),
-        nr::BIND | nr::CONNECT => {
-            let (addr, len) = socket_address(c, a[1], a[2], c.nr == nr::CONNECT)?;
-            sys!(c.nr, a[0], addr, len)
+        nr::BIND => {
+            let (addr, len) = socket_address(c, a[1], a[2], false)?;
+            sys!(nr::BIND, a[0], addr, len)
+        }
+        nr::CONNECT => {
+            let (addr, len) = socket_address(c, a[1], a[2], true)?;
+            sys::interruptible(nr::CONNECT, [a[0], addr, len, 0, 0, 0])
         }
         nr::SENDTO => {
             let (addr, len) = socket_address(c, a[4], a[5], true)?;
-            sys!(nr::SENDTO, a[0], a[1], a[2], a[3], addr, len)
+            sys::interruptible(nr::SENDTO, [a[0], a[1], a[2], a[3], addr, len])
         }
 
         nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::SETUID
@@ -949,6 +952,12 @@ pub unsafe fn handle(c: &mut Call) -> Outcome {
             }
             if repeat {
                 result = simple(c);
+            }
+            if result == Err(EINTR) {
+                let (deferred, restarts) = pool::deferrals(c.top);
+                if deferred && restarts {
+                    return Outcome::Restart;
+                }
             }
             match result {
                 Ok(value) => Outcome::Return(value as isize),

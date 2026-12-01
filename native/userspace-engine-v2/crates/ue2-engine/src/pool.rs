@@ -5,7 +5,7 @@
 //! Fresh anonymous memory is zero, which is a valid `Work`, so the buffers
 //! are never cleared: each use overwrites what it reads.
 
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use ue2_core::abi::*;
 use ue2_core::path::{PathBuf, Resolved, Scratch, PATH_MAX};
 use ue2_core::state::Handoff;
@@ -40,11 +40,17 @@ pub struct Work {
     pub frame: [u8; FRAME_SAVE],
 }
 
-/// Stored at the top of every slot stack.
-#[repr(C)]
+/// Stored at the top of every slot stack. Its size keeps the stack top at
+/// the 16-byte alignment the architecture requires of the stack pointer.
+#[repr(C, align(16))]
 struct Footer {
     index: usize,
     work: *mut Work,
+    /// Guest signals that arrived during the current call and were put
+    /// back for delivery after it (see `signal`).
+    deferred: AtomicU32,
+    /// One of them has a handler that does not restart system calls.
+    no_restart: AtomicU32,
 }
 
 static BUSY: AtomicU64 = AtomicU64::new(0);
@@ -69,7 +75,14 @@ fn map_slot(index: usize) -> usize {
     }
     let top = base + page + stack - core::mem::size_of::<Footer>();
     // SAFETY: `top` lies inside the mapping just made writable.
-    unsafe { (top as *mut Footer).write(Footer { index, work: (base + page + stack) as *mut Work }) };
+    unsafe {
+        (top as *mut Footer).write(Footer {
+            index,
+            work: (base + page + stack) as *mut Work,
+            deferred: AtomicU32::new(0),
+            no_restart: AtomicU32::new(0),
+        })
+    };
     top
 }
 
@@ -118,4 +131,38 @@ pub fn only_holder_is(top: usize) {
     // SAFETY: `top` came from `ue2_stack_acquire`.
     let index = unsafe { (*(top as *const Footer)).index };
     BUSY.store(1 << index, Ordering::Release);
+}
+
+fn footer(top: usize) -> &'static Footer {
+    // SAFETY: `top` came from `ue2_stack_acquire`.
+    unsafe { &*(top as *const Footer) }
+}
+
+/// Forgets deferrals of an earlier call on this slot.
+pub fn begin_call(top: usize) {
+    footer(top).deferred.store(0, Ordering::Relaxed);
+    footer(top).no_restart.store(0, Ordering::Relaxed);
+}
+
+/// Whether guest signals arrived during the call, and whether all of them
+/// have handlers that restart system calls.
+pub fn deferrals(top: usize) -> (bool, bool) {
+    let footer = footer(top);
+    (footer.deferred.load(Ordering::Acquire) != 0, footer.no_restart.load(Ordering::Acquire) == 0)
+}
+
+/// Records a deferred signal on the slot whose stack holds `sp`, if any.
+pub fn record_deferral(sp: usize, restarts: bool) {
+    let stack = round_up(STACK_LEN, session().page);
+    for top in &TOPS {
+        let top = top.load(Ordering::Relaxed);
+        if top != 0 && sp <= top && sp > top - stack {
+            let footer = footer(top);
+            footer.deferred.fetch_add(1, Ordering::AcqRel);
+            if !restarts {
+                footer.no_restart.store(1, Ordering::Release);
+            }
+            return;
+        }
+    }
 }

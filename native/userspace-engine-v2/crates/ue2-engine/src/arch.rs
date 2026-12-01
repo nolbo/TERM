@@ -31,7 +31,9 @@ _start:
     // VESTIBULE_ADDR straight from the executable file.
     //
     //   x8, x0-x5  system call
-    //   x9         zero, or for a clone whose child starts on a prepared
+    //   x9         0 for an ordinary call;
+    //              1 for a call a guest signal may interrupt (see signal.rs);
+    //              otherwise, for a clone whose child starts on a prepared
     //              signal frame, the address of the engine's child hook.
     //              Such a child has no engine frames to return through: it
     //              runs the hook on its new stack, below the frame, and
@@ -43,7 +45,8 @@ _start:
     .type ue2_vestibule,%function
 ue2_vestibule:
     svc     #0
-    cbnz    x9, 1f
+    cmp     x9, #1
+    b.hi    1f
     ret
 1:  cbnz    x0, 2f
     mov     x0, sp
@@ -172,6 +175,53 @@ ue2_enter_guest:
     br      x16
     .size ue2_enter_guest, . - ue2_enter_guest
 
+    // Access to guest memory. A fault inside these routines is turned into
+    // -EFAULT by the signal handler, which moves the program counter to
+    // ue2_uaccess_fault; they are leaf functions, so x30 is still the
+    // caller's return address there.
+    .section .text.ue2_uaccess,"ax",%progbits
+    .globl ue2_uaccess_start
+    .hidden ue2_uaccess_start
+ue2_uaccess_start:
+
+    // isize ue2_copy_user(dst, src, len) -> 0 or -EFAULT
+    .globl ue2_copy_user
+    .hidden ue2_copy_user
+    .type ue2_copy_user,%function
+ue2_copy_user:
+    cbz     x2, 2f
+1:  ldrb    w3, [x1], #1
+    strb    w3, [x0], #1
+    subs    x2, x2, #1
+    b.ne    1b
+2:  mov     x0, #0
+    ret
+    .size ue2_copy_user, . - ue2_copy_user
+
+    // isize ue2_strncpy_user(dst, src, max) -> length before the NUL,
+    // max when there is none within max bytes, or -EFAULT
+    .globl ue2_strncpy_user
+    .hidden ue2_strncpy_user
+    .type ue2_strncpy_user,%function
+ue2_strncpy_user:
+    mov     x4, #0
+1:  cmp     x4, x2
+    b.hs    2f
+    ldrb    w3, [x1, x4]
+    strb    w3, [x0, x4]
+    cbz     w3, 2f
+    add     x4, x4, #1
+    b       1b
+2:  mov     x0, x4
+    ret
+    .size ue2_strncpy_user, . - ue2_strncpy_user
+
+    .globl ue2_uaccess_fault
+    .hidden ue2_uaccess_fault
+ue2_uaccess_fault:
+    mov     x0, #-14
+    ret
+
     // The memory routines the compiler expects from a C library.
     .section .text.ue2_mem,"ax",%progbits
     .globl memcpy
@@ -263,4 +313,8 @@ extern "C" {
     pub fn ue2_vestibule();
     pub fn ue2_sigsys_entry();
     pub fn ue2_enter_guest(entry: usize, sp: usize) -> !;
+    pub fn ue2_copy_user(dst: *mut u8, src: *const u8, len: usize) -> isize;
+    pub fn ue2_strncpy_user(dst: *mut u8, src: *const u8, max: usize) -> isize;
+    pub static ue2_uaccess_start: u8;
+    pub static ue2_uaccess_fault: u8;
 }

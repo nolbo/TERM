@@ -170,6 +170,8 @@ pub unsafe fn prepare(work: &mut Work, name: &[u8], argv: usize, envp: usize, si
         let (creds, nofile) = state::with(|state| (state.creds, state.nofile));
         work.handoff = Handoff::new(creds, sigmask);
         work.handoff.nofile = nofile.unwrap_or(NO_LIMIT_OVERRIDE);
+        let sigsys_ignored = state::with(|state| state.sigsys.handler == crate::signal::SIG_IGN);
+        work.handoff.ignored = crate::signal::ignored_faults() | if sigsys_ignored { sigbit(SIGSYS) } else { 0 };
         work.handoff.set_exe(work.r1.guest.as_bytes())?;
         if let Some((offset, len)) = image.interp {
             sys::pread_exact(fd, &mut work.bufs.upath[..len], offset).map_err(|_| ENOEXEC)?;

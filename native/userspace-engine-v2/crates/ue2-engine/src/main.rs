@@ -42,6 +42,8 @@ const PT_LOAD: u32 = 1;
 
 /// File offset of the vestibule inside the engine executable, from the
 /// program headers the kernel mapped.
+/// Also records the executable segment, so that the signal handler can tell
+/// engine code from guest code.
 unsafe fn vestibule_offset(stack: &Stack, base: usize) -> u64 {
     let vaddr = (arch::ue2_vestibule as usize - base) as u64;
     let phdrs = stack.aux(AT_PHDR).unwrap_or(0) as *const u8;
@@ -52,6 +54,7 @@ unsafe fn vestibule_offset(stack: &Stack, base: usize) -> u64 {
         let start = *(phdr.add(16) as *const u64);
         let filesz = *(phdr.add(32) as *const u64);
         if kind == PT_LOAD && vaddr >= start && vaddr < start + filesz {
+            signal::set_text(base + start as usize, base + (start + filesz) as usize);
             return offset + (vaddr - start);
         }
     }

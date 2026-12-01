@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -465,6 +466,140 @@ static void signals(void) {
     CHECK(sigprocmask(SIG_SETMASK, &none, 0) == 0);
 }
 
+/* --- interruption, faults and handler semantics ---------------------------- */
+static volatile sig_atomic_t alarms;
+static sigjmp_buf recover;
+
+static void count_alarm(int sig) {
+    (void)sig;
+    alarms++;
+}
+
+static void on_fault(int sig) {
+    siglongjmp(recover, sig);
+}
+
+/* Opens the write end of a FIFO after a delay, from a child. */
+static pid_t writer_after(const char *fifo, int seconds) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        sleep(seconds);
+        int fd = open(fifo, O_WRONLY);
+        _exit(fd >= 0 ? 0 : 1);
+    }
+    return pid;
+}
+
+static void interrupts(void) {
+    const char *fifo = "/tmp/ue2-fifo";
+    struct sigaction action;
+    struct stat st;
+    unlink(fifo);
+    CHECK(mkfifo(fifo, 0600) == 0);
+
+    /* A handler without SA_RESTART: the blocked open fails with EINTR. */
+    memset(&action, 0, sizeof action);
+    action.sa_handler = count_alarm;
+    CHECK(sigaction(SIGALRM, &action, 0) == 0);
+    alarms = 0;
+    alarm(1);
+    FAILS(open(fifo, O_RDONLY), EINTR);
+    CHECK(alarms == 1);
+
+    /* With SA_RESTART the handler runs and the open carries on. */
+    action.sa_flags = SA_RESTART;
+    CHECK(sigaction(SIGALRM, &action, 0) == 0);
+    alarms = 0;
+    pid_t writer = writer_after(fifo, 2);
+    alarm(1);
+    int fd = open(fifo, O_RDONLY);
+    CHECK(fd >= 0 && alarms == 1);
+    close(fd);
+    CHECK(WIFEXITED(wait_status(writer)));
+
+    /* A default action ends a process blocked in open. */
+    pid_t pid = fork();
+    if (pid == 0) {
+        open(fifo, O_RDONLY);
+        _exit(0);
+    }
+    usleep(200000);
+    kill(pid, SIGTERM);
+    int status = wait_status(pid);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+    signal(SIGALRM, SIG_DFL);
+    CHECK(unlink(fifo) == 0);
+
+    /* Bad pointers fail the call instead of the process. */
+    FAILS(syscall(SYS_openat, AT_FDCWD, (char *)8, O_RDONLY), EFAULT);
+    FAILS(syscall(SYS_newfstatat, AT_FDCWD, "/etc/target", (struct stat *)8, 0), EFAULT);
+    FAILS(syscall(SYS_newfstatat, AT_FDCWD, (char *)-4096L, &st, 0), EFAULT);
+    FAILS(syscall(SYS_readlinkat, AT_FDCWD, "/links/absolute", (char *)8, 64), EFAULT);
+    FAILS(syscall(SYS_getcwd, (char *)8, 64), EFAULT);
+    FAILS(syscall(SYS_rt_sigaction, SIGUSR1, (void *)8, 0, 8), EFAULT);
+
+    /* A guest fault handler sees its own faults. */
+    struct sigaction fault = {.sa_handler = on_fault};
+    CHECK(sigaction(SIGSEGV, &fault, 0) == 0);
+    int caught = sigsetjmp(recover, 1);
+    if (caught == 0) *(volatile int *)8 = 1;
+    CHECK(caught == SIGSEGV);
+    CHECK(sigaction(SIGSEGV, 0, &action) == 0 && action.sa_handler == on_fault);
+    signal(SIGSEGV, SIG_DFL);
+    CHECK(sigaction(SIGSEGV, 0, &action) == 0 && action.sa_handler == SIG_DFL);
+
+    /* ...and an unhandled fault still ends the process with that signal. */
+    pid = fork();
+    if (pid == 0) {
+        *(volatile int *)8 = 1;
+        _exit(0);
+    }
+    status = wait_status(pid);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+
+    /* SA_RESETHAND: the handler runs once, then the default applies. */
+    pid = fork();
+    if (pid == 0) {
+        struct sigaction once = {.sa_handler = count_alarm, .sa_flags = SA_RESETHAND | SA_RESTART}, back;
+        alarms = 0;
+        sigaction(SIGUSR1, &once, 0);
+        sigaction(SIGUSR1, 0, &back);
+        if (!(back.sa_flags & SA_RESETHAND) || !(back.sa_flags & SA_RESTART)) _exit(2);
+        raise(SIGUSR1);
+        if (alarms != 1) _exit(3);
+        sigaction(SIGUSR1, 0, &back);
+        if (back.sa_handler != SIG_DFL) _exit(4);
+        raise(SIGUSR1);
+        _exit(5);
+    }
+    status = wait_status(pid);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGUSR1);
+
+    /* Signals sent while every trapped call runs keep arriving in order. */
+    signal(SIGUSR2, count_alarm);
+    alarms = 0;
+    pid = fork();
+    if (pid == 0) {
+        for (int i = 0; i < 200; i++) {
+            kill(getppid(), SIGUSR2);
+            usleep(500);
+        }
+        _exit(0);
+    }
+    int opened = 0;
+    while (waitpid(pid, &status, WNOHANG) == 0) {
+        fd = open("/etc/target", O_RDONLY);
+        if (fd >= 0) {
+            opened++;
+            close(fd);
+        } else if (errno != EINTR) {
+            break;
+        }
+    }
+    CHECK(opened > 0 && alarms > 0);
+    signal(SIGUSR2, SIG_DFL);
+}
+
 /* What `signals` expects an exec'd child to observe. */
 static int inherited(void) {
     struct sigaction action;
@@ -704,6 +839,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(group, "memory")) memory();
     else if (!strcmp(group, "vestibule")) vestibule();
     else if (!strcmp(group, "names")) names();
+    else if (!strcmp(group, "interrupts")) interrupts();
     else if (!strcmp(group, "budget")) budget();
     else {
         printf("unknown group %s\n", group);

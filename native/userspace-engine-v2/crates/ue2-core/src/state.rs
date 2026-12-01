@@ -122,18 +122,21 @@ pub struct Handoff {
     /// The descriptor limit the guest set, when the engine could not apply
     /// it to the real process (see the engine's `prlimit` handling).
     pub nofile: [u64; 2],
+    /// Signals the engine keeps its own handler for (SIGSYS, SIGSEGV,
+    /// SIGBUS) that the guest had set to be ignored: exec keeps them so.
+    pub ignored: u64,
     pub flags: u32,
     exe_len: u32,
     pub creds: Creds,
     exe: [u8; PATH_MAX],
 }
 
-const _: () = assert!(core::mem::size_of::<Handoff>() == 8 + 8 + 16 + 4 + 4 + core::mem::size_of::<Creds>() + PATH_MAX);
+const _: () = assert!(core::mem::size_of::<Handoff>() == 8 + 8 + 16 + 8 + 4 + 4 + core::mem::size_of::<Creds>() + PATH_MAX);
 const _: () = assert!(core::mem::size_of::<Creds>() % 8 == 0 && core::mem::align_of::<Handoff>() == 8);
 
 impl Handoff {
     pub const fn new(creds: Creds, sigmask: u64) -> Self {
-        Self { magic: HANDOFF_MAGIC, sigmask, nofile: NO_LIMIT_OVERRIDE, flags: 0, exe_len: 0, creds, exe: [0; PATH_MAX] }
+        Self { magic: HANDOFF_MAGIC, sigmask, nofile: NO_LIMIT_OVERRIDE, ignored: 0, flags: 0, exe_len: 0, creds, exe: [0; PATH_MAX] }
     }
 
     /// An all-zero value for use as a read buffer; not valid until filled.

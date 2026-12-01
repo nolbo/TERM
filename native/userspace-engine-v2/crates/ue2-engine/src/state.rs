@@ -5,7 +5,7 @@
 //! taken inside the engine, where asynchronous signals are blocked.
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use ue2_core::abi::*;
 use ue2_core::creds::Creds;
 use ue2_core::path::{Bind, Namespace, PathBuf};
@@ -116,6 +116,44 @@ static MUTABLE: Global<Mutable> =
     Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None });
 static LOCK: AtomicBool = AtomicBool::new(false);
 
+/// While a vfork child runs in the parent's memory, the thread id of that
+/// child; it works on its own copy of the mutable state, so that changing
+/// credentials before exec does not change the parent's.
+static VFORK_CHILD: AtomicI32 = AtomicI32::new(0);
+static CHILD_MUTABLE: Global<Mutable> =
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None });
+
+fn gettid() -> i32 {
+    crate::sys::raw(ue2_core::syscalls::nr::GETTID, [0; 6]) as i32
+}
+
+/// Whether the calling thread is a vfork child running in its parent's
+/// memory.
+pub fn in_vfork_child() -> bool {
+    let child = VFORK_CHILD.load(Ordering::Acquire);
+    child != 0 && child == gettid()
+}
+
+/// Called by a new vfork child before it returns to the guest.
+pub fn enter_vfork_child() {
+    lock();
+    // SAFETY: under the lock; the parent thread is suspended.
+    unsafe { *CHILD_MUTABLE.get() = (*MUTABLE.get()).clone_state() };
+    VFORK_CHILD.store(gettid(), Ordering::Release);
+    unlock();
+}
+
+/// Called by the parent when its vfork child has exec'd or exited.
+pub fn leave_vfork_child() {
+    VFORK_CHILD.store(0, Ordering::Release);
+}
+
+impl Mutable {
+    fn clone_state(&self) -> Self {
+        Self { creds: self.creds, sigsys: self.sigsys, nofile: self.nofile }
+    }
+}
+
 pub fn lock() {
     while LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
         core::hint::spin_loop();
@@ -128,9 +166,10 @@ pub fn unlock() {
 
 /// Runs `f` with exclusive access to the mutable state.
 pub fn with<R>(f: impl FnOnce(&mut Mutable) -> R) -> R {
+    let state = if in_vfork_child() { &CHILD_MUTABLE } else { &MUTABLE };
     lock();
     // SAFETY: the lock gives exclusive access for the duration of `f`.
-    let result = f(unsafe { &mut *MUTABLE.get() });
+    let result = f(unsafe { &mut *state.get() });
     unlock();
     result
 }

@@ -30,6 +30,15 @@ pub fn raw(number: u32, a: [usize; 6]) -> isize {
     }
 }
 
+/// A system call a guest signal may interrupt: it returns `EINTR` then,
+/// and the signal is delivered to the guest once the engine is done.
+/// For calls that can block indefinitely, such as opening a FIFO.
+pub fn interruptible(number: u32, a: [usize; 6]) -> Res {
+    HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: as for `raw`.
+    check(unsafe { ue2_gate_syscall(number as usize, a[0], a[1], a[2], a[3], a[4], a[5], 1) })
+}
+
 /// A clone whose child resumes the guest from the signal frame its new
 /// stack pointer designates, after running `hook(frame)` there. Only the
 /// parent returns.
@@ -104,6 +113,8 @@ pub struct SigAction {
 
 pub const SA_SIGINFO: u64 = 4;
 pub const SA_ONSTACK: u64 = 0x0800_0000;
+pub const SA_RESTART: u64 = 0x1000_0000;
+pub const SA_RESETHAND: u64 = 0x8000_0000;
 pub const SIG_SETMASK: usize = 2;
 
 pub fn exit_group(status: i32) -> ! {

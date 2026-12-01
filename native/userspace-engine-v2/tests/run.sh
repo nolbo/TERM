@@ -74,7 +74,7 @@ if command -v bwrap >/dev/null && oracle /t/suite exit 0 2>/dev/null; then have_
 
 # Groups that assert engine properties have no meaning under the oracle.
 engine_only=" identity descriptors vestibule budget "
-all_groups="paths files procfs identity descriptors processes exec signals sockets memory names vestibule budget"
+all_groups="paths files procfs identity descriptors processes exec signals interrupts sockets memory names vestibule budget"
 groups=${*:-$all_groups}
 
 say "== suite"

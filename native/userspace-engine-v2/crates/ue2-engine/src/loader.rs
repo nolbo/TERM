@@ -224,6 +224,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let mut creds = handoff.creds;
     creds.exec();
     let nofile = (handoff.nofile != NO_LIMIT_OVERRIDE).then_some(handoff.nofile);
+    let ignored = handoff.ignored;
 
     state::load_config();
     crate::shared::map();
@@ -233,13 +234,16 @@ pub unsafe fn run(stack: &Stack) -> ! {
     state::with(|state| {
         state.creds = creds;
         state.nofile = nofile;
+        if ignored & sigbit(SIGSYS) != 0 {
+            state.sigsys.handler = signal::SIG_IGN;
+        }
     });
 
     if sys::dup3(NEXT_EXE_FD, EXE_FD).is_err() {
         fatal(&[Arg::S(b"the program descriptor was not handed over")]);
     }
     sys::park(NEXT_EXE_FD);
-    signal::install();
+    signal::install(ignored);
 
     let program = load(EXE_FD, work, b"program");
     let interp = if has_interp {

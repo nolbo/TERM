@@ -156,6 +156,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
         fatal(&[Arg::S(b"cannot enter "), Arg::S(cwd), Arg::S(b": errno "), Arg::D(errno as i64)]);
     }
 
+    crate::signal::install(0);
     // From here on only the gate may issue system calls.
     install_filter();
 

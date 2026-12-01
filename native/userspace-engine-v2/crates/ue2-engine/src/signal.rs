@@ -1,28 +1,41 @@
-//! SIGSYS: the trap path every unlinked guest system call arrives on.
+//! Signals: the SIGSYS trap path, and the wrapper the engine places around
+//! guest signal handlers.
 //!
-//! The handler is registered with every signal blocked, so asynchronous
-//! guest signals are held by the kernel for as long as the engine runs and
-//! are delivered when the handler returns.
+//! The engine runs with guest signals unblocked, so that a call that can
+//! block for ever (opening a FIFO) remains interruptible and an idle engine
+//! costs nothing. A signal that arrives while the engine is working is not
+//! delivered there: the wrapper puts it back in the queue, blocks
+//! everything until the engine is done, and lets the kernel deliver it at
+//! the guest's own instruction once the trap returns. A call the signal
+//! interrupted then either restarts from the guest instruction or fails
+//! with EINTR, by the guest handler's `SA_RESTART`, as in the kernel.
+//!
+//! The wrapper is registered for every signal the guest has a handler for,
+//! and always for SIGSEGV and SIGBUS, whose faults inside the engine's
+//! user-access routines become EFAULT.
 
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use ue2_core::abi::*;
-use ue2_core::errno::EINVAL;
+use ue2_core::errno::{EINTR, EINVAL};
 use ue2_core::syscalls::nr;
 
-use crate::arch::ue2_sigsys_entry;
+use crate::arch::{ue2_sigsys_entry, ue2_uaccess_fault, ue2_uaccess_start};
 use crate::calls::{self, Call, Outcome};
 use crate::exec::{self, Tail};
 use crate::log::{debug, fatal, Arg};
 use crate::pool;
 use crate::state;
-use crate::sys::{self, sys, SigAction, SA_ONSTACK, SA_SIGINFO};
+use crate::sys::{self, sys, SigAction, SA_ONSTACK, SA_RESETHAND, SA_RESTART, SA_SIGINFO};
 
 /// Guest system calls that arrived through SIGSYS in this process.
-pub static TRAPS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static TRAPS: AtomicU64 = AtomicU64::new(0);
 
 const SYS_SECCOMP: i32 = 1;
-const SIG_DFL: usize = 0;
-const SIG_IGN: usize = 1;
+pub const SIG_DFL: usize = 0;
+pub const SIG_IGN: usize = 1;
 const SS_DISABLE: u32 = 2;
+const SIGBUS: u32 = 7;
+const NSIG: usize = 64;
 
 // Layout of the arm64 signal frame: `siginfo` followed by `ucontext`.
 const SIGINFO_LEN: usize = 128;
@@ -30,13 +43,18 @@ const UC_STACK: usize = 16;
 const UC_SIGMASK: usize = 40;
 const UC_REGS: usize = 184;
 const UC_SP: usize = 432;
+const UC_PC: usize = 440;
 const UC_RESERVED: usize = 464;
 const FPSIMD_MAGIC: u32 = 0x4650_8001;
 const FPSIMD_LEN: usize = 528;
 /// A frame holding only what a new thread of execution needs restored.
 const CHILD_FRAME_LEN: usize = SIGINFO_LEN + UC_RESERVED + FPSIMD_LEN + 16;
 
-/// The saved user context of the interrupted guest code.
+/// What the engine blocks while it finishes a call after deferring a
+/// signal. Faults stay deliverable so that user access still works.
+const ENGINE_BLOCK: u64 = !(sigbit(SIGSEGV) | sigbit(SIGBUS) | sigbit(SIGKILL) | sigbit(SIGSTOP));
+
+/// The saved user context of the interrupted code.
 #[derive(Clone, Copy)]
 pub struct Uc(pub *mut u8);
 
@@ -53,6 +71,12 @@ impl Uc {
     pub unsafe fn sp(self) -> usize {
         *self.word(UC_SP)
     }
+    pub unsafe fn pc(self) -> usize {
+        *self.word(UC_PC)
+    }
+    pub unsafe fn set_pc(self, pc: usize) {
+        *self.word(UC_PC) = pc;
+    }
     pub unsafe fn sigmask(self) -> u64 {
         *self.word(UC_SIGMASK) as u64
     }
@@ -65,16 +89,232 @@ impl Uc {
     }
 }
 
-/// Registers the engine's SIGSYS handler for this process image.
-pub fn install() {
-    let action = SigAction {
-        handler: ue2_sigsys_entry as usize,
-        flags: SA_SIGINFO | SA_ONSTACK,
-        restorer: 0,
-        mask: !0,
-    };
+// --- where code runs --------------------------------------------------------
+
+static TEXT_LO: AtomicUsize = AtomicUsize::new(0);
+static TEXT_HI: AtomicUsize = AtomicUsize::new(0);
+
+/// Records the engine's executable segment, as mapped in this image.
+pub fn set_text(lo: usize, hi: usize) {
+    TEXT_LO.store(lo, Ordering::Relaxed);
+    TEXT_HI.store(hi, Ordering::Relaxed);
+}
+
+fn in_engine(pc: usize) -> bool {
+    (pc >= TEXT_LO.load(Ordering::Relaxed) && pc < TEXT_HI.load(Ordering::Relaxed))
+        || (pc as u64 >= VESTIBULE_ADDR && (pc as u64) < VESTIBULE_ADDR + VESTIBULE_LEN)
+}
+
+fn in_user_access(pc: usize) -> bool {
+    // SAFETY: only the addresses of the symbols are taken.
+    let (start, fault) = unsafe { (&ue2_uaccess_start as *const u8 as usize, &ue2_uaccess_fault as *const u8 as usize) };
+    pc >= start && pc < fault
+}
+
+// --- the guest's view of signal actions -----------------------------------
+
+/// The guest's action for each signal whose kernel action is the wrapper.
+/// Written under `ACTIONS_LOCK`; read without it by the wrapper.
+struct Shadow {
+    wrapped: [AtomicBool; NSIG + 1],
+    handler: [AtomicUsize; NSIG + 1],
+    flags: [AtomicU64; NSIG + 1],
+    restorer: [AtomicUsize; NSIG + 1],
+    mask: [AtomicU64; NSIG + 1],
+}
+
+static SHADOW: Shadow = Shadow {
+    wrapped: [const { AtomicBool::new(false) }; NSIG + 1],
+    handler: [const { AtomicUsize::new(0) }; NSIG + 1],
+    flags: [const { AtomicU64::new(0) }; NSIG + 1],
+    restorer: [const { AtomicUsize::new(0) }; NSIG + 1],
+    mask: [const { AtomicU64::new(0) }; NSIG + 1],
+};
+static ACTIONS_LOCK: AtomicBool = AtomicBool::new(false);
+
+fn lock_actions() {
+    while ACTIONS_LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        core::hint::spin_loop();
+    }
+}
+
+fn unlock_actions() {
+    ACTIONS_LOCK.store(false, Ordering::Release);
+}
+
+/// Signals whose wrapper the engine needs whatever the guest wants.
+fn always_wrapped(signal: u32) -> bool {
+    signal == SIGSEGV || signal == SIGBUS
+}
+
+fn shadow_of(signal: u32) -> SigAction {
+    let index = signal as usize;
+    SigAction {
+        handler: SHADOW.handler[index].load(Ordering::Acquire),
+        flags: SHADOW.flags[index].load(Ordering::Acquire),
+        restorer: SHADOW.restorer[index].load(Ordering::Acquire),
+        mask: SHADOW.mask[index].load(Ordering::Acquire),
+    }
+}
+
+fn set_shadow(signal: u32, action: &SigAction, wrapped: bool) {
+    let index = signal as usize;
+    SHADOW.handler[index].store(action.handler, Ordering::Release);
+    SHADOW.flags[index].store(action.flags, Ordering::Release);
+    SHADOW.restorer[index].store(action.restorer, Ordering::Release);
+    SHADOW.mask[index].store(action.mask, Ordering::Release);
+    SHADOW.wrapped[index].store(wrapped, Ordering::Release);
+}
+
+/// The kernel action that sends `signal` to the wrapper on behalf of the
+/// guest action `guest`.
+fn wrapper_action(guest: &SigAction) -> SigAction {
+    let real_handler = guest.handler > SIG_IGN;
+    SigAction {
+        handler: ue2_signal_wrapper as usize,
+        // A reset on delivery would also reset a signal the wrapper only
+        // defers; the wrapper performs it when it delivers.
+        flags: if real_handler { (guest.flags | SA_SIGINFO) & !SA_RESETHAND } else { SA_SIGINFO | SA_ONSTACK },
+        restorer: if real_handler { guest.restorer } else { 0 },
+        mask: if real_handler { guest.mask & !sigbit(SIGSYS) } else { 0 },
+    }
+}
+
+/// Registers the engine's own handlers in this process image: SIGSYS, and
+/// the wrappers for faults. `ignored` lists such signals the guest ignores.
+pub fn install(ignored: u64) {
+    let action = SigAction { handler: ue2_sigsys_entry as usize, flags: SA_SIGINFO | SA_ONSTACK, restorer: 0, mask: 0 };
     if sys::sigaction(SIGSYS, Some(&action), None).is_err() {
         fatal(&[Arg::S(b"cannot install the system call handler")]);
+    }
+    for signal in [SIGSEGV, SIGBUS] {
+        let guest = SigAction { handler: if ignored & sigbit(signal) != 0 { SIG_IGN } else { SIG_DFL }, ..SigAction::default() };
+        set_shadow(signal, &guest, true);
+        if sys::sigaction(signal, Some(&wrapper_action(&guest)), None).is_err() {
+            fatal(&[Arg::S(b"cannot install the fault handler")]);
+        }
+    }
+}
+
+/// Signals among SIGSEGV and SIGBUS the guest ignores, to carry over exec.
+pub fn ignored_faults() -> u64 {
+    [SIGSEGV, SIGBUS]
+        .iter()
+        .filter(|signal| shadow_of(**signal).handler == SIG_IGN)
+        .fold(0, |mask, signal| mask | sigbit(*signal))
+}
+
+/// `rt_sigaction` for any signal but SIGSYS, which the caller handles.
+pub unsafe fn guest_sigaction(signal: u32, new: Option<SigAction>) -> Result<SigAction, i32> {
+    if signal == 0 || signal as usize > NSIG || signal == SIGKILL || signal == SIGSTOP {
+        // Let the kernel produce its own answer, including errors.
+        let mut old = SigAction::default();
+        sys::sigaction(signal, new.as_ref(), Some(&mut old))?;
+        return Ok(old);
+    }
+    lock_actions();
+    let result = (|| {
+        let old = if SHADOW.wrapped[signal as usize].load(Ordering::Acquire) {
+            shadow_of(signal)
+        } else {
+            let mut old = SigAction::default();
+            sys::sigaction(signal, None, Some(&mut old))?;
+            old
+        };
+        let Some(mut new) = new else { return Ok(old) };
+        new.mask &= !sigbit(SIGSYS);
+        if state::in_vfork_child() {
+            // The shadow belongs to the parent, which shares this memory.
+            // A child about to exec only resets actions; give it the kernel.
+            sys::sigaction(signal, Some(&new), None)?;
+            return Ok(old);
+        }
+        if new.handler > SIG_IGN || always_wrapped(signal) {
+            set_shadow(signal, &new, true);
+            sys::sigaction(signal, Some(&wrapper_action(&new)), None)?;
+        } else {
+            sys::sigaction(signal, Some(&new), None)?;
+            SHADOW.wrapped[signal as usize].store(false, Ordering::Release);
+        }
+        Ok(old)
+    })();
+    unlock_actions();
+    result
+}
+
+fn requeue(signal: u32, info: *mut u8) {
+    let _ = sys!(nr::RT_TGSIGQUEUEINFO, sys::getpid(), sys!(nr::GETTID).unwrap_or(0), signal, info);
+}
+
+fn set_default(signal: u32) {
+    let default = SigAction::default();
+    let _ = sys::sigaction(signal, Some(&default), None);
+}
+
+/// Registered with the kernel in place of every guest handler.
+#[no_mangle]
+unsafe extern "C" fn ue2_signal_wrapper(signal: i32, info: *mut u8, context: *mut u8) {
+    let uc = Uc(context);
+    let signal = signal as u32;
+    let code = *(info.add(8) as *const i32);
+    let synchronous = always_wrapped(signal) && code > 0;
+    let pc = uc.pc();
+
+    if in_engine(pc) {
+        if synchronous {
+            if in_user_access(pc) {
+                uc.set_pc(&ue2_uaccess_fault as *const u8 as usize);
+            } else {
+                // A fault in the engine itself: die of it.
+                set_default(signal);
+            }
+            return;
+        }
+        // Deliver at the guest instruction once the engine is done.
+        requeue(signal, info);
+        uc.set_sigmask(uc.sigmask() | ENGINE_BLOCK);
+        let action = shadow_of(signal);
+        let restarts = action.handler <= SIG_IGN || action.flags & SA_RESTART != 0;
+        pool::record_deferral(uc.sp(), restarts);
+        if pc as u64 == VESTIBULE_ADDR && uc.reg(9) == 1 {
+            // An interruptible call that has not run, or that the kernel
+            // was about to restart: it fails now, and the engine decides.
+            uc.set_pc(pc + 4);
+            uc.set_reg(0, -(EINTR as isize) as usize);
+        }
+        return;
+    }
+
+    let action = shadow_of(signal);
+    match action.handler {
+        SIG_DFL => {
+            set_default(signal);
+            if !synchronous {
+                requeue(signal, info);
+            }
+        }
+        SIG_IGN => {
+            if synchronous {
+                set_default(signal);
+            }
+        }
+        handler => {
+            if action.flags & SA_RESETHAND != 0 {
+                lock_actions();
+                let default = SigAction::default();
+                set_shadow(signal, &default, always_wrapped(signal));
+                let kernel = if always_wrapped(signal) { wrapper_action(&default) } else { default };
+                let _ = sys::sigaction(signal, Some(&kernel), None);
+                unlock_actions();
+            }
+            if action.flags & SA_SIGINFO != 0 {
+                let handler: extern "C" fn(i32, *mut u8, *mut u8) = core::mem::transmute(handler);
+                handler(signal as i32, info, context);
+            } else {
+                let handler: extern "C" fn(i32) = core::mem::transmute(handler);
+                handler(signal as i32);
+            }
+        }
     }
 }
 
@@ -145,7 +385,7 @@ pub unsafe fn build_child_frame(uc: Uc, child_sp: usize, thread: bool, reinstall
 /// the child's new stack, just below that frame.
 pub unsafe extern "C" fn child_hook(frame: usize) {
     if *(frame as *const usize) != 0 {
-        install();
+        install(0);
     }
 }
 
@@ -178,7 +418,8 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
         foreign(*(info as *const i32), info, uc);
         return 0;
     }
-    TRAPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    TRAPS.fetch_add(1, Ordering::Relaxed);
+    pool::begin_call(top);
     let mut call = Call {
         nr: uc.reg(8) as u32,
         a: [uc.reg(0), uc.reg(1), uc.reg(2), uc.reg(3), uc.reg(4), uc.reg(5)],
@@ -199,6 +440,14 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
             uc.set_reg(0, 0);
             1
         }
+        Outcome::Restart => {
+            // Back to the guest's system call instruction, with its
+            // arguments untouched: the deferred signal is delivered there
+            // first, as before a kernel restart.
+            debug!(Arg::S(b"ue2: "), Arg::D(call.nr as i64), Arg::S(b" restarts\n"));
+            uc.set_pc(uc.pc() - 4);
+            0
+        }
         Outcome::Exec(tail) => {
             // The signal information is no longer needed, and unlike the
             // engine stack it stays ours until the handler returns.
@@ -214,6 +463,9 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
 #[no_mangle]
 unsafe extern "C" fn ue2_exec_tail(info: *mut u8, uc: *mut u8) {
     let tail = (info as *const Tail).read();
+    // Nothing may be delivered in the new image before its loader has put
+    // the guest's mask back; on failure the trap frame restores it.
+    sys::set_sigmask(ENGINE_BLOCK);
     let errno = exec::commit(&tail);
     exec::abandon(&tail);
     Uc(uc).set_reg(0, -(errno as isize) as usize);
