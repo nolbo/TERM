@@ -374,6 +374,20 @@ ue2는 프로세스마다 엔진 메모리(엔진 데이터의 재배치 페이�
 그보다 많은 세션은 PRoot가 메모리를 덜 쓴다. 로더가 exec마다 채우는 slot 작업 메모리를 프로그램 진입 전에 반납해
 프로세스당 약 12 kB를 줄였다(I27). 남은 차이를 더 줄이려면 경로 버퍼 구조나 재배치 방식을 바꿔야 한다.
 
+**제품 실행 구성 그대로의 메모리.** 앱의 실제 세션(가속 PRoot Debian (7), ue2 Debian (8))에서 명령줄과 환경을 그대로
+가져와 셸만 작업으로 바꿔 실행했다(같은 실행환경, 2회씩, ±10 kB).
+
+| 세션 | ue2 | 가속 PRoot(faststat preload, NSS 캐시 제외) |
+| --- | --- | --- |
+| bash + sleep 1개 | 2,800–2,808 kB | 3,103–3,112 kB |
+| bash + sleep 21개 | 6,866–6,870 kB | 6,665–6,687 kB |
+
+가속 PRoot도 프로세스마다 preload 메모리를 가지므로 프로세스당 차이는 약 25 kB다. 가속 PRoot는 이와 별도로 실행환경마다
+NSS 캐시 PRoot 프로세스(약 1 MB)를 띄우므로, 그것까지 넣으면 같은 실행환경의 프로세스가 약 50개를 넘을 때까지 ue2가 덜 쓴다.
+`sleep` 한 개의 private dirty는 ue2 172 kB, 가속 PRoot 120 kB이며, ue2 쪽은 slot 32 kB, 엔진 데이터 24 kB(재배치되는
+`.data.rel.ro` 4쪽이 대부분), 작은 익명 영역이다. 재배치 페이지를 없애려면 엔진을 고정 주소에 링크해야 하므로 APK 검사·적재
+방식을 바꾸는 설계 결정으로 남긴다.
+
 **호환성(앱 터미널 세션 안에서 같은 점검 스크립트, 14항목).** 패키지 관리자로 gcc·make·git·curl·perl·python 설치,
 pthread C 프로그램 빌드·실행(make), git commit, TLS(curl), python(sqlite3·ssl·subprocess), perl, 신원(`id`·
 `/proc/self/exe`·cwd), `useradd`+`su`, 사용자에게 `chown` 후 유지, tar의 소유권 보존, hardlink, symlink, `ps -e`,
