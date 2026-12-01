@@ -6,8 +6,10 @@
 
 **현재 위치:** 엔진 단독으로 제품의 세 배포판 설치 스크립트를 끝까지 실행하며, 같은
 기기에서 측정한 실제 작업에서 가속 PRoot보다 빠르고 CPU·메모리를 덜 쓴다(§4).
-hardlink가 거부되는 저장소용 에뮬레이션도 있다. 남은 것은 enforcing 실기기 확인(P0),
-제품 연결(M5), 코드 연결(P 경로, 추가 성능)이다. 제품의 기본 엔진은 바꾸지 않았다.
+hardlink가 거부되는 저장소용 에뮬레이션과 소유권·mode·장치 노드 저장(M3)도 있다. 제품
+연결에 필요한 엔진 쪽 기능(공유 폴더, 세션 감독, mount point 생성, APK payload 도구)은
+갖췄다. 남은 것은 enforcing 실기기 확인(P0), 제품 Kotlin/Gradle 연결(M5, Android SDK 필요
+§7), 코드 연결(P 경로, 추가 성능)이다. 제품의 기본 엔진은 바꾸지 않았다.
 
 ## 1. 코드와 실행
 
@@ -18,31 +20,46 @@ native/userspace-engine-v2/
     path.rs      기준 경로 해석기            dircache.rs 디렉터리 캐시 장부
     elf.rs       ELF 검증                    state.rs    설정·handoff 코덱
     creds.rs     자격 증명·capability 전이   links.rs    에뮬레이션 hardlink 표현
-    procfs.rs / shebang.rs
+    meta.rs      소유권·mode 기록 형식        procfs.rs / shebang.rs
   crates/ue2-engine/   엔진 실행 파일 `ue2`(static-PIE, libc 없음)
     arch.rs   진입·vestibule gate·SIGSYS 진입·guest 메모리 접근 asm
     main.rs   자기 재배치와 모드 판별      launch.rs 세션 시작·필터·--kill-on-exit
     loader.rs 게스트 image 적재            exec.rs   guest execve 준비와 commit
     signal.rs trap 처리, guest handler wrapper, 시그널 지연과 fault 복구
     calls.rs  syscall 처리기               fs.rs     host 경로 해석과 fast path
-    links.rs  hardlink 에뮬레이션          pool.rs   호출 단위 engine stack
+    links.rs  hardlink 에뮬레이션          meta.rs   소유권·mode·장치 노드 저장
+    pool.rs   호출 단위 engine stack
     shared.rs 세션 공유 page               user.rs   fault-safe guest 메모리 접근
   tests/run.sh             빌드·산출물 검사·게스트 행동 스위트
   tests/bench.sh           커널 대비 마이크로 벤치마크
   tests/device-bundle.sh   기기용 PRoot 대비 마이크로 벤치마크 묶음
   tests/workloads/         실제 배포판 설치·개발 작업과 기기 비교 실행기
+tools/rootless/prepare-engine-v2.py   APK용 payload(strip한 `ue2`, `ue2-runtime.json`) 생성·APK 검증
 ```
 
 ```sh
 cd native/userspace-engine-v2
 cargo test -p ue2-core
 tests/run.sh
-target/release/ue2 --rootfs DIR [--bind HOST:GUEST]... [--cwd DIR] \
-    [--link-store DIR [--emulate-links]] [--kill-on-exit] [--debug] -- PROGRAM [ARG]...
+target/release/ue2 --rootfs DIR [--bind HOST:GUEST]... [--share HOST:GUEST]... [--cwd DIR] \
+    [--link-store DIR [--emulate-links]] [--supervise | --kill-on-exit] [--debug] -- PROGRAM [ARG]...
+target/release/ue2 --version
 ```
 
+- `--share`: 공유 폴더(다른 Environment·앱과 함께 쓰는 저장소). 그 안에서는 소유권 기록과
+  hardlink 에뮬레이션을 하지 않고 host 의미를 그대로 쓴다. chown은 root에게만 성공으로 보이고
+  chmod는 실제 권한을, `link`는 실제 hardlink를 쓴다. 장치 노드 생성은 `EPERM`이다.
+- `--supervise`: PRoot처럼 세션의 마지막 프로세스가 끝날 때까지 기다리고 프로그램의 종료
+  상태로 끝난다. HUP/INT/QUIT/TERM을 세션의 자식에게 전달한다. `--kill-on-exit`은 프로그램이
+  끝나면 남은 프로세스를 죽인다(유지보수 명령용). 자식 목록은
+  `/proc/self/task/*/children`에서, 그 파일이 없는 커널에서는 모든 프로세스의 부모 필드에서 찾는다.
+- `--cwd`로 들어갈 수 없으면 경고 후 `/`에서 시작한다.
+- 게스트 경로가 없는 bind는 시작할 때 rootfs에 mount point(원본에 맞춰 디렉터리 또는 빈
+  파일, 필요한 상위 디렉터리 포함)를 만든다. 다른 bind 안쪽 경로는 건드리지 않는다.
+- bind 원본 경로에는 `:`가 들어갈 수 있다(마지막 `:`가 구분자). 게스트 경로에는 들어갈 수 없다.
+
 외부 Cargo 의존성은 없다. `ue2`는 같은 파일이 launcher이자 loader이며, 호스트 Linux와
-Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 약 223 KiB다.
+Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 약 243 KiB(249,208바이트)다.
 
 ## 2. 구현된 것
 
@@ -56,12 +73,14 @@ Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 
 | 시그널 | guest handler wrapper(커널이 준 레지스터를 그대로 복원해 진입)와 shadow action(`SA_RESETHAND` 포함), trap 중 비동기 시그널 차단, 멈출 수 있는 호출만 guest 시그널을 받아 EINTR/재시작, SIGSYS 보호, exec 간 mask·무시 상태 | |
 | fault | guest 포인터는 fault-safe 루틴으로만 접근해 `EFAULT`, guest SIGSEGV handler 정상 동작 | |
 | 경로 | 기준 해석기(root 탈출 불가, bind, procfs link), 디렉터리 FD 캐시, 낙관적 NOFOLLOW, 세 종류 무효화, procfs link handle | symlink 결과 캐시, chroot(무동작만) |
-| 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시 | 저장되는 소유권·mode, DAC 검사 |
+| 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시 | 기록된 소유권 기준 DAC 검사 |
+| 메타데이터(M3) | chown/chmod/비root 생성자/mode가 소유자를 막는 디렉터리/문자·블록 장치 `mknod`를 `user.ue2.m` xattr 기록으로 저장, stat·statx에 반영, 게스트 xattr 호출에서는 숨김 | 기록 없는 파일의 비root 소유, 실제 장치 접근 |
 | root 의미 | `CAP_DAC_OVERRIDE`/`CAP_FOWNER`가 있으면 권한 비트에 막힌 open·access·chmod·utime·보안 xattr를 root처럼 허용, 디렉터리는 소유자 rwx 유지 | |
 | hardlink | host가 거부하면(또는 강제 시) link store로 에뮬레이션, stub 판별 비용 0 | 연결된 파일의 fd에서 `fstat` nlink(1로 보임) |
 | FD | 960~1023 섬과 placeholder, `close_range` 분할, NOFILE 한도 가상화 | 한도 강제 |
 | 소켓 | AF_UNIX `bind`/`connect`/`sendto` 경로 변환, 108바이트 초과는 `/proc/self/fd/<dir>/<name>` | `sendmsg` 주소, 이름 역변환 |
-| 수명 | `--kill-on-exit` subreaper supervisor(polling 없음) | |
+| 수명 | subreaper supervisor(polling 없음): `--supervise`는 모든 자손을 기다림, `--kill-on-exit`은 프로그램 종료 시 정리 | |
+| 공유 폴더 | `--share` 안에서는 host 의미 그대로(기록·에뮬레이션 없음) | |
 
 ## 3. 검증
 
@@ -74,15 +93,18 @@ capability를 막아 커널로 재현할 수 없으므로 엔진 전용 군(`ide
 
 | 검사 | 결과(호스트 Ubuntu 24.04 aarch64, 커널 7.0, 4 KiB) |
 | --- | --- |
-| `cargo test -p ue2-core` | 48개 통과. syscall 번호를 커널 헤더와 대조, 필터를 기준 판정 함수와 대조, capability 전이 |
+| `cargo test -p ue2-core` | 55개 통과. syscall 번호를 커널 헤더와 대조, 필터를 기준 판정 함수와 대조, capability 전이 |
 | 산출물 | static-PIE, `svc` 명령 정확히 2개, 미해결 심볼 0, relative 외 재배치 0, PT_INTERP 없음, RWX 구간 없음 |
-| 행동 스위트 | **49군 통과**: 커널 기준 11군, 동적·정적 glibc 게스트 각 15군, 강제 hardlink 에뮬레이션 5군, raw syscall, `--kill-on-exit`, 시험 후 link store 비어 있음 |
+| 행동 스위트 | **59군 통과**: 커널 기준 11군, 동적·정적 glibc 게스트 각 16군, 강제 hardlink 에뮬레이션 6군, raw syscall, launcher 검사 9개(`--kill-on-exit`, `--version`, `--supervise`, `--cwd` 대체, mount point 생성, 공유 폴더 3개), 시험 후 link store 비어 있음 |
+| `/proc` 부모 검색 대체 경로 | children 목록을 쓰지 않도록 임시로 바꾼 빌드에서 `--supervise`·`--kill-on-exit` 검사 통과(커밋하지 않음). 파싱은 ue2-core 단위 시험 |
+| payload 도구 | `prepare-engine-v2.py --output`이 strip한 엔진과 SHA-256을 만들고, strip한 엔진으로 `files`·`exec` 군 통과, 모의 APK의 `lib/arm64-v8a/libue2.so` 검증 통과 |
 
 군: `paths`, `files`, `procfs`, `identity`, `descriptors`, `processes`, `exec`, `signals`,
 `interrupts`(FIFO open의 EINTR/재시작, 기본 동작 종료, EFAULT, guest SIGSEGV handler,
 `SA_RESETHAND`, 시그널 폭주, alternate stack에서 trap 중 시그널 폭주와 레지스터 보존),
-`sockets`(긴 경로 포함), `memory`, `names`, `hardlinks`, `vestibule`, `budget`(호출당 host
-syscall 수).
+`sockets`(긴 경로 포함), `memory`, `names`, `hardlinks`, `ownership`(chown/chmod 기록,
+비root 생성자, mode 0 디렉터리, 장치 노드, setuid 해제, xattr 숨김), `vestibule`,
+`budget`(호출당 host syscall 수).
 
 `tests/pty_session.py`는 PTY로 대화형 bash를 띄워 창 크기 변경과 SIGWINCH, Ctrl-C,
 Ctrl-Z/bg/jobs/kill, here-doc, tty 판별, 입력을 확인한다. 엔진과 커널(bubblewrap)의 결과가
@@ -220,17 +242,24 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I18 | vfork child는 자격 증명·SIGSYS 상태를 복사본에서 바꾸고, 디렉터리·cwd 캐시를 쓰지 않는다. thread id로 추적한다 | 부모와 메모리는 공유하지만 FD 표는 다르다. Go는 여러 스레드에서 동시에 vfork한다 |
 | I19 | guest handler는 asm 발판으로 진입한다. 판단은 Rust가 하고, 모든 일반 레지스터를 커널이 준 값으로 되돌려 분기한다 | Go는 handler에서 x28(goroutine)을 읽는다 |
 | I20 | vfork child는 자기 engine stack slot에서 준비된 frame으로 시작해 `rt_sigreturn`으로 guest에 돌아간다. 부모가 재개 후 slot을 반납한다 | child가 부모의 engine frame 위로 돌아오며 덮어썼다 |
+| I22 | **소유권·mode는 `user.ue2.m` xattr(24바이트)에 기록하고 sticky 비트를 표지로 쓴다.** 표지가 없는 파일은 xattr를 읽지 않는다. 기록된 일반 파일의 host 권한은 `guest|01000|0600`, 디렉터리는 항상 `|0700` | stat 경로 비용 0. sticky는 일반 파일에서 의미가 없다. user xattr 변경에는 쓰기 권한이 필요하다(dpkg는 mode 0으로 만든 뒤 fchown) |
+| I23 | 공유 폴더 판정은 host 경로 접두사로, 메타데이터를 바꾸는 호출과 link에서만 한다 | 읽기 경로 비용 0. 공유 폴더에 기록을 남기면 다른 앱·Environment가 이상한 mode를 본다 |
+| I24 | `--supervise`의 자식 검색은 `children` 목록, 없으면 `/proc/*/stat` 부모 필드 | `CONFIG_PROC_CHILDREN`이 없는 커널이 있다 |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
 
 - **P0 미수행.** enforcing SELinux, zygote 상속 필터, 앱 UID, 16 KiB page, 실제 휴대폰에서
   확인한 것이 없다. 상속 필터가 엔진 호출을 막으면 그 호출은 `ENOSYS`가 된다(재귀 방지).
-- **제품 연결 없음.** `RootlessSessionController` 등은 여전히 PRoot를 실행한다.
+- **제품 연결 없음.** `RootlessSessionController` 등은 여전히 PRoot를 실행한다. 엔진 쪽
+  준비(공유 폴더, `--supervise`, payload 도구)는 끝났고 Kotlin/Gradle 연결은 §7의 SDK 문제로
+  빌드할 수 없어 시작하지 않았다.
 - **에뮬레이션된 hardlink의 fd에서 `fstat` nlink는 1로 보인다.** stat/lstat/statx는 정확하다.
   getdents의 `d_ino`는 stub의 inode다.
-- **소유권·mode는 저장되지 않는다.** 모든 파일이 root 소유로 보이고 `chown`은 존재 확인 후
-  성공만 돌려준다. 비root guest의 권한 검사는 실제 Android 소유자 기준이다.
+- **비root guest의 권한 검사는 실제 Android 소유자 기준이다.** 기록된 소유자·mode는 stat에
+  보이지만 open/access 판정에는 쓰지 않는다(root guest는 capability로 통과).
+- **기록은 xattr를 지원하는 저장소에서만 남는다.** 지원하지 않으면 chown은 root에게 성공으로만
+  보이고 표시는 root 소유 그대로다.
 - **guest의 ptrace 디버거**는 trap마다 SIGSYS 정지를 본다(gdb는 `handle SIGSYS nostop noprint pass`).
 - **handler가 있는 시그널은 trap 동안 기다린다.** 창이 없는 엔진 호출(예: 아주 느린 원격
   파일시스템의 stat)은 그 시그널로 중단되지 않는다. 기본 동작 시그널도 같다.
@@ -239,10 +268,17 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 ## 7. 다음 단계
 
-1. 제품 연결(M5): APK 패키징, launch adapter, 설치·세션 경로, 진단 정보.
+1. 제품 연결(M5): Gradle payload 속성(`rootlessEngineV2Payload` → `libue2.so`),
+   `NativeExecutableLoader` 허용 목록, Environment metadata의 engine 필드와 별도 저장 표지(구
+   앱은 열지 않음), launch adapter(`--rootfs/--bind/--share/--cwd/--supervise -- env -i …`),
+   설치 경로의 hardlink stub 작성, 백업 거부, 진단 행. **차단 요인:** 이 호스트에는 Android
+   SDK platform 37·build-tools 36이 없다(`/usr/lib/android-sdk`는 platform 23·build-tools 29,
+   `local.properties`의 `/tmp/term-avf-sdk`는 없음). `sdkmanager`로 설치하려면 Android SDK
+   라이선스 동의가 필요하며, 이는 사용자가 결정할 사항이다. 또 `gradle.properties`의
+   `android.aapt2FromMavenOverride`가 다른 checkout 경로를 가리키므로 빌드 시
+   `-Pandroid.aapt2FromMavenOverride=<worktree>/tools/aapt2`가 필요하다.
 2. P0 probe APK. enforcing 실기기가 필요하다.
 3. P 경로(코드 연결): trap 1.3 µs 제거. FP 상태 처리 결정(I12)이 선행한다.
-4. 메타데이터 저장(설계 §9.2): 소유권·mode 보존.
 
 ## 8. 검증 환경과 도구
 
