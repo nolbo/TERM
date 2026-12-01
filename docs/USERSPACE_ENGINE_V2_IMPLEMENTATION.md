@@ -119,6 +119,13 @@ systemd의 chroot 검사 메시지는 PID 1의 root를 읽을 수 없는 앱 환
 `/dev`·`/sys` 노드 chmod, `O_PATH` handle로 procfs link를 읽는 apparmor_parser, 커널과
 다른 프로세스 이름(comm).
 
+### 3.4 언어 런타임
+
+`tests/workloads/runtimes.sh`: Node.js 20(파일 200개, child process, worker thread 4개,
+HTTP 서버·클라이언트), npm 9 패키지 설치, Python venv와 pip 설치. 엔진과 커널의 출력이
+같다(엔진 5.1–5.6 s, 커널 4.8 s, 네트워크 포함). 최종 엔진으로 Ubuntu와 Arch 설치 스크립트도
+다시 통과했다.
+
 ## 4. 측정
 
 수치는 단일 기기·단일 실행 묶음이며 제품 성능 보장이 아니다. 실제 휴대폰, enforcing,
@@ -163,6 +170,8 @@ PRoot link2symlink는 작업의 모든 기능 단계는 같은 출력을 냈지�
 | --- | --- | ---: | --- |
 | PRoot | proot, sh, bash, python3, sleep | 11,011 / 11,018 KiB | tracer 1,120 KiB |
 | v2 | sh, bash, python3, sleep | 10,335 / 10,323 KiB | 프로세스당 약 0.1 MiB |
+| PRoot(최종 재측정) | 위와 같음 | 11,026 / 11,015 KiB | tracer 1,135 KiB |
+| v2(최종 엔진) | 위와 같음 | 10,363 / 10,371 KiB | 프로세스당 약 0.1 MiB |
 
 v2는 상주 프로세스가 없고, 엔진 몫은 각 프로세스의 private dirty 약 90 KiB다.
 
