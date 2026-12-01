@@ -142,6 +142,15 @@ rm -f "$root/tmp/late"
 launch --supervise -- /bin/sh -c '(sleep 0.3; echo late > /tmp/late) & exit 5'
 status=$?
 check "--supervise waits for descendants and keeps the status" test $status = 5 -a -s "$root/tmp/late"
+# Two signals sent back to back both reach the program.
+rm -f "$root/tmp/signals"
+"$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --supervise -- \
+    /bin/sh -c 'trap "echo TERM >> /tmp/signals" TERM; trap "echo HUP >> /tmp/signals" HUP; sleep 2 & wait; wait' &
+supervisor=$!
+sleep 0.5
+kill -TERM $supervisor; kill -HUP $supervisor
+wait $supervisor
+check "--supervise forwards signals sent back to back" test "$(sort "$root/tmp/signals" 2>/dev/null | tr '\n' ' ')" = "HUP TERM "
 check "--cwd that cannot be entered starts in /" eval '[ "$(launch --cwd /nowhere -- /bin/pwd 2>/dev/null)" = / ]'
 # Mount points are made for binds whose guest path is missing.
 mkdir -p "$work/bound" "$work/share"

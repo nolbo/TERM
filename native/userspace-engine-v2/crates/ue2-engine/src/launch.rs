@@ -12,7 +12,7 @@ use crate::loader::Stack;
 use crate::log::{fatal, Arg};
 use crate::pool::{self, Work};
 use crate::state::{self, session};
-use crate::sys::{self, sys, SigAction};
+use crate::sys::{self, sys};
 
 const MFD_CLOEXEC: usize = 1;
 const MFD_ALLOW_SEALING: usize = 2;
@@ -93,11 +93,6 @@ fn install_filter() {
     }
 }
 
-static FORWARD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-
-extern "C" fn remember_signal(signal: i32) {
-    FORWARD.store(signal as u32, core::sync::atomic::Ordering::Relaxed);
-}
 
 /// Calls `found` with every child of this process: from the kernel's list
 /// where it keeps one, else from the parent fields of all processes.
@@ -205,35 +200,47 @@ unsafe fn supervise(mode: Supervision) {
         Ok(pid) => pid as i32,
         Err(errno) => fatal(&[Arg::S(b"cannot start the session: errno "), Arg::D(errno as i64)]),
     };
-    let action = SigAction { handler: remember_signal as usize, flags: 0, restorer: 0, mask: 0 };
-    for signal in [1u32, 2, 3, 15] {
-        let _ = sys::sigaction(signal, Some(&action), None);
-    }
+    // The signals the supervisor acts on stay blocked and are taken one at
+    // a time, so none is lost or left waiting: a child's exit and a signal
+    // to forward are both just the next signal. The program was forked
+    // before this, with the mask it had.
+    const FORWARDED: [u32; 4] = [1, 2, 3, 15];
+    const HOW_BLOCK: usize = 0;
+    const WNOHANG: usize = 1;
+    let set: u64 = FORWARDED.iter().fold(1 << (SIGCHLD - 1), |set, signal| set | 1 << (signal - 1));
+    let _ = sys!(nr::RT_SIGPROCMASK, HOW_BLOCK, &set as *const u64, 0, 8);
     let mut code = 0;
     let mut main_done = false;
     loop {
-        let mut status = 0i32;
-        match sys!(nr::WAIT4, -1i64, &mut status as *mut i32, WALL, 0) {
-            Ok(pid) => {
-                if pid as i32 == main {
-                    main_done = true;
-                    code = if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) };
-                    if mode == Supervision::KillOnExit {
+        // Reap whatever has exited.
+        loop {
+            let mut status = 0i32;
+            match sys!(nr::WAIT4, -1i64, &mut status as *mut i32, WALL | WNOHANG, 0) {
+                Ok(0) => break,
+                Ok(pid) => {
+                    if pid as i32 == main {
+                        main_done = true;
+                        code = if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) };
+                    }
+                    if main_done && mode == Supervision::KillOnExit {
+                        // Again after every exit: orphans arrive as their
+                        // parents die.
                         signal_children(ue2_core::abi::SIGKILL);
                     }
                 }
+                Err(ue2_core::errno::EINTR) => {}
+                // No child left: the session is over.
+                Err(_) => sys::exit_group(code),
             }
-            Err(ue2_core::errno::EINTR) => {
-                let signal = FORWARD.swap(0, core::sync::atomic::Ordering::Relaxed);
-                if signal != 0 {
-                    let kill = main_done && mode == Supervision::KillOnExit;
-                    signal_children(if kill { ue2_core::abi::SIGKILL } else { signal });
-                }
+        }
+        match sys!(nr::RT_SIGTIMEDWAIT, &set as *const u64, 0, 0, 8) {
+            Ok(signal) if signal != SIGCHLD => {
+                let kill = main_done && mode == Supervision::KillOnExit;
+                signal_children(if kill { ue2_core::abi::SIGKILL } else { signal as u32 });
             }
-            Err(_) => break,
+            _ => {}
         }
     }
-    sys::exit_group(code)
 }
 
 /// Makes the guest path of every bind exist in the root file system, as a
