@@ -126,6 +126,37 @@ else
     say "FAIL  --kill-on-exit (status $status, left: $(pgrep -x -f 'sleep 424[23]' | tr '\n' ' '))"
     pkill -x -f 'sleep 424[23]'
 fi
+check() { # description, then a command that succeeds when the check holds
+    local label=$1
+    shift
+    total=$((total + 1))
+    if "$@"; then say "ok    $label"; else failures=$((failures + 1)); say "FAIL  $label"; fi
+}
+launch() { # engine options... -- program args...
+    timeout -k 5 20 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev "$@"
+}
+check "--version names the engine" eval '"$engine" --version | grep -q "^ue2 "'
+# --supervise: the session ends when its last process does, with the
+# program's status.
+rm -f "$root/tmp/late"
+launch --supervise -- /bin/sh -c '(sleep 0.3; echo late > /tmp/late) & exit 5'
+status=$?
+check "--supervise waits for descendants and keeps the status" test $status = 5 -a -s "$root/tmp/late"
+check "--cwd that cannot be entered starts in /" eval '[ "$(launch --cwd /nowhere -- /bin/pwd 2>/dev/null)" = / ]'
+# Mount points are made for binds whose guest path is missing.
+mkdir -p "$work/bound" "$work/share"
+: > "$work/bound-file"
+launch --bind "$work/bound:/mnt/deep/dir" --bind "$work/bound-file:/mnt/file" -- /bin/true
+check "bind mount points are created" test -d "$root/mnt/deep/dir" -a -f "$root/mnt/file"
+# A shared folder keeps host semantics: no records, real hard links.
+: > "$work/share/f"
+launch --link-store "$work/links" --emulate-links --share "$work/share:/share" -- /bin/sh -c \
+    'chown 1:1 /share/f && chmod 640 /share/f && ln /share/f /share/g && ! mknod /share/dev c 1 3 2>/dev/null && touch /share/new && setpriv --reuid=1000 --regid=1000 --clear-groups touch /share/user'
+status=$?
+xattrs() { python3 -c 'import os,sys; print(sum(1 for p in sys.argv[1:] for n in os.listxattr(p, follow_symlinks=False) if n.startswith("user.ue2")))' "$@"; }
+check "shared folders: calls succeed" test $status = 0
+check "shared folders: no records" test "$(xattrs "$work/share/f" "$work/share/new" "$work/share/user")" = 0
+check "shared folders: real hard links and modes" test "$(stat -c '%h %a' "$work/share/f")" = "2 640"
 leftover=$(find "$work/links" -mindepth 1 | wc -l)
 total=$((total + 1))
 if [ "$leftover" = 0 ]; then say "ok    link store empty after the suite"; else failures=$((failures + 1)); say "FAIL  link store keeps $leftover entries"; fi

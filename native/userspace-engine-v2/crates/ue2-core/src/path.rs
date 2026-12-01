@@ -100,6 +100,15 @@ impl PathBuf {
 pub struct Bind<'a> {
     pub guest: &'a [u8],
     pub host: &'a [u8],
+    /// A directory shared with other environments or apps: the engine
+    /// stores no metadata and emulates no hard links inside it.
+    pub share: bool,
+}
+
+impl<'a> Bind<'a> {
+    pub const fn new(guest: &'a [u8], host: &'a [u8]) -> Self {
+        Self { guest, host, share: false }
+    }
 }
 
 /// The guest name space: a root directory and its binds.
@@ -510,9 +519,9 @@ mod tests {
     #[test]
     fn binds_graft_host_locations() {
         let binds = [
-            Bind { guest: b"/sdcard", host: b"/storage/shared" },
-            Bind { guest: b"/etc/resolv.conf", host: b"/data/tmp/resolv.conf" },
-            Bind { guest: b"/proc", host: b"/proc" },
+            Bind::new(b"/sdcard", b"/storage/shared"),
+            Bind::new(b"/etc/resolv.conf", b"/data/tmp/resolv.conf"),
+            Bind::new(b"/proc", b"/proc"),
         ];
         let mut fake = tree();
         let host = |fake: &mut Fake, path: &str| run(fake, &binds, "/", path, true).unwrap().1;
@@ -538,7 +547,7 @@ mod tests {
 
     #[test]
     fn host_paths_translate_back() {
-        let binds = [Bind { guest: b"/sdcard", host: b"/storage/shared" }, Bind { guest: b"/root", host: b"/data/home" }];
+        let binds = [Bind::new(b"/sdcard", b"/storage/shared"), Bind::new(b"/root", b"/data/home")];
         let ns = Namespace { root: ROOT, binds: &binds };
         let mut out = PathBuf::new();
         let mut back = |host: &str| ns.to_guest(host.as_bytes(), &mut out).unwrap().then(|| String::from_utf8(out.as_bytes().to_vec()).unwrap());

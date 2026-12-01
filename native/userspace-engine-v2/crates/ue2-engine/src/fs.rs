@@ -337,3 +337,38 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
     let host_len = sys::readlink(bufs.tmp.as_ptr(), &mut bufs.buf[..PATH_MAX - 1]).ok()?;
     is_plain_directory(&bufs.buf[..host_len], &mut bufs.tmp).then_some(Fast { dirfd: dirfd as u32 as usize, name: ptr, unconfirmed: None })
 }
+
+/// Whether the host file `path` names relative to `dirfd` lies inside a
+/// shared folder (`--share`). Such folders belong to the host and to other
+/// environments: the engine stores no records and emulates no links there.
+/// The test is by host path, made absolute through procfs when relative.
+pub fn in_share(dirfd: usize, path: usize) -> bool {
+    let binds = ns().binds;
+    if !binds.iter().any(|bind| bind.share) {
+        return false;
+    }
+    let mut name = [0u8; PATH_MAX];
+    let Ok(len) = (unsafe { crate::user::read_cstr(path, &mut name) }) else { return false };
+    let name = &name[..len];
+    let mut full = PathBuf::new();
+    if name.first() != Some(&b'/') {
+        let mut link = PathBuf::new();
+        let made = if dirfd as i32 == AT_FDCWD {
+            link.set(b"/proc/self/cwd")
+        } else {
+            link.set(b"/proc/self/fd/").and_then(|_| push_decimal(&mut link, dirfd as u32 as u64))
+        };
+        let mut target = [0u8; PATH_MAX];
+        let Ok(got) = made.and_then(|_| crate::sys::readlink(link.as_ptr(), &mut target)) else { return false };
+        if full.set(&target[..got]).is_err() || (!name.is_empty() && full.push(b"/").and_then(|_| full.push(name)).is_err()) {
+            return false;
+        }
+    } else if full.set(name).is_err() {
+        return false;
+    }
+    let full = full.as_bytes();
+    binds.iter().any(|bind| {
+        let host = bind.host.strip_suffix(b"/").unwrap_or(bind.host);
+        bind.share && full.starts_with(host) && (full.len() == host.len() || full[host.len()] == b'/')
+    })
+}

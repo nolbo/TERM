@@ -46,7 +46,7 @@ pub struct Session {
 
 static SESSION: Global<Session> = Global::new(Session {
     root: b"/",
-    binds: [Bind { guest: b"", host: b"" }; MAX_BINDS],
+    binds: [Bind::new(b"", b""); MAX_BINDS],
     nbinds: 0,
     flags: 0,
     page: 4096,

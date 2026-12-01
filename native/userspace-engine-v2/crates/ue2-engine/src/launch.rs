@@ -21,7 +21,7 @@ const ALL_SEALS: usize = 0xf;
 const PR_SET_NO_NEW_PRIVS: usize = 38;
 const SECCOMP_SET_MODE_FILTER: usize = 1;
 
-const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--cwd DIR] [--link-store DIR [--emulate-links]] [--kill-on-exit] [--debug] [--] PROGRAM [ARG]...\n";
+const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--share HOST:GUEST]... [--cwd DIR] [--link-store DIR [--emulate-links]] [--supervise | --kill-on-exit] [--debug] [--] PROGRAM [ARG]...\n       ue2 --version\n";
 
 unsafe fn cstr(ptr: usize) -> &'static [u8] {
     let mut len = 0;
@@ -99,48 +99,104 @@ extern "C" fn remember_signal(signal: i32) {
     FORWARD.store(signal as u32, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// Every process the supervisor still has below it.
-fn kill_descendants(signal: u32) {
-    let mut tasks = [0u8; 4096];
-    let Ok(dir) = sys::open(b"/proc/self/task\0".as_ptr(), O_DIRECTORY | O_CLOEXEC, 0) else { return };
+/// Calls `found` with every child of this process: from the kernel's list
+/// where it keeps one, else from the parent fields of all processes.
+fn for_each_child(found: &mut dyn FnMut(i32)) {
+    let mut entries = [0u8; 4096];
     let mut path = ue2_core::path::PathBuf::new();
+    let mut listed = false;
+    if let Ok(dir) = sys::open(b"/proc/self/task\0".as_ptr(), O_DIRECTORY | O_CLOEXEC, 0) {
+        listed = true;
+        for_each_entry(dir as i32, &mut entries, &mut |name| {
+            if path.set(b"/proc/self/task/").and_then(|_| path.push(name)).and_then(|_| path.push(b"/children")).is_err() {
+                return;
+            }
+            let mut children = [0u8; 4096];
+            let Ok(fd) = sys::open(path.as_ptr(), O_CLOEXEC, 0) else {
+                listed = false;
+                return;
+            };
+            let read = sys!(nr::READ, fd, children.as_mut_ptr(), children.len()).unwrap_or(0);
+            sys::close(fd as i32);
+            for pid in children[..read].split(|byte| *byte == b' ') {
+                if let Some(pid) = ue2_core::procfs::parse_pid(pid) {
+                    found(pid);
+                }
+            }
+        });
+        sys::close(dir as i32);
+    }
+    if listed {
+        return;
+    }
+    // Kernels without the children list: scan every process's parent.
+    let me = sys::getpid();
+    let Ok(dir) = sys::open(b"/proc\0".as_ptr(), O_DIRECTORY | O_CLOEXEC, 0) else { return };
+    for_each_entry(dir as i32, &mut entries, &mut |name| {
+        let Some(pid) = ue2_core::procfs::parse_pid(name) else { return };
+        if path.set(b"/proc/").and_then(|_| path.push(name)).and_then(|_| path.push(b"/stat")).is_err() {
+            return;
+        }
+        let mut stat = [0u8; 512];
+        let Ok(fd) = sys::open(path.as_ptr(), O_CLOEXEC, 0) else { return };
+        let read = sys!(nr::READ, fd, stat.as_mut_ptr(), stat.len()).unwrap_or(0);
+        sys::close(fd as i32);
+        // "pid (comm) state ppid ...": comm may contain anything but ')'
+        // ends at the last one.
+        let Some(close) = stat[..read].iter().rposition(|byte| *byte == b')') else { return };
+        let mut fields = stat[close + 1..read].split(|byte| *byte == b' ').filter(|field| !field.is_empty());
+        let _state = fields.next();
+        if fields.next().and_then(ue2_core::procfs::parse_pid) == Some(me) {
+            found(pid);
+        }
+    });
+    sys::close(dir as i32);
+}
+
+/// Calls `found` with every entry name of the directory open on `dir`.
+fn for_each_entry(dir: i32, buffer: &mut [u8; 4096], found: &mut dyn FnMut(&[u8])) {
     loop {
-        let Ok(count) = sys!(nr::GETDENTS64, dir, tasks.as_mut_ptr(), tasks.len()) else { break };
+        let Ok(count) = sys!(nr::GETDENTS64, dir, buffer.as_mut_ptr(), buffer.len()) else { break };
         if count == 0 {
             break;
         }
         let mut at = 0;
         while at < count {
-            let length = u16::from_ne_bytes([tasks[at + 16], tasks[at + 17]]) as usize;
-            let name = &tasks[at + 19..at + length];
+            let length = u16::from_ne_bytes([buffer[at + 16], buffer[at + 17]]) as usize;
+            let name = &buffer[at + 19..at + length];
             let name = &name[..name.iter().position(|byte| *byte == 0).unwrap_or(name.len())];
             at += length;
-            if name.first().is_none_or(|byte| !byte.is_ascii_digit()) {
-                continue;
-            }
-            if path.set(b"/proc/self/task/").and_then(|_| path.push(name)).and_then(|_| path.push(b"/children")).is_err() {
-                continue;
-            }
-            let mut children = [0u8; 4096];
-            let Ok(fd) = sys::open(path.as_ptr(), O_CLOEXEC, 0) else { continue };
-            let read = sys!(nr::READ, fd, children.as_mut_ptr(), children.len()).unwrap_or(0);
-            sys::close(fd as i32);
-            for pid in children[..read].split(|byte| *byte == b' ') {
-                if let Some(pid) = ue2_core::procfs::parse_pid(pid) {
-                    let _ = sys!(nr::KILL, pid, signal);
-                }
+            if name.first().is_some_and(|byte| byte.is_ascii_digit()) {
+                found(name);
             }
         }
     }
-    sys::close(dir as i32);
 }
 
-/// `--kill-on-exit`: the launcher stays behind as a small supervisor that
-/// adopts every orphan of the session, and when the program it started
-/// exits, kills what is left and exits with the program's status. Signals
-/// that would end the supervisor are passed on instead. It never runs guest
-/// code and waits without polling.
-unsafe fn supervise() {
+fn signal_children(signal: u32) {
+    for_each_child(&mut |pid| {
+        let _ = sys!(nr::KILL, pid, signal);
+    });
+}
+
+/// How the launcher looks after a session.
+#[derive(Clone, Copy, PartialEq)]
+enum Supervision {
+    /// It becomes the program: the session's process is the program's.
+    None,
+    /// `--supervise`: it stays behind as the parent of every process of the
+    /// session, as a tracer does, and exits with the program's status when
+    /// the last of them has exited. Interactive sessions use this.
+    WaitAll,
+    /// `--kill-on-exit`: the same, but whatever the program leaves behind
+    /// is killed when it exits. Maintenance commands use this.
+    KillOnExit,
+}
+
+/// The supervisor adopts every orphan of the session, passes on the
+/// signals that would end it, and never runs guest code; it waits without
+/// polling. The program dies with it.
+unsafe fn supervise(mode: Supervision) {
     const PR_SET_CHILD_SUBREAPER: usize = 36;
     const PR_SET_PDEATHSIG: usize = 1;
     const SIGCHLD: usize = 17;
@@ -148,7 +204,6 @@ unsafe fn supervise() {
     let _ = sys!(nr::PRCTL, PR_SET_CHILD_SUBREAPER, 1);
     let main = match sys!(nr::CLONE, SIGCHLD, 0, 0, 0, 0) {
         Ok(0) => {
-            // The session: dies with its supervisor.
             let _ = sys!(nr::PRCTL, PR_SET_PDEATHSIG, ue2_core::abi::SIGKILL);
             return;
         }
@@ -168,19 +223,68 @@ unsafe fn supervise() {
                 if pid as i32 == main {
                     main_done = true;
                     code = if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) };
-                    kill_descendants(ue2_core::abi::SIGKILL);
+                    if mode == Supervision::KillOnExit {
+                        signal_children(ue2_core::abi::SIGKILL);
+                    }
                 }
             }
             Err(ue2_core::errno::EINTR) => {
                 let signal = FORWARD.swap(0, core::sync::atomic::Ordering::Relaxed);
                 if signal != 0 {
-                    kill_descendants(if main_done { ue2_core::abi::SIGKILL } else { signal });
+                    let kill = main_done && mode == Supervision::KillOnExit;
+                    signal_children(if kill { ue2_core::abi::SIGKILL } else { signal });
                 }
             }
             Err(_) => break,
         }
     }
     sys::exit_group(code)
+}
+
+/// Makes the guest path of every bind exist in the root file system, as a
+/// directory or an empty file like its source, so that it can be listed and
+/// entered like a mount point. Paths under another bind are left alone.
+fn create_mount_points(root: &[u8], binds: &[Bind]) {
+    let mut host = ue2_core::path::PathBuf::new();
+    for bind in binds {
+        if binds.iter().any(|other| other.guest.len() < bind.guest.len()
+            && bind.guest.starts_with(other.guest)
+            && (other.guest == b"/" || bind.guest[other.guest.len()] == b'/'))
+        {
+            continue;
+        }
+        let mut source = ue2_core::path::PathBuf::new();
+        let mut stat = sys::Stat::default();
+        if source.set(bind.host).is_err() || sys!(nr::NEWFSTATAT, AT_FDCWD, source.as_ptr(), &mut stat as *mut sys::Stat, 0).is_err() {
+            continue;
+        }
+        let directory = stat.mode & sys::S_IFMT == 0o040000;
+        // Create each missing ancestor, then the mount point itself.
+        let mut end = 1;
+        while end <= bind.guest.len() {
+            let next = bind.guest[end..].iter().position(|byte| *byte == b'/').map_or(bind.guest.len(), |at| end + at);
+            if host.set(root).and_then(|_| host.push(&bind.guest[..next])).is_err() {
+                break;
+            }
+            let last = next == bind.guest.len();
+            if !last || directory {
+                let _ = sys!(nr::MKDIRAT, AT_FDCWD, host.as_ptr(), 0o755);
+            } else if let Ok(fd) = sys::open(host.as_ptr(), O_CREAT | O_EXCL | O_CLOEXEC | 1, 0o644) {
+                sys::close(fd as i32);
+            }
+            end = next + 1;
+        }
+    }
+}
+
+/// Changes to a guest directory; false when it cannot be entered.
+fn enter_directory(work: &mut Work, path: &[u8]) -> bool {
+    if path.len() >= work.bufs.upath.len() {
+        return false;
+    }
+    work.bufs.upath[..path.len()].copy_from_slice(path);
+    matches!(resolve_buffered(&mut work.bufs, &mut work.r1, AT_FDCWD, path.len(), true), Ok(Loc::Host))
+        && sys!(nr::CHDIR, work.r1.host.as_ptr()).is_ok()
 }
 
 /// Resolves a guest path given on the command line into `work.r1`.
@@ -205,9 +309,9 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let mut root: &[u8] = b"";
     let mut cwd: &[u8] = b"/";
     let mut link_store: &[u8] = b"";
-    let mut kill_on_exit = false;
+    let mut supervision = Supervision::None;
     let mut flags = 0;
-    let mut binds = [Bind { guest: b"", host: b"" }; MAX_BINDS];
+    let mut binds = [Bind::new(b"", b""); MAX_BINDS];
     let mut nbinds = 0;
     let mut index = 1;
     while index < stack.argc {
@@ -222,21 +326,30 @@ pub unsafe fn run(stack: &Stack) -> ! {
         match word {
             b"--rootfs" => root = value(),
             b"--cwd" => cwd = value(),
-            b"--bind" => {
+            b"--bind" | b"--share" => {
+                let share = word == b"--share";
                 let spec = value();
-                let Some(colon) = spec.iter().position(|byte| *byte == b':') else {
-                    usage(b"--bind takes HOST:GUEST");
+                // The guest side never contains a colon; the host side may.
+                let Some(colon) = spec.iter().rposition(|byte| *byte == b':') else {
+                    usage(b"--bind and --share take HOST:GUEST");
                 };
                 if nbinds == MAX_BINDS {
                     usage(b"too many binds");
                 }
-                binds[nbinds] = Bind { host: &spec[..colon], guest: &spec[colon + 1..] };
+                binds[nbinds] = Bind { host: &spec[..colon], guest: &spec[colon + 1..], share };
                 nbinds += 1;
+            }
+            b"--version" => {
+                for part in [b"ue2 ".as_slice(), env!("CARGO_PKG_VERSION").as_bytes(), b" ", env!("UE2_SOURCE").as_bytes(), b"\n"] {
+                    let _ = sys::write_all(1, part);
+                }
+                sys::exit_group(0);
             }
             b"--debug" => flags |= FLAG_DEBUG,
             b"--link-store" => link_store = value(),
             b"--emulate-links" => flags |= FLAG_FORCE_LINK_EMULATION,
-            b"--kill-on-exit" => kill_on_exit = true,
+            b"--kill-on-exit" => supervision = Supervision::KillOnExit,
+            b"--supervise" => supervision = Supervision::WaitAll,
             b"--" => {
                 index += 1;
                 break;
@@ -264,18 +377,23 @@ pub unsafe fn run(stack: &Stack) -> ! {
     crate::shared::create();
     crate::shared::map();
 
+    create_mount_points(root, &binds[..nbinds]);
     let top = pool::ue2_stack_acquire();
     let work = pool::work_of(top);
     if cwd.first() != Some(&b'/') {
         usage(b"--cwd must be an absolute guest path");
     }
-    enter(work, cwd);
-    if let Err(errno) = sys!(nr::CHDIR, work.r1.host.as_ptr()) {
-        fatal(&[Arg::S(b"cannot enter "), Arg::S(cwd), Arg::S(b": errno "), Arg::D(errno as i64)]);
+    if !enter_directory(work, cwd) {
+        // A working directory that went away is not worth refusing the
+        // session for: start at the root, and say so.
+        crate::log::write(&[Arg::S(b"ue2: cannot enter "), Arg::S(cwd), Arg::S(b"; starting in /\n")]);
+        if !enter_directory(work, b"/") {
+            fatal(&[Arg::S(b"cannot enter the root directory")]);
+        }
     }
 
-    if kill_on_exit {
-        supervise();
+    if supervision != Supervision::None {
+        supervise(supervision);
     }
     crate::signal::install(0);
     // From here on only the gate may issue system calls.

@@ -11,7 +11,7 @@ use crate::path::{Bind, PATH_MAX};
 pub const MAX_BINDS: usize = 32;
 pub const CONFIG_MAX: usize = 64 * 1024;
 
-const CONFIG_MAGIC: &[u8; 8] = b"UE2CFG\x00\x01";
+const CONFIG_MAGIC: &[u8; 8] = b"UE2CFG\x00\x02";
 const CONFIG_HEADER: usize = 16;
 
 /// Prints engine diagnostics on standard error.
@@ -58,6 +58,7 @@ pub fn encode_config(flags: u32, root: &[u8], binds: &[Bind], out: &mut [u8]) ->
     for bind in binds {
         put(out, &mut at, bind.guest)?;
         put(out, &mut at, bind.host)?;
+        put(out, &mut at, if bind.share { b"s" } else { b"" })?;
     }
     Ok(at)
 }
@@ -94,11 +95,16 @@ pub fn decode_config(blob: &[u8]) -> Result<Config<'_>, i32> {
     }
     let mut at = CONFIG_HEADER;
     let root = take(blob, &mut at)?;
-    let mut binds = [Bind { guest: b"", host: b"" }; MAX_BINDS];
+    let mut binds = [Bind::new(b"", b""); MAX_BINDS];
     for bind in binds.iter_mut().take(nbinds) {
         let guest = take(blob, &mut at)?;
         let host = take(blob, &mut at)?;
-        *bind = Bind { guest, host };
+        let share = match take(blob, &mut at)? {
+            b"" => false,
+            b"s" => true,
+            _ => return Err(EINVAL),
+        };
+        *bind = Bind { guest, host, share };
     }
     if !is_clean_absolute(root) || binds[..nbinds].iter().any(|b| !is_clean_absolute(b.guest) || !is_clean_absolute(b.host)) {
         return Err(EINVAL);
@@ -207,7 +213,7 @@ mod tests {
 
     #[test]
     fn configuration_round_trips() {
-        let binds = [Bind { guest: b"/proc", host: b"/proc" }, Bind { guest: b"/sdcard", host: b"/storage/emulated/0" }];
+        let binds = [Bind::new(b"/proc", b"/proc"), Bind { share: true, ..Bind::new(b"/sdcard", b"/storage/emulated/0") }];
         let mut blob = [0u8; 256];
         let len = encode_config(FLAG_DEBUG, b"/data/rootfs", &binds, &mut blob).unwrap();
         let config = decode_config(&blob[..len]).unwrap();
@@ -216,6 +222,7 @@ mod tests {
         assert_eq!(config.binds().len(), 2);
         assert_eq!(config.binds()[1].guest, b"/sdcard");
         assert_eq!(config.binds()[1].host, b"/storage/emulated/0");
+        assert!(config.binds()[1].share && !config.binds()[0].share);
     }
 
     #[test]
@@ -225,7 +232,7 @@ mod tests {
             assert_eq!(encode_config(0, root.as_bytes(), &[], &mut blob), Err(EINVAL), "{root}");
         }
         assert_eq!(encode_config(0, b"/", &[], &mut blob), Ok(18));
-        let len = encode_config(0, b"/r", &[Bind { guest: b"/g", host: b"/h" }], &mut blob).unwrap();
+        let len = encode_config(0, b"/r", &[Bind::new(b"/g", b"/h")], &mut blob).unwrap();
         assert!(decode_config(&blob[..len - 1]).is_err());
         blob[0] = b'X';
         assert!(decode_config(&blob[..len]).is_err());

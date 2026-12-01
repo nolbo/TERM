@@ -135,8 +135,17 @@ fn decode_dev(dev: u64) -> [u32; 2] {
 /// Stores `meta` for a host inode of type `host_kind`: the record when one
 /// is needed, and the host permissions that go with it.
 unsafe fn write(scratch: &mut Scratch, source: Source, host_kind: u32, was_marked: bool, meta: &Meta) -> Res {
-    let (real, record) = meta::host_form(host_kind, meta);
+    if in_share(source) {
+        // A shared folder keeps host semantics: permissions only, and no
+        // ownership the host cannot hold.
+        return match source {
+            Source::Fd(fd) => sys!(nr::FCHMOD, fd, meta.mode & 0o7777),
+            Source::At(dirfd, path) => sys!(nr::FCHMODAT, dirfd, path, meta.mode & 0o7777),
+        }
+        .map(|_| 0);
+    }
     let (path, follow) = path_of(source, &mut scratch.path, &mut scratch.name)?;
+    let (real, record) = meta::host_form(host_kind, meta);
     let chmod = || match source {
         Source::Fd(fd) => sys!(nr::FCHMOD, fd, real),
         Source::At(..) => sys!(nr::FCHMODAT, AT_FDCWD, path, real),
@@ -170,6 +179,13 @@ unsafe fn write(scratch: &mut Scratch, source: Source, host_kind: u32, was_marke
         }
     }
     Ok(0)
+}
+
+fn in_share(source: Source) -> bool {
+    match source {
+        Source::Fd(fd) => crate::fs::in_share(fd as usize, b"\0".as_ptr() as usize),
+        Source::At(dirfd, path) => crate::fs::in_share(dirfd, path),
+    }
 }
 
 unsafe fn stat_of(source: Source, follow: bool) -> Result<Stat, i32> {
@@ -260,6 +276,9 @@ pub unsafe fn created(scratch: &mut Scratch, source: Source) -> Result<(), i32> 
     if uid == 0 && gid == 0 {
         return Ok(());
     }
+    if in_share(source) {
+        return Ok(());
+    }
     let stat = stat_of(source, false)?;
     let kind = stat.mode & S_IFMT;
     if kind != S_IFREG && kind != S_IFDIR {
@@ -277,6 +296,9 @@ pub unsafe fn directory_made(scratch: &mut Scratch, source: Source, mode: u32) -
     if uid == 0 && gid == 0 && mode & 0o700 == 0o700 {
         return Ok(());
     }
+    if in_share(source) {
+        return Ok(());
+    }
     let stat = stat_of(source, false)?;
     // The kernel applied the umask to the permissions it was given.
     let granted = (stat.mode & 0o7777) & (mode | !0o700);
@@ -288,6 +310,9 @@ pub unsafe fn directory_made(scratch: &mut Scratch, source: Source, mode: u32) -
 /// `mknod` of a character or block device: a regular file with a record.
 pub unsafe fn mknod_device(scratch: &mut Scratch, dirfd: usize, path: usize, mode: u32, dev: u64) -> Res {
     if !state::with(|state| state.creds.capable(CAP_MKNOD)) {
+        return Err(EPERM);
+    }
+    if crate::fs::in_share(dirfd, path) {
         return Err(EPERM);
     }
     let (uid, gid) = state::with(|state| (state.creds.fsuid, state.creds.fsgid));

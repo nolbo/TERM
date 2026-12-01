@@ -231,8 +231,10 @@ fn add_name(object: u64, dirfd: usize, path: usize) -> Res {
 /// `link(2)` where the host refuses one, or always when forced.
 /// `host` performs the real call.
 pub fn link(old: (usize, usize), new: (usize, usize), host: impl FnOnce() -> Res) -> Res {
-    if !forced() {
+    if !forced() || crate::fs::in_share(new.0, new.1) {
         match host() {
+            // Shared folders keep host semantics.
+            result if crate::fs::in_share(new.0, new.1) => return result,
             Err(EPERM) | Err(ue2_core::errno::EACCES) if enabled() => {}
             result => return result,
         }

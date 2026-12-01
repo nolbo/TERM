@@ -17,5 +17,15 @@ fn main() {
     ] {
         println!("cargo:rustc-link-arg-bin=ue2={arg}");
     }
+    // The source the engine was built from, for diagnostics.
+    let source = std::process::Command::new("git")
+        .args(["describe", "--always", "--dirty", "--abbrev=12"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    println!("cargo:rustc-env=UE2_SOURCE={source}");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../../../.git/HEAD");
 }
