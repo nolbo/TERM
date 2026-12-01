@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
+#include <dirent.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -53,6 +54,9 @@ static int slurp(const char *path, char *out, size_t size) {
     out[got] = 0;
     return (int)got;
 }
+
+static int put(const char *path, const char *text);
+static int holds(const char *path, const char *text);
 
 static int wait_status(pid_t pid) {
     int status = -1;
@@ -632,6 +636,90 @@ static void interrupts(void) {
     signal(SIGUSR2, SIG_DFL);
 }
 
+/* --- hard links ------------------------------------------------------------ */
+static nlink_t links_of(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? st.st_nlink : 0;
+}
+
+static ino_t inode_of(const char *path) {
+    struct stat st;
+    return lstat(path, &st) == 0 ? st.st_ino : 0;
+}
+
+static unsigned char type_in_directory(const char *dir, const char *name) {
+    unsigned char type = 255;
+    DIR *d = opendir(dir);
+    struct dirent *entry;
+    while (d && (entry = readdir(d))) {
+        if (!strcmp(entry->d_name, name)) type = entry->d_type;
+    }
+    if (d) closedir(d);
+    return type;
+}
+
+static void hardlinks(void) {
+    struct stat st, other;
+    char text[16];
+    CHECK(mkdir("/tmp/hl", 0755) == 0 && chdir("/tmp/hl") == 0);
+    CHECK(put("a", "1") == 0 && chmod("a", 0640) == 0);
+    CHECK(link("a", "b") == 0);
+    CHECK(links_of("a") == 2 && links_of("b") == 2 && inode_of("a") == inode_of("b"));
+    CHECK(lstat("b", &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0640 && st.st_size == 1);
+    CHECK(type_in_directory(".", "b") == DT_REG);
+    CHECK(holds("b", "1") && put("b", "22") == 0 && holds("a", "22"));
+    CHECK(chmod("a", 0600) == 0 && stat("b", &st) == 0 && (st.st_mode & 07777) == 0600);
+    struct timespec times[2] = {{0, UTIME_OMIT}, {1000000, 0}};
+    CHECK(utimensat(AT_FDCWD, "b", times, 0) == 0 && stat("a", &st) == 0 && st.st_mtime == 1000000);
+    CHECK(truncate("b", 1) == 0 && holds("a", "2"));
+    CHECK(access("b", R_OK | W_OK) == 0);
+    int dir = open(".", O_RDONLY | O_DIRECTORY);
+    CHECK(linkat(dir, "b", dir, "c", 0) == 0 && links_of("c") == 3);
+    CHECK(fstatat(dir, "c", &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_nlink == 3);
+    close(dir);
+    struct statx sx;
+    CHECK(statx(AT_FDCWD, "c", 0, STATX_BASIC_STATS, &sx) == 0 && sx.stx_nlink == 3 && sx.stx_ino == inode_of("c") && S_ISREG(sx.stx_mode));
+
+    /* Names come and go; the data stays while any name or descriptor does. */
+    CHECK(unlink("a") == 0 && links_of("b") == 2 && holds("c", "2"));
+    int fd = open("c", O_RDWR);
+    /* Known difference: a descriptor on an emulated link counts one name. */
+    CHECK(fd >= 0 && fstat(fd, &st) == 0 && st.st_nlink == (getenv("UE2_EMULATED_LINKS") ? 1 : 2));
+    CHECK(unlink("b") == 0 && unlink("c") == 0);
+    CHECK(fstat(fd, &st) == 0 && st.st_nlink == 0 && pread(fd, text, 1, 0) == 1 && text[0] == '2');
+    close(fd);
+
+    /* Replacing a name by rename drops that name only. */
+    CHECK(put("x", "x") == 0 && link("x", "y") == 0 && put("z", "z") == 0);
+    CHECK(rename("z", "y") == 0 && links_of("x") == 1 && holds("y", "z") && holds("x", "x"));
+    CHECK(link("x", "w") == 0 && rename("w", "v") == 0 && links_of("v") == 2 && holds("v", "x"));
+    CHECK(unlink("x") == 0 && unlink("v") == 0 && unlink("y") == 0);
+
+    /* The errors of the real call. */
+    CHECK(put("e", "e") == 0 && put("f", "f") == 0);
+    FAILS(link("e", "f"), EEXIST);
+    FAILS(link("missing", "g"), ENOENT);
+    CHECK(mkdir("d", 0755) == 0);
+    FAILS(link("d", "g"), EPERM);
+    CHECK(rmdir("d") == 0 && unlink("e") == 0 && unlink("f") == 0);
+
+    /* A linked program runs, and links survive a directory listing walk. */
+    char copy[64];
+    snprintf(copy, sizeof copy, "cp %s /tmp/hl/prog", self);
+    CHECK(system(copy) == 0 && link("prog", "prog2") == 0);
+    CHECK(access("prog2", X_OK) == 0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        execl("/tmp/hl/prog2", "prog2", "exit", "44", (char *)0);
+        _exit(99);
+    }
+    int status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 44);
+    CHECK(stat("prog", &st) == 0 && stat("prog2", &other) == 0 && st.st_ino == other.st_ino && st.st_size == other.st_size);
+    CHECK(unlink("prog") == 0 && unlink("prog2") == 0);
+    CHECK(chdir("/") == 0 && rmdir("/tmp/hl") == 0);
+}
+
 /* What `signals` expects an exec'd child to observe. */
 static int inherited(void) {
     struct sigaction action;
@@ -902,6 +990,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(group, "vestibule")) vestibule();
     else if (!strcmp(group, "names")) names();
     else if (!strcmp(group, "interrupts")) interrupts();
+    else if (!strcmp(group, "hardlinks")) hardlinks();
     else if (!strcmp(group, "budget")) budget();
     else {
         printf("unknown group %s\n", group);

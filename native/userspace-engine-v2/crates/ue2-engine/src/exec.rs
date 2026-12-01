@@ -92,7 +92,15 @@ pub fn abandon(tail: &Tail) {
 }
 
 fn open_program(work: &Work) -> Result<i32, i32> {
-    let fd = sys::open(work.r1.host.as_ptr(), O_CLOEXEC, 0)? as i32;
+    let path = work.r1.host.as_ptr() as usize;
+    let fd = match sys::open(work.r1.host.as_ptr(), O_CLOEXEC, 0) {
+        // An emulated hard link: execute its data.
+        Err(EACCES) => match crate::links::probe(AT_FDCWD as usize, path, 0) {
+            Some(stub) => crate::links::open_data(stub, O_CLOEXEC, 0)?,
+            None => return Err(EACCES),
+        },
+        result => result?,
+    } as i32;
     let mut stat = Stat::default();
     let usable = sys::fstat(fd, &mut stat).is_ok() && stat.mode & S_IFMT == S_IFREG && stat.mode & 0o111 != 0;
     if !usable {

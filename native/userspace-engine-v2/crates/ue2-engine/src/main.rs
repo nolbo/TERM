@@ -13,6 +13,7 @@ mod calls;
 mod exec;
 mod fs;
 mod launch;
+mod links;
 mod loader;
 mod log;
 mod pool;

@@ -3,7 +3,7 @@
 use ue2_core::abi::*;
 use ue2_core::bpf::{self, Insn};
 use ue2_core::path::Bind;
-use ue2_core::state::{encode_config, CONFIG_MAX, FLAG_DEBUG, MAX_BINDS};
+use ue2_core::state::{encode_config, CONFIG_MAX, FLAG_DEBUG, FLAG_FORCE_LINK_EMULATION, FLAG_LINK_STORE, MAX_BINDS};
 use ue2_core::syscalls::nr;
 
 use crate::exec;
@@ -21,7 +21,7 @@ const ALL_SEALS: usize = 0xf;
 const PR_SET_NO_NEW_PRIVS: usize = 38;
 const SECCOMP_SET_MODE_FILTER: usize = 1;
 
-const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--cwd DIR] [--debug] [--] PROGRAM [ARG]...\n";
+const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--cwd DIR] [--link-store DIR [--emulate-links]] [--debug] [--] PROGRAM [ARG]...\n";
 
 unsafe fn cstr(ptr: usize) -> &'static [u8] {
     let mut len = 0;
@@ -34,6 +34,23 @@ unsafe fn cstr(ptr: usize) -> &'static [u8] {
 fn usage(problem: &[u8]) -> ! {
     crate::log::write(&[Arg::S(b"ue2: "), Arg::S(problem), Arg::S(b"\n"), Arg::S(USAGE)]);
     sys::exit_group(2)
+}
+
+/// Opens the host directory for emulated hard links on `LINK_STORE_FD`,
+/// where every process of the session inherits it.
+fn open_link_store(path: &[u8]) {
+    let mut name = ue2_core::path::PathBuf::new();
+    if name.set(path).is_err() {
+        usage(b"--link-store path is too long");
+    }
+    let opened = sys::open(name.as_ptr(), O_PATH | O_DIRECTORY | O_CLOEXEC, 0).and_then(|fd| {
+        let moved = sys::dup3(fd as i32, LINK_STORE_FD);
+        sys::close(fd as i32);
+        moved
+    });
+    if let Err(errno) = opened {
+        fatal(&[Arg::S(b"cannot open the link store "), Arg::S(path), Arg::S(b": errno "), Arg::D(errno as i64)]);
+    }
 }
 
 /// Stores the configuration in a sealed memory file on `CONFIG_FD`.
@@ -97,6 +114,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let arg = |index: usize| -> &'static [u8] { cstr(*stack.argv.add(index)) };
     let mut root: &[u8] = b"";
     let mut cwd: &[u8] = b"/";
+    let mut link_store: &[u8] = b"";
     let mut flags = 0;
     let mut binds = [Bind { guest: b"", host: b"" }; MAX_BINDS];
     let mut nbinds = 0;
@@ -125,6 +143,8 @@ pub unsafe fn run(stack: &Stack) -> ! {
                 nbinds += 1;
             }
             b"--debug" => flags |= FLAG_DEBUG,
+            b"--link-store" => link_store = value(),
+            b"--emulate-links" => flags |= FLAG_FORCE_LINK_EMULATION,
             b"--" => {
                 index += 1;
                 break;
@@ -141,6 +161,12 @@ pub unsafe fn run(stack: &Stack) -> ! {
         usage(b"no program given");
     }
 
+    if !link_store.is_empty() {
+        open_link_store(link_store);
+        flags |= FLAG_LINK_STORE;
+    } else if flags & FLAG_FORCE_LINK_EMULATION != 0 {
+        usage(b"--emulate-links needs --link-store");
+    }
     publish_config(flags, root, &binds[..nbinds]);
     state::load_config();
     crate::shared::create();

@@ -12,6 +12,7 @@ use ue2_core::syscalls::nr;
 
 use crate::exec::{self, Tail};
 use crate::fs::{self, resolve_buffered, resolve_user, HostFs, Loc};
+use crate::links;
 use crate::log::{debug, Arg};
 use crate::pool::{self, Work};
 use crate::shared;
@@ -85,6 +86,7 @@ const S_IFMT: u32 = 0o170000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFLNK: u32 = 0o120000;
 const STATX_TYPE: usize = 1;
+const RENAME_EXCHANGE: usize = 2;
 
 impl Call<'_> {
     fn forward(&self) -> Res {
@@ -146,9 +148,13 @@ impl Call<'_> {
 
     /// Type bits of a directory entry, without following a link.
     unsafe fn kind(&mut self, dirfd: usize, path: usize) -> Result<u32, i32> {
+        Ok(self.lstat(dirfd, path)?.mode & S_IFMT)
+    }
+
+    unsafe fn lstat(&mut self, dirfd: usize, path: usize) -> Result<Stat, i32> {
         let mut stat = Stat::default();
         sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, AT_SYMLINK_NOFOLLOW)?;
-        Ok(stat.mode & S_IFMT)
+        Ok(stat)
     }
 }
 
@@ -192,14 +198,32 @@ unsafe fn open(c: &mut Call) -> Res {
     };
     match sys::interruptible(nr::OPENAT, [dirfd, path, flags as usize, c.a[3], 0, 0]) {
         Err(EACCES) => open_as_root(dirfd, path, flags, c.a[3]),
+        Ok(fd) if flags & O_PATH != 0 && links::enabled() => path_handle(fd, flags, c.a[3]),
         result => result,
     }
+}
+
+/// A path descriptor opens whatever it names, an emulated hard link's stub
+/// included; give the guest one on the data instead.
+fn path_handle(fd: usize, flags: u64, mode: usize) -> Res {
+    let mut stat = Stat::default();
+    if sys::fstat(fd as i32, &mut stat).is_ok() {
+        if let Some(stub) = links::stub_of(&stat) {
+            sys::close(fd as i32);
+            return links::open_data(stub, flags, mode);
+        }
+    }
+    Ok(fd)
 }
 
 /// Opens a file the guest may open as root although its permission bits
 /// keep out its Android owner: owner access is granted for the moment of
 /// the open and the bits are put back. Only for files the session owns.
 unsafe fn open_as_root(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+    // An emulated hard link refuses every open; its data is elsewhere.
+    if let Some(stub) = links::probe(dirfd, path, 0) {
+        return links::open_data(stub, flags, mode);
+    }
     if !state::with(|state| state.creds.capable(CAP_DAC_OVERRIDE)) {
         return Err(EACCES);
     }
@@ -238,6 +262,7 @@ unsafe fn stat_at(c: &mut Call) -> Res {
             sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], flags | AT_SYMLINK_NOFOLLOW)?;
             let mode = user::read::<u32>(c.a[2] + 16)?;
             if !follow || mode & S_IFMT != S_IFLNK {
+                links::fix_stat(c.a[2])?;
                 fix_owner(c.a[2] + STAT_UID);
                 return Ok(0);
             }
@@ -247,6 +272,7 @@ unsafe fn stat_at(c: &mut Call) -> Res {
         }
     };
     sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], c.a[3])?;
+    links::fix_stat(c.a[2])?;
     fix_owner(c.a[2] + STAT_UID);
     Ok(0)
 }
@@ -258,9 +284,10 @@ unsafe fn statx(c: &mut Call) -> Res {
         Where::Full(dirfd, path) => (dirfd, path),
         Where::Fast(dirfd, path) => {
             // The file type is needed to recognise a link.
-            sys!(nr::STATX, dirfd, path, flags | AT_SYMLINK_NOFOLLOW, c.a[3] | STATX_TYPE, c.a[4])?;
+            sys!(nr::STATX, dirfd, path, flags | AT_SYMLINK_NOFOLLOW, c.a[3] | STATX_TYPE | links::statx_mask(), c.a[4])?;
             let mode = user::read::<u16>(c.a[4] + 28)? as u32;
             if !follow || mode & S_IFMT != S_IFLNK {
+                links::fix_statx(c.a[4], c.a[2], c.a[3])?;
                 fix_owner(c.a[4] + STATX_UID);
                 return Ok(0);
             }
@@ -269,7 +296,8 @@ unsafe fn statx(c: &mut Call) -> Res {
             }
         }
     };
-    sys!(nr::STATX, dirfd, path, c.a[2], c.a[3], c.a[4])?;
+    sys!(nr::STATX, dirfd, path, c.a[2], c.a[3] | links::statx_mask(), c.a[4])?;
+    links::fix_statx(c.a[4], c.a[2], c.a[3])?;
     fix_owner(c.a[4] + STATX_UID);
     Ok(0)
 }
@@ -283,7 +311,7 @@ unsafe fn fstat(c: &mut Call) -> Res {
 /// `access` for root: read and write are granted, execute only when some
 /// execute bit is set or the file is a directory.
 unsafe fn access_as_root(result: Res, dirfd: usize, path: usize, mode: usize, flags: u64) -> Res {
-    if result != Err(EACCES) || !state::with(|state| state.creds.capable(CAP_DAC_OVERRIDE)) {
+    if result != Err(EACCES) {
         return result;
     }
     let mut stat = Stat::default();
@@ -291,6 +319,17 @@ unsafe fn access_as_root(result: Res, dirfd: usize, path: usize, mode: usize, fl
     if sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, follow | (flags & AT_EMPTY_PATH)).is_err()
         || stat.uid != session().real_uid
     {
+        return result;
+    }
+    let root = state::with(|state| state.creds.capable(CAP_DAC_OVERRIDE));
+    if let Some(stub) = links::stub_of(&stat) {
+        // An emulated hard link: the answer is the data's.
+        let (store, data) = links::data_at(stub);
+        let shown = sys!(nr::FACCESSAT, store, data.ptr(), mode);
+        if shown != Err(EACCES) || !root || sys!(nr::NEWFSTATAT, store, data.ptr(), &mut stat as *mut Stat, 0).is_err() {
+            return shown;
+        }
+    } else if !root {
         return result;
     }
     if mode & 1 != 0 && stat.mode & S_IFMT != S_IFDIR && stat.mode & 0o111 == 0 {
@@ -382,13 +421,17 @@ unsafe fn readlink_handle(c: &mut Call, size: usize) -> Res {
 unsafe fn unlink(c: &mut Call) -> Res {
     let (dirfd, path) = c.at(0, 1, false, false)?;
     let removes_directory = c.a[2] as u64 & AT_REMOVEDIR != 0;
-    let removes_link = !removes_directory && c.kind(dirfd, path) == Ok(S_IFLNK);
+    let removed = if removes_directory { None } else { c.lstat(dirfd, path).ok() };
     let result = sys!(nr::UNLINKAT, dirfd, path, c.a[2]);
     if result.is_ok() {
         if removes_directory {
             shared::directory_removed();
-        } else if removes_link {
-            shared::link_changed();
+        } else if let Some(removed) = removed {
+            if removed.mode & S_IFMT == S_IFLNK {
+                shared::link_changed();
+            } else if let Some(stub) = links::stub_of(&removed) {
+                links::release(stub);
+            }
         }
     }
     result
@@ -399,12 +442,20 @@ unsafe fn rename(c: &mut Call) -> Res {
     let (new_dirfd, new) = c.at2(2, 3)?;
     // What moves, and what it replaces, decides which cached paths the
     // rename can affect in this process or any other.
-    let (moved, replaced) = (c.kind(old_dirfd, old), c.kind(new_dirfd, new));
+    let moved = c.kind(old_dirfd, old);
+    let replaced_stat = c.lstat(new_dirfd, new);
+    let replaced = replaced_stat.map(|stat| stat.mode & S_IFMT);
+    let exchange = c.nr == nr::RENAMEAT2 && c.a[4] & RENAME_EXCHANGE != 0;
     let result = if c.nr == nr::RENAMEAT {
         sys!(nr::RENAMEAT, old_dirfd, old, new_dirfd, new)
     } else {
         sys!(nr::RENAMEAT2, old_dirfd, old, new_dirfd, new, c.a[4])
     };
+    if result.is_ok() && !exchange {
+        if let Some(stub) = replaced_stat.ok().and_then(|stat| links::stub_of(&stat)) {
+            links::release(stub);
+        }
+    }
     if result.is_ok() {
         if moved == Ok(S_IFDIR) || replaced == Ok(S_IFDIR) {
             shared::directory_renamed();
@@ -420,7 +471,12 @@ unsafe fn link(c: &mut Call) -> Res {
     let flags = c.a[4] as u64;
     let (old_dirfd, old) = c.at(0, 1, flags & AT_SYMLINK_FOLLOW != 0, flags & AT_EMPTY_PATH != 0)?;
     let (new_dirfd, new) = c.at2(2, 3)?;
-    sys!(nr::LINKAT, old_dirfd, old, new_dirfd, new, c.a[4])
+    let host = || sys!(nr::LINKAT, old_dirfd, old, new_dirfd, new, c.a[4]);
+    if c.len == 0 && flags & AT_EMPTY_PATH != 0 {
+        // A descriptor has no name the emulation could move.
+        return host();
+    }
+    links::link((old_dirfd, old), (new_dirfd, new), host)
 }
 
 unsafe fn chown_at(c: &mut Call) -> Res {
@@ -949,15 +1005,31 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::FCHMODAT => {
             let (dirfd, path) = c.at(0, 1, true, false)?;
+            let data;
+            let (dirfd, path) = match links::probe(dirfd, path, 0) {
+                Some(stub) => {
+                    data = links::data_at(stub);
+                    (data.0, data.1.ptr())
+                }
+                None => (dirfd, path),
+            };
             let result = as_root(sys!(nr::FCHMODAT, dirfd, path, a[2]), CAP_FOWNER);
             keep_directory_open(result, a[2], || stat_mode(dirfd, path, 0), |mode| sys!(nr::FCHMODAT, dirfd, path, mode))
         }
         nr::FCHMODAT2 => {
             let flags = a[3] as u64;
             let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
-            let result = as_root(sys!(nr::FCHMODAT2, dirfd, path, a[2], a[3]), CAP_FOWNER);
+            let data;
+            let (dirfd, path, flags) = match links::probe(dirfd, path, flags) {
+                Some(stub) => {
+                    data = links::data_at(stub);
+                    (data.0, data.1.ptr(), 0)
+                }
+                None => (dirfd, path, flags),
+            };
+            let result = as_root(sys!(nr::FCHMODAT2, dirfd, path, a[2], flags), CAP_FOWNER);
             let stat_flags = flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH);
-            keep_directory_open(result, a[2], || stat_mode(dirfd, path, stat_flags), |mode| sys!(nr::FCHMODAT2, dirfd, path, mode, a[3]))
+            keep_directory_open(result, a[2], || stat_mode(dirfd, path, stat_flags), |mode| sys!(nr::FCHMODAT2, dirfd, path, mode, flags))
         }
         nr::FCHOWNAT => chown_at(c),
         nr::FCHOWN => {
@@ -971,10 +1043,24 @@ unsafe fn simple(c: &mut Call) -> Res {
             }
             let flags = a[3] as u64;
             let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
-            as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], a[3]), CAP_FOWNER)
+            let data;
+            let (dirfd, path, flags) = match links::probe(dirfd, path, flags) {
+                Some(stub) => {
+                    data = links::data_at(stub);
+                    (data.0, data.1.ptr(), 0)
+                }
+                None => (dirfd, path, flags),
+            };
+            as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], flags), CAP_FOWNER)
         }
         nr::TRUNCATE | nr::STATFS => {
             let path = c.path(0, true)?;
+            if c.nr == nr::TRUNCATE {
+                if let Some(stub) = links::probe(AT_FDCWD as usize, path, 0) {
+                    let (store, data) = links::data_at(stub);
+                    return sys!(nr::TRUNCATE, crate::links::absolute(store, &data, &mut c.work.bufs.tmp)?, a[1]);
+                }
+            }
             sys!(c.nr, path, a[1])
         }
         nr::CHDIR => {

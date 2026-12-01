@@ -16,6 +16,11 @@ const CONFIG_HEADER: usize = 16;
 
 /// Prints engine diagnostics on standard error.
 pub const FLAG_DEBUG: u32 = 1;
+/// The session has a link store on `LINK_STORE_FD`: hard links the host
+/// refuses are emulated there.
+pub const FLAG_LINK_STORE: u32 = 2;
+/// Emulate every hard link, even where the host allows them (for tests).
+pub const FLAG_FORCE_LINK_EMULATION: u32 = 4;
 
 fn put<'a>(out: &'a mut [u8], at: &mut usize, bytes: &[u8]) -> Result<(), i32> {
     let end = at.checked_add(bytes.len() + 1).ok_or(E2BIG)?;

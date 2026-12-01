@@ -46,6 +46,9 @@ pub const INTERP_FD: i32 = LOADER_FD + 4;
 pub const NEXT_EXE_FD: i32 = LOADER_FD + 5;
 /// One shared page of session-wide counters (see the engine's `shared`).
 pub const SHARED_FD: i32 = LOADER_FD + 6;
+/// The directory holding the data of emulated hard links, when the session
+/// has one (see `links`).
+pub const LINK_STORE_FD: i32 = LOADER_FD + 7;
 
 /// Descriptors of cached guest directories occupy the end of the island.
 pub const DIR_CACHE_SLOTS: usize = 32;

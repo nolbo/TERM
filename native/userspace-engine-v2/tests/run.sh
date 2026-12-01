@@ -66,6 +66,13 @@ ln -sfn /t/suite "$root/links/suite"
 guest() { # program args...
     timeout 60 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --bind /sys:/sys -- "$@"
 }
+# Every hard link emulated, as on devices that refuse them.
+mkdir -p "$work/links"
+guest_linked() { # program args...
+    UE2_EMULATED_LINKS=1 timeout 60 "$engine" --rootfs "$root" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --bind /sys:/sys \
+        --link-store "$work/links" --emulate-links -- "$@"
+}
+linked_groups=" files exec hardlinks names budget "
 have_oracle=0
 oracle() {
     timeout 60 bwrap --bind "$root" / --ro-bind /usr /usr --proc /proc --dev /dev --uid 0 --gid 0 --cap-add ALL --chdir / "$@"
@@ -75,7 +82,7 @@ if command -v bwrap >/dev/null && oracle /t/suite exit 0 2>/dev/null; then have_
 
 # Groups that assert engine properties have no meaning under the oracle.
 engine_only=" identity descriptors vestibule budget "
-all_groups="paths files procfs identity descriptors processes exec signals interrupts sockets memory names vestibule budget"
+all_groups="paths files procfs identity descriptors processes exec signals interrupts sockets memory names hardlinks vestibule budget"
 groups=${*:-$all_groups}
 
 say "== suite"
@@ -102,7 +109,13 @@ for group in $groups; do
     run_group "dynamic  $group" guest /t/suite "$group"
     # The static binary execs itself, so its scripts must name it too.
     run_group "static   $group" guest /t/suite-static "$group"
+    if [[ $linked_groups == *" $group "* ]]; then
+        run_group "linked   $group" guest_linked /t/suite "$group"
+    fi
 done
+leftover=$(find "$work/links" -mindepth 1 | wc -l)
+total=$((total + 1))
+if [ "$leftover" = 0 ]; then say "ok    link store empty after the suite"; else failures=$((failures + 1)); say "FAIL  link store keeps $leftover entries"; fi
 
 total=$((total + 1))
 raw_output=$(guest /t/raw 2>&1)
