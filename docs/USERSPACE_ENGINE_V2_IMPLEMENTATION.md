@@ -139,6 +139,12 @@ Android 15 redroid, shell UID, `/data/local/tmp`. PRoot는 제품의
   trap 비용이 그대로 드러나기 때문이다.
 - **fork**의 추가 비용(약 60 µs)은 engine stack·trap frame·엔진 데이터 page의
   copy-on-write fault(반복당 약 10회 추가)에서 온다.
+- **exec**의 추가 비용(vfork+exec+wait 반복당 CPU 334 → 569 µs)도 page fault가
+  함께 늘어난다(반복당 20.6 → 47.6회). 새 image마다 엔진의 재배치된 데이터 page,
+  작업 버퍼, engine stack을 처음 만지기 때문이다. 재배치 없는 배치와 작업 버퍼
+  압축이 줄일 수 있는 후보이며 아직 원인별로 나눠 재지 않았다.
+
+기기 비교는 `tests/device-bundle.sh`가 만드는 묶음으로 재현한다(§4.1의 PRoot 설정 포함).
 
 ### 4.3 메모리
 
