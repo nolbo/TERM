@@ -226,8 +226,11 @@ enforcing-device gate (P0) has not passed, so ue2 is for local and flagged build
   which waits for every descendant as PRoot does. Closing a session sends SIGHUP and
   SIGTERM, which the supervisor forwards to its children (it takes signals
   synchronously, so signals sent back to back are all forwarded), waits up to 2 s, then
-  sends SIGKILL. A SIGKILL to the supervisor reaches only its main child, not adopted
-  daemons.
+  kills every remaining descendant of the supervisor (it is a subreaper, so `nohup`
+  daemons are among them) and the supervisor itself, as PRoot's exit-kill ends every
+  tracee. A supervised session starts with every signal at its default action and none
+  blocked, although the app process ignores SIGHUP; background jobs therefore hang up
+  as in a terminal on Linux.
 - **Storage.** ue2 opens only `native-hardlinks-1` rootfs storage. Installation fails
   with an explicit message on devices that refuse hard links, checked before the
   download and again on the extracted rootfs. `EMULATED` and

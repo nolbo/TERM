@@ -8,9 +8,10 @@
 기기에서 측정한 실제 작업에서 가속 PRoot보다 빠르고 CPU·메모리를 덜 쓴다(§4).
 hardlink가 거부되는 저장소용 에뮬레이션과 소유권·mode·장치 노드 저장(M3)도 있다. 제품
 연결에 필요한 엔진 쪽 기능(공유 폴더, 세션 감독, mount point 생성, APK payload 도구)은
-갖췄다. 제품 Kotlin/Gradle 연결(M5 1단계)은 Environment별 opt-in으로 들어갔다(§9). 남은 것은
-enforcing 실기기 확인(P0), 기기에서의 제품 경로 검증, link store의 제품 연결, 코드 연결(P 경로,
-추가 성능)이다. 제품의 기본 엔진은 PRoot 그대로다.
+갖췄다. 제품 Kotlin/Gradle 연결(M5 1단계)은 Environment별 opt-in으로 들어갔고, redroid에서
+플래그 APK의 실제 앱 화면으로 Debian 설치·세션·패키지 설치·종료까지 확인했다(§9.1). 남은 것은
+enforcing 실기기 확인(P0), link store의 제품 연결, 코드 연결(P 경로, 추가 성능)이다. 제품의
+기본 엔진은 PRoot 그대로다.
 
 ## 1. 코드와 실행
 
@@ -247,14 +248,18 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I23 | 공유 폴더 판정은 host 경로 접두사로, 메타데이터를 바꾸는 호출과 link에서만 한다 | 읽기 경로 비용 0. 공유 폴더에 기록을 남기면 다른 앱·Environment가 이상한 mode를 본다 |
 | I24 | `--supervise`의 자식 검색은 `children` 목록, 없으면 `/proc/*/stat` 부모 필드 | `CONFIG_PROC_CHILDREN`이 없는 커널이 있다 |
 | I25 | launcher는 `--rootfs`와 모든 bind 원본을 O_PATH로 열어 커널이 붙이는 이름(`/proc/self/fd` link)으로 바꾼 뒤 설정에 기록한다 | 엔진은 커널이 돌려주는 경로(getcwd, procfs link)를 접두사로 게스트 경로에 되돌린다. Android 앱의 data isolation에서는 `/data/user/0/<app>`이 `/data/data/<app>` mount로 보이므로, 제품 경로의 첫 설치에서 dpkg(systemd 설정)가 getcwd·`/etc/machine-id` 실패로 멈췄다(redroid 앱 실행에서 발견) |
+| I26 | supervised 세션(`--supervise`/`--kill-on-exit`)은 모든 신호를 기본 동작·차단 없음으로 시작하고, 앱은 유예 뒤 supervisor의 자손 전체를 죽인 다음 supervisor를 죽인다 | Android 앱은 SIGHUP을 무시하고 일부 신호를 막아 두며 guest가 이를 물려받아 hangup이 배경 작업에 닿지 않았다. PRoot는 tracer가 죽으면 모든 tracee가 끝나 이 차이가 드러나지 않았다(redroid 앱 실행에서 발견) |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
 
 - **P0 미수행.** enforcing SELinux, zygote 상속 필터, 앱 UID, 16 KiB page, 실제 휴대폰에서
   확인한 것이 없다. 상속 필터가 엔진 호출을 막으면 그 호출은 `ENOSYS`가 된다(재귀 방지).
-- **제품 연결은 opt-in이고 기기에서 검증하지 않았다.** `engine = "ue2"`로 만든 Environment만
-  ue2로 실행한다(§9). 기본 APK와 기존 Environment는 PRoot 그대로다.
+- **제품 연결은 opt-in이다.** `engine = "ue2"`로 만든 Environment만 ue2로 실행한다(§9). 기본
+  APK와 기존 Environment는 PRoot 그대로다. 기기 검증은 redroid(SELinux 비활성)에서만 했다.
+- **`ps`의 기본 선택이 비어 보인다.** `/proc/<pid>/status`의 Uid는 실제 앱 UID인데 guest는 자신을
+  root로 보므로, euid로 거르는 `ps`·`ps -u root`는 아무것도 보이지 않는다(`ps -e`, `ps -t`는 정상).
+  같은 rootfs에서 제품 PRoot도 같은 값(실제 UID)을 보여 PRoot와 같은 동작이다.
 - **에뮬레이션된 hardlink의 fd에서 `fstat` nlink는 1로 보인다.** stat/lstat/statx는 정확하다.
   getdents의 `d_ino`는 stub의 inode다.
 - **비root guest의 권한 검사는 실제 Android 소유자 기준이다.** 기록된 소유자·mode는 stat에
@@ -269,9 +274,9 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 ## 7. 다음 단계
 
-1. 제품 연결 나머지(M5 2단계): redroid·실기기에서 플래그 APK로 설치·세션·종료 검증, 구 앱이
-   열지 않게 하는 별도 저장 표지와 형식 버전, 설치 경로의 hardlink stub 작성과 link store,
-   백업 레코드. 1단계 연결은 §9.
+1. 제품 연결 나머지(M5 2단계): 실기기에서 플래그 APK 검증(P0와 함께), 구 앱이 열지 않게 하는
+   별도 저장 표지와 형식 버전, 설치 경로의 hardlink stub 작성과 link store, 백업 레코드, 기본
+   Environment(legacy 저장소)의 ue2 선택. 1단계 연결은 §9.
 2. P0 probe APK. enforcing 실기기가 필요하다.
 3. P 경로(코드 연결): trap 1.3 µs 제거. FP 상태 처리 결정(I12)이 선행한다.
 
@@ -320,7 +325,23 @@ python3 tools/rootless/prepare-engine-v2.py --verify-apk android-app/build/outpu
 
 검증: `:android-runtime:testDebugUnitTest`를 속성 없이·있게 각각 통과했다(`RootlessUe2LaunchSpecTest`,
 `EnvironmentEngineTest`, ue2 설치 명령, 허용 목록, 진단 JSON 포함). `:android-app:assembleDebug`도
-두 구성 모두 성공했고, 플래그 APK의 `libue2.so` SHA-256이 pin과 같다. 기기 검증은 하지 않았다.
+두 구성 모두 성공했고, 플래그 APK의 `libue2.so` SHA-256이 pin과 같다.
+
+### 9.1 redroid 앱 검증
+
+Android 15 redroid(SELinux 비활성, 호스트 커널 공유)에 플래그 APK를 별도 패키지
+(`dev.terminal.app.debug.ue2probe`, 저장소 밖 Gradle init script로 applicationId만 바꿈)로 설치하고
+실제 앱 화면을 adb 입력으로 조작했다.
+
+| 단계 | 결과 |
+| --- | --- |
+| 설치 | `nativeLibraryDir/libue2.so`가 pin과 같은 SHA-256이고 실행된다(`--version`) |
+| Environment 생성 | 프로필 편집의 "새 실행 환경"(Userspace Linux, Debian)이 registry에 `"engine":"ue2"`로 기록됨. 기본 `env-Debian` 등은 legacy 저장소라 PRoot |
+| 설치 | 앱이 `libue2.so --kill-on-exit --rootfs … -- /usr/bin/env -i …`로 설치 단계를 실행. 첫 시도는 dpkg의 systemd 설정에서 실패(getcwd, `/etc/machine-id`) → I25로 수정 후 재시도에서 설치 완료 |
+| 세션 | `libue2.so … --cwd /root --supervise -- /usr/bin/env -i … /bin/bash -l`, 프롬프트 `root@localhost:~#`. 터미널 입력으로 실행한 점검: `id -u` 0, `/proc/self/exe`·cwd가 guest 경로, Debian 13.8, hardlink 수 2, `useradd`·`chown alice` 유지, `apt-get install cowsay` 후 실행, python3 |
+| 종료 | 처음에는 배경 작업(`sleep &`, `nohup sleep &`)이 init에 입양되어 남았다. 원인은 앱 프로세스가 SIGHUP을 무시하고 일부 신호를 막아 둔 상태를 guest가 물려받은 것. 세션 시작 시 신호 상태 초기화(엔진)와 유예 뒤 세션 트리 전체 종료(`Ue2SessionTree`)로 고쳤고, 재확인에서 일반 배경 작업은 hangup으로, `nohup` 작업은 유예 뒤 종료되어 약 2.1초 뒤 세션 프로세스가 하나도 남지 않았다 |
+
+redroid는 enforcing SELinux도, zygote의 seccomp 필터도 없으므로 P0를 대신하지 않는다.
 
 남은 제한:
 
@@ -332,6 +353,6 @@ python3 tools/rootless/prepare-engine-v2.py --verify-apk android-app/build/outpu
   SIGHUP과 SIGTERM을 먼저 보낸다(대화형 bash는 SIGTERM을 무시하고 SIGHUP으로 끝난다).
   supervisor는 신호를 막아 둔 채 `rt_sigtimedwait`로 하나씩 받으므로 연달아 보낸 신호도 모두
   전달된다(`tests/run.sh`의 연속 신호 검사).
-  `--supervise`는 모든 자손을 기다리므로 `nohup` daemon이 남은 세션은 2초 뒤 SIGKILL로 끝나고,
-  그 daemon은 남는다. 이 동작은 기기에서 확인하지 않았다.
+  `--supervise`는 모든 자손을 기다리므로 `nohup` daemon이 남은 세션은 2초 뒤 끝나며, 그때
+  supervisor의 자손 전체를 죽인 뒤 supervisor를 죽인다(PRoot의 exit-kill과 같은 결과, §9.1).
 - **CI.** CI는 ue2 payload를 만들거나 넣지 않는다.
