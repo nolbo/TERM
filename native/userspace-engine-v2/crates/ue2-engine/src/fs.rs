@@ -1,13 +1,16 @@
 //! Guest path resolution against the real host file system.
 
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use ue2_core::abi::*;
+use ue2_core::dircache::{self, DirCache, HAS_BINDS, VIA_LINK};
 use ue2_core::errno::{EBADF, EINVAL, ENOENT};
 use ue2_core::path::{self, Host, Link, PathBuf, Resolved, PATH_MAX};
 use ue2_core::procfs::{self, Magic};
 use ue2_core::syscalls::nr;
 
 use crate::pool::Bufs;
-use crate::state::{ns, session};
+use crate::shared;
+use crate::state::{ns, session, Global};
 use crate::sys::{self, sys};
 use crate::user;
 
@@ -140,4 +143,183 @@ pub unsafe fn resolve_user(
         return if allow_empty { Ok(Loc::Raw) } else { Err(ENOENT) };
     }
     resolve_buffered(bufs, out, dirfd, len, follow)
+}
+
+// --- the fast path ---------------------------------------------------------
+//
+// Most calls name a file in a directory the process has used before. For
+// those the engine does not walk the path at all: it hands the kernel the
+// cached directory descriptor and the final name. The final component is
+// then the caller's concern: a call that must follow links asks without
+// following first and falls back to full resolution only when it meets one.
+
+static CACHE: Global<DirCache> = Global::new(DirCache::new());
+static CACHE_LOCK: AtomicBool = AtomicBool::new(false);
+
+fn with_cache<R>(f: impl FnOnce(&mut DirCache) -> R) -> R {
+    while CACHE_LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        core::hint::spin_loop();
+    }
+    // SAFETY: the lock gives exclusive access; the engine is not re-entered
+    // while it is held because asynchronous signals are blocked.
+    let result = f(unsafe { &mut *CACHE.get() });
+    CACHE_LOCK.store(false, Ordering::Release);
+    result
+}
+
+/// What is known about the current directory for single-name lookups, in
+/// the low two bits of `CWD`. The remaining bits count changes of
+/// directory, so that a classification computed before a change can never
+/// be stored after it.
+const CWD_UNKNOWN: u32 = 0;
+/// Names in it can be handed to the kernel as they are.
+const CWD_PLAIN: u32 = 1;
+/// It has bind entries or lies in procfs: every name needs resolution.
+const CWD_SPECIAL: u32 = 2;
+const CWD_STATE: u32 = 3;
+static CWD: AtomicU32 = AtomicU32::new(CWD_UNKNOWN);
+
+/// Must be called whenever the current directory may have changed.
+pub fn cwd_changed() {
+    let _ = CWD.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| Some((value | CWD_STATE).wrapping_add(1)));
+}
+
+fn in_procfs(guest: &[u8]) -> bool {
+    guest == b"/proc" || guest.starts_with(b"/proc/")
+}
+
+/// Whether some bind sits directly below the canonical guest directory.
+fn has_bind_below(dir: &[u8]) -> bool {
+    ns().binds.iter().any(|bind| dircache::split_plain(bind.guest).is_some_and(|(parent, _)| parent == dir))
+}
+
+fn is_bind(dir: &[u8], name: &[u8]) -> bool {
+    ns().binds.iter().any(|bind| dircache::split_plain(bind.guest) == Some((dir, name)))
+}
+
+/// Whether names in the directory with host path `host` may bypass
+/// resolution: it must have a guest name, no binds below it, and not be
+/// procfs, whose links name host paths.
+fn is_plain_directory(host: &[u8], tmp: &mut PathBuf) -> bool {
+    !host.is_empty()
+        && host[0] == b'/'
+        && ns().to_guest(host, tmp) == Ok(true)
+        && !in_procfs(tmp.as_bytes())
+        && !has_bind_below(tmp.as_bytes())
+}
+
+/// Caches the directory part of a plain absolute path and returns its
+/// descriptor, or `None` when the directory cannot be cached.
+fn cache_directory(bufs: &mut Bufs, out: &mut Resolved, dir_len: usize) -> Option<i32> {
+    let Bufs { scratch, upath, tmp, .. } = bufs;
+    let dir = &upath[..dir_len];
+    let epoch = shared::epoch();
+    let mut host = HostFs { tmp };
+    path::resolve(&ns(), &mut host, b"/", dir, true, scratch, out).ok()?;
+    let canonical = out.guest.as_bytes();
+    if in_procfs(canonical) {
+        return None;
+    }
+    let mut flags = if canonical == dir { 0 } else { VIA_LINK };
+    if has_bind_below(canonical) {
+        // The bind check compares against the key, so the key must be the
+        // canonical name itself rather than a path through a link.
+        if flags & VIA_LINK != 0 {
+            return None;
+        }
+        flags |= HAS_BINDS;
+    }
+    // Fails for anything that is not a real directory, including the
+    // unexamined remainder of a path that could not be resolved.
+    let fd = sys::open(out.host.as_ptr(), O_PATH | O_DIRECTORY | O_NOFOLLOW, 0).ok()? as i32;
+    let slot = with_cache(|cache| {
+        if shared::epoch() != epoch {
+            return None;
+        }
+        let slot = cache.reserve(epoch);
+        let target = DIR_CACHE_FIRST_FD + slot as i32;
+        sys::dup3(fd, target).ok()?;
+        cache.commit(epoch, slot, dir, flags);
+        Some(target)
+    });
+    sys::close(fd);
+    slot
+}
+
+/// A path placed without resolution.
+pub struct Fast {
+    pub dirfd: usize,
+    /// Pointer to the final name inside the guest's own string.
+    pub name: usize,
+    /// Cache slot whose directory has not been seen alive since the last
+    /// removal in the session. A "no such file" result through it must be
+    /// checked with [`settle`].
+    pub unconfirmed: Option<usize>,
+}
+
+/// Decides what a result obtained through an unconfirmed cache slot is
+/// worth. Returns true when the directory in the slot turned out to be
+/// dead, in which case the entry is gone and the call must be repeated.
+pub fn settle(slot: usize, missing: bool) -> bool {
+    let removals = shared::epoch().removals;
+    if missing {
+        // A removed directory has no links left; a live one always has.
+        let mut stat = sys::Stat::default();
+        if sys::fstat(DIR_CACHE_FIRST_FD + slot as i32, &mut stat).is_err() || stat.nlink == 0 {
+            with_cache(|cache| cache.forget(slot));
+            return true;
+        }
+    }
+    with_cache(|cache| cache.confirm(slot, removals));
+    false
+}
+
+/// Tries to place the path in `bufs.upath[..len]` without resolving it.
+///
+/// The final component has not been examined: it may be a symbolic link or
+/// missing.
+pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: usize) -> Option<Fast> {
+    let path = &bufs.upath[..len];
+    if path[0] == b'/' {
+        let (dir, name) = dircache::split_plain(path)?;
+        let (dir_len, name_at) = (dir.len(), ptr + len - name.len());
+        let hit = with_cache(|cache| cache.lookup(shared::epoch(), dir));
+        let (fd, unconfirmed) = match hit {
+            Some(hit) => {
+                if hit.flags & HAS_BINDS != 0 && is_bind(dir, name) {
+                    return None;
+                }
+                (DIR_CACHE_FIRST_FD + hit.slot as i32, (!hit.alive).then_some(hit.slot))
+            }
+            None => {
+                let fd = cache_directory(bufs, out, dir_len)?;
+                let (dir, name) = dircache::split_plain(&bufs.upath[..len])?;
+                if is_bind(dir, name) {
+                    return None;
+                }
+                (fd, None)
+            }
+        };
+        return Some(Fast { dirfd: fd as usize, name: name_at, unconfirmed });
+    }
+    if !dircache::is_plain_name(path) {
+        return None;
+    }
+    if dirfd == AT_FDCWD {
+        let seen = CWD.load(Ordering::Acquire);
+        let mut state = seen & CWD_STATE;
+        if state == CWD_UNKNOWN {
+            let host_len = sys!(nr::GETCWD, bufs.buf.as_mut_ptr(), PATH_MAX).map_or(0, |len| len.saturating_sub(1));
+            state = if is_plain_directory(&bufs.buf[..host_len], &mut bufs.tmp) { CWD_PLAIN } else { CWD_SPECIAL };
+            // Fails, harmlessly, if the directory changed in the meantime.
+            let _ = CWD.compare_exchange(seen, seen | state, Ordering::AcqRel, Ordering::Acquire);
+        }
+        return (state == CWD_PLAIN).then_some(Fast { dirfd: dirfd as usize, name: ptr, unconfirmed: None });
+    }
+    // Nothing is remembered about an arbitrary descriptor, so ask where it
+    // points. This costs one call but still spares the walk.
+    bufs.tmp.set(b"/proc/self/fd/").ok()?;
+    push_decimal(&mut bufs.tmp, dirfd as u32 as u64).ok()?;
+    let host_len = sys::readlink(bufs.tmp.as_ptr(), &mut bufs.buf[..PATH_MAX - 1]).ok()?;
+    is_plain_directory(&bufs.buf[..host_len], &mut bufs.tmp).then_some(Fast { dirfd: dirfd as u32 as usize, name: ptr, unconfirmed: None })
 }

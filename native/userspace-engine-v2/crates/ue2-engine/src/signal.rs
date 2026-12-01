@@ -16,6 +16,9 @@ use crate::pool;
 use crate::state;
 use crate::sys::{self, sys, SigAction, SA_ONSTACK, SA_SIGINFO};
 
+/// Guest system calls that arrived through SIGSYS in this process.
+pub static TRAPS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 const SYS_SECCOMP: i32 = 1;
 const SIG_DFL: usize = 0;
 const SIG_IGN: usize = 1;
@@ -175,6 +178,7 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
         foreign(*(info as *const i32), info, uc);
         return 0;
     }
+    TRAPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let mut call = Call {
         nr: uc.reg(8) as u32,
         a: [uc.reg(0), uc.reg(1), uc.reg(2), uc.reg(3), uc.reg(4), uc.reg(5)],
@@ -182,6 +186,8 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
         info,
         top,
         work: pool::work_of(top),
+        len: 0,
+        unconfirmed: [None, None],
     };
     match calls::handle(&mut call) {
         Outcome::Return(value) => {

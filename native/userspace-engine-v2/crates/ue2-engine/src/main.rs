@@ -17,6 +17,7 @@ mod loader;
 mod log;
 mod pool;
 mod reloc;
+mod shared;
 mod signal;
 mod state;
 mod sys;

@@ -109,7 +109,7 @@ syscall_table! {
     47 FALLOCATE A;
     48 FACCESSAT E;
     49 CHDIR E;
-    50 FCHDIR A;
+    50 FCHDIR E;
     51 CHROOT E;
     52 FCHMOD A;
     53 FCHMODAT E;

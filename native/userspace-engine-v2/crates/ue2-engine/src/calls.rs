@@ -11,9 +11,10 @@ use ue2_core::path::{Host, Link, PATH_MAX};
 use ue2_core::syscalls::nr;
 
 use crate::exec::{self, Tail};
-use crate::fs::{resolve_buffered, resolve_user, HostFs, Loc};
+use crate::fs::{self, resolve_buffered, resolve_user, HostFs, Loc};
 use crate::log::{debug, Arg};
 use crate::pool::{self, Work};
+use crate::shared;
 use crate::signal::{self, Uc};
 use crate::state::{self, session};
 use crate::sys::{self, sys, Res, SigAction, Stat};
@@ -26,6 +27,10 @@ pub struct Call<'a> {
     pub info: *mut u8,
     pub top: usize,
     pub work: &'a mut Work,
+    /// Length of the path most recently read into `work.bufs.upath`.
+    pub len: usize,
+    /// Cache slots used by this call whose directories are unconfirmed.
+    pub unconfirmed: [Option<usize>; 2],
 }
 
 pub enum Outcome {
@@ -38,40 +43,81 @@ pub enum Outcome {
     Exec(Tail),
 }
 
+/// Where a path argument ended up, as the pair `(dirfd, path)` to pass on.
+enum Where {
+    /// A trusted directory descriptor and the final name. The final
+    /// component has not been examined.
+    Fast(usize, usize),
+    /// Fully resolved to a host path, or left exactly as the guest gave it.
+    Full(usize, usize),
+}
+
 const AF_UNIX: u16 = 1;
 const SUN_PATH_MAX: usize = 108;
 const IN_DONT_FOLLOW: usize = 0x0200_0000;
 const RLIMIT_NOFILE: usize = 7;
 const PR_GET_SECCOMP: usize = 21;
 const PR_SET_SECCOMP: usize = 22;
+/// `prctl` option answered by the engine: writes the number of trapped
+/// calls and of host calls made by this process to the two words at `arg2`.
+const PR_UE2_COUNTERS: usize = 0x5545_3200;
 const SIG_BLOCK: usize = 0;
 const SIG_UNBLOCK: usize = 1;
 const SIG_SETMASK: usize = 2;
 const CLONE_FILES: usize = 0x400;
 const CLONE_FS: usize = 0x200;
 const CLONE_SYSVSEM: usize = 0x4_0000;
+const S_IFMT: u32 = 0o170000;
+const S_IFDIR: u32 = 0o040000;
+const S_IFLNK: u32 = 0o120000;
+const STATX_TYPE: usize = 1;
 
 impl Call<'_> {
     fn forward(&self) -> Res {
         sys::call(self.nr, self.a)
     }
 
-    /// Resolves the path argument `path` relative to descriptor argument
-    /// `dirfd` into `work.r1` and returns the pair to pass on.
-    unsafe fn at(&mut self, dirfd: usize, path: usize, follow: bool, allow_empty: bool) -> Result<(usize, usize), i32> {
+    /// Full resolution of the path already read into the work buffer.
+    fn full(&mut self, dirfd: usize, path: usize, follow: bool, second: bool) -> Result<Where, i32> {
         let work = &mut *self.work;
-        match resolve_user(&mut work.bufs, &mut work.r1, self.a[dirfd] as i32, self.a[path], follow, allow_empty)? {
-            Loc::Host => Ok((AT_FDCWD as usize, work.r1.host.as_ptr() as usize)),
-            Loc::Raw => Ok((self.a[dirfd], self.a[path])),
+        let out = if second { &mut work.r2 } else { &mut work.r1 };
+        Ok(match resolve_buffered(&mut work.bufs, out, self.a[dirfd] as i32, self.len, follow)? {
+            Loc::Host => Where::Full(AT_FDCWD as usize, out.host.as_ptr() as usize),
+            Loc::Raw => Where::Full(self.a[dirfd], self.a[path]),
+        })
+    }
+
+    /// Places the path argument `path`, relative to descriptor argument
+    /// `dirfd`. Without `follow` the fast path may answer; with it, only
+    /// when the caller says it can cope with an unexamined final component.
+    unsafe fn place(&mut self, dirfd: usize, path: usize, follow: bool, allow_empty: bool, second: bool, fast: bool) -> Result<Where, i32> {
+        let work = &mut *self.work;
+        self.len = user::read_cstr(self.a[path], &mut work.bufs.upath)?;
+        if self.len == 0 {
+            return if allow_empty { Ok(Where::Full(self.a[dirfd], self.a[path])) } else { Err(ENOENT) };
+        }
+        if fast {
+            let out = if second { &mut work.r2 } else { &mut work.r1 };
+            if let Some(fast) = fs::fast(&mut work.bufs, out, self.a[dirfd] as i32, self.a[path], self.len) {
+                self.unconfirmed[second as usize] = fast.unconfirmed;
+                return Ok(Where::Fast(fast.dirfd, fast.name));
+            }
+        }
+        self.full(dirfd, path, follow, second)
+    }
+
+    /// Places a path whose final component the call acts on itself, never
+    /// through a link, or must be followed before the call (`follow`).
+    unsafe fn at(&mut self, dirfd: usize, path: usize, follow: bool, allow_empty: bool) -> Result<(usize, usize), i32> {
+        match self.place(dirfd, path, follow, allow_empty, false, !follow)? {
+            Where::Fast(dirfd, path) | Where::Full(dirfd, path) => Ok((dirfd, path)),
         }
     }
 
-    /// The same for a second path, into `work.r2`.
-    unsafe fn at2(&mut self, dirfd: usize, path: usize, follow: bool) -> Result<(usize, usize), i32> {
-        let work = &mut *self.work;
-        match resolve_user(&mut work.bufs, &mut work.r2, self.a[dirfd] as i32, self.a[path], follow, false)? {
-            Loc::Host => Ok((AT_FDCWD as usize, work.r2.host.as_ptr() as usize)),
-            Loc::Raw => Ok((self.a[dirfd], self.a[path])),
+    /// The same for a second path, never followed, into the second buffer.
+    unsafe fn at2(&mut self, dirfd: usize, path: usize) -> Result<(usize, usize), i32> {
+        match self.place(dirfd, path, false, false, true, true)? {
+            Where::Fast(dirfd, path) | Where::Full(dirfd, path) => Ok((dirfd, path)),
         }
     }
 
@@ -82,6 +128,13 @@ impl Call<'_> {
             Loc::Host => Ok(work.r1.host.as_ptr() as usize),
             Loc::Raw => Ok(self.a[path]),
         }
+    }
+
+    /// Type bits of a directory entry, without following a link.
+    unsafe fn kind(&mut self, dirfd: usize, path: usize) -> Result<u32, i32> {
+        let mut stat = Stat::default();
+        sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, AT_SYMLINK_NOFOLLOW)?;
+        Ok(stat.mode & S_IFMT)
     }
 }
 
@@ -105,13 +158,42 @@ const STATX_UID: usize = 20;
 unsafe fn open(c: &mut Call) -> Res {
     let flags = c.a[2] as u64;
     let follow = flags & O_NOFOLLOW == 0 && !(flags & O_CREAT != 0 && flags & O_EXCL != 0);
-    let (dirfd, path) = c.at(0, 1, follow, false)?;
+    // A path descriptor cannot tell a link from its target afterwards, so
+    // that combination is resolved in full.
+    let fast = !follow || flags & O_PATH == 0;
+    let (dirfd, path) = match c.place(0, 1, follow, false, false, fast)? {
+        Where::Full(dirfd, path) => (dirfd, path),
+        Where::Fast(dirfd, path) => {
+            // Ask without following; only a link (or what may be one behind
+            // O_DIRECTORY) needs the engine to look at the final component.
+            match sys!(nr::OPENAT, dirfd, path, flags | O_NOFOLLOW, c.a[3]) {
+                Err(ELOOP) | Err(ENOTDIR) if follow => match c.full(0, 1, true, false)? {
+                    Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path),
+                },
+                result => return result,
+            }
+        }
+    };
     sys!(nr::OPENAT, dirfd, path, c.a[2], c.a[3])
 }
 
 unsafe fn stat_at(c: &mut Call) -> Res {
     let flags = c.a[3] as u64;
-    let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+    let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+    let (dirfd, path) = match c.place(0, 1, follow, flags & AT_EMPTY_PATH != 0, false, true)? {
+        Where::Full(dirfd, path) => (dirfd, path),
+        Where::Fast(dirfd, path) => {
+            sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], flags | AT_SYMLINK_NOFOLLOW)?;
+            let mode = user::read::<u32>(c.a[2] + 16)?;
+            if !follow || mode & S_IFMT != S_IFLNK {
+                fix_owner(c.a[2] + STAT_UID);
+                return Ok(0);
+            }
+            match c.full(0, 1, true, false)? {
+                Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path),
+            }
+        }
+    };
     sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], c.a[3])?;
     fix_owner(c.a[2] + STAT_UID);
     Ok(0)
@@ -119,7 +201,22 @@ unsafe fn stat_at(c: &mut Call) -> Res {
 
 unsafe fn statx(c: &mut Call) -> Res {
     let flags = c.a[2] as u64;
-    let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
+    let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+    let (dirfd, path) = match c.place(0, 1, follow, flags & AT_EMPTY_PATH != 0, false, true)? {
+        Where::Full(dirfd, path) => (dirfd, path),
+        Where::Fast(dirfd, path) => {
+            // The file type is needed to recognise a link.
+            sys!(nr::STATX, dirfd, path, flags | AT_SYMLINK_NOFOLLOW, c.a[3] | STATX_TYPE, c.a[4])?;
+            let mode = user::read::<u16>(c.a[4] + 28)? as u32;
+            if !follow || mode & S_IFMT != S_IFLNK {
+                fix_owner(c.a[4] + STATX_UID);
+                return Ok(0);
+            }
+            match c.full(0, 1, true, false)? {
+                Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path),
+            }
+        }
+    };
     sys!(nr::STATX, dirfd, path, c.a[2], c.a[3], c.a[4])?;
     fix_owner(c.a[4] + STATX_UID);
     Ok(0)
@@ -131,13 +228,47 @@ unsafe fn fstat(c: &mut Call) -> Res {
     Ok(0)
 }
 
+unsafe fn access(c: &mut Call, flags: u64) -> Res {
+    let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+    let forward = |c: &Call, dirfd: usize, path: usize| {
+        if c.nr == nr::FACCESSAT {
+            sys!(nr::FACCESSAT, dirfd, path, c.a[2])
+        } else {
+            sys!(nr::FACCESSAT2, dirfd, path, c.a[2], c.a[3])
+        }
+    };
+    match c.place(0, 1, follow, flags & AT_EMPTY_PATH != 0, false, true)? {
+        Where::Full(dirfd, path) => forward(c, dirfd, path),
+        Where::Fast(dirfd, path) => {
+            // The plain call follows links by itself, in host terms, so a
+            // link must be ruled out first.
+            if follow && c.kind(dirfd, path)? == S_IFLNK {
+                return match c.full(0, 1, true, false)? {
+                    Where::Fast(dirfd, path) | Where::Full(dirfd, path) => forward(c, dirfd, path),
+                };
+            }
+            // Existence is all that mode 0 asks, and it is now known.
+            if follow && c.a[2] == 0 {
+                return Ok(0);
+            }
+            forward(c, dirfd, path)
+        }
+    }
+}
+
 unsafe fn readlink(c: &mut Call) -> Res {
     let size = c.a[3];
     if (size as isize) <= 0 {
         return Err(EINVAL);
     }
+    if let Where::Fast(dirfd, path) = c.place(0, 1, false, true, false, true)? {
+        return sys!(nr::READLINKAT, dirfd, path, c.a[2], size);
+    }
+    if c.len == 0 {
+        return c.forward();
+    }
     let work = &mut *c.work;
-    match resolve_user(&mut work.bufs, &mut work.r1, c.a[0] as i32, c.a[1], false, true)? {
+    match resolve_buffered(&mut work.bufs, &mut work.r1, c.a[0] as i32, c.len, false)? {
         Loc::Raw => c.forward(),
         Loc::Host => {
             // The same question resolution asks, so procfs links answer in
@@ -155,20 +286,47 @@ unsafe fn readlink(c: &mut Call) -> Res {
     }
 }
 
+unsafe fn unlink(c: &mut Call) -> Res {
+    let (dirfd, path) = c.at(0, 1, false, false)?;
+    let removes_directory = c.a[2] as u64 & AT_REMOVEDIR != 0;
+    let removes_link = !removes_directory && c.kind(dirfd, path) == Ok(S_IFLNK);
+    let result = sys!(nr::UNLINKAT, dirfd, path, c.a[2]);
+    if result.is_ok() {
+        if removes_directory {
+            shared::directory_removed();
+        } else if removes_link {
+            shared::link_changed();
+        }
+    }
+    result
+}
+
 unsafe fn rename(c: &mut Call) -> Res {
     let (old_dirfd, old) = c.at(0, 1, false, false)?;
-    let (new_dirfd, new) = c.at2(2, 3, false)?;
-    if c.nr == nr::RENAMEAT {
+    let (new_dirfd, new) = c.at2(2, 3)?;
+    // What moves, and what it replaces, decides which cached paths the
+    // rename can affect in this process or any other.
+    let (moved, replaced) = (c.kind(old_dirfd, old), c.kind(new_dirfd, new));
+    let result = if c.nr == nr::RENAMEAT {
         sys!(nr::RENAMEAT, old_dirfd, old, new_dirfd, new)
     } else {
         sys!(nr::RENAMEAT2, old_dirfd, old, new_dirfd, new, c.a[4])
+    };
+    if result.is_ok() {
+        if moved == Ok(S_IFDIR) || replaced == Ok(S_IFDIR) {
+            shared::directory_renamed();
+        }
+        if moved == Ok(S_IFLNK) || replaced == Ok(S_IFLNK) {
+            shared::link_changed();
+        }
     }
+    result
 }
 
 unsafe fn link(c: &mut Call) -> Res {
     let flags = c.a[4] as u64;
     let (old_dirfd, old) = c.at(0, 1, flags & AT_SYMLINK_FOLLOW != 0, flags & AT_EMPTY_PATH != 0)?;
-    let (new_dirfd, new) = c.at2(2, 3, false)?;
+    let (new_dirfd, new) = c.at2(2, 3)?;
     sys!(nr::LINKAT, old_dirfd, old, new_dirfd, new, c.a[4])
 }
 
@@ -491,6 +649,9 @@ unsafe fn clone(c: &mut Call) -> Outcome {
             }
             result => {
                 signal::restore_frame(region, &c.work.frame);
+                // The child may have changed directory while this side's
+                // knowledge of the current directory was shared with it.
+                fs::cwd_changed();
                 done(result)
             }
         };
@@ -553,18 +714,12 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::STATX => statx(c),
         nr::FSTAT => fstat(c),
         nr::READLINKAT => readlink(c),
-        nr::FACCESSAT => {
-            let (dirfd, path) = c.at(0, 1, true, false)?;
-            sys!(nr::FACCESSAT, dirfd, path, a[2])
-        }
-        nr::FACCESSAT2 => {
-            let flags = a[3] as u64;
-            let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
-            sys!(nr::FACCESSAT2, dirfd, path, a[2], a[3])
-        }
-        nr::UNLINKAT | nr::MKDIRAT => {
+        nr::FACCESSAT => access(c, 0),
+        nr::FACCESSAT2 => access(c, a[3] as u64),
+        nr::UNLINKAT => unlink(c),
+        nr::MKDIRAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
-            sys!(c.nr, dirfd, path, a[2])
+            sys!(nr::MKDIRAT, dirfd, path, a[2])
         }
         nr::MKNODAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
@@ -605,7 +760,14 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::CHDIR => {
             let path = c.path(0, true)?;
-            sys!(nr::CHDIR, path)
+            let result = sys!(nr::CHDIR, path);
+            fs::cwd_changed();
+            result
+        }
+        nr::FCHDIR => {
+            let result = c.forward();
+            fs::cwd_changed();
+            result
         }
         nr::CHROOT => chroot(c),
         nr::SETXATTR | nr::GETXATTR | nr::LISTXATTR | nr::REMOVEXATTR => {
@@ -658,6 +820,12 @@ unsafe fn simple(c: &mut Call) -> Res {
             // kernel built without seccomp.
             PR_SET_SECCOMP => Err(EINVAL),
             PR_GET_SECCOMP => Ok(0),
+            PR_UE2_COUNTERS => {
+                let traps = signal::TRAPS.load(core::sync::atomic::Ordering::Relaxed);
+                let host = sys::HOST_CALLS.load(core::sync::atomic::Ordering::Relaxed);
+                user::write(a[1], [traps, host])?;
+                Ok(0)
+            }
             _ => c.forward(),
         },
         nr::SECCOMP => Err(ENOSYS),
@@ -690,9 +858,24 @@ pub unsafe fn handle(c: &mut Call) -> Outcome {
     match c.nr {
         nr::CLONE | nr::CLONE3 => clone(c),
         nr::EXECVE | nr::EXECVEAT => execve(c),
-        _ => match simple(c) {
-            Ok(value) => Outcome::Return(value as isize),
-            Err(errno) => Outcome::Return(-(errno as isize)),
-        },
+        _ => {
+            let mut result = simple(c);
+            // A directory taken from the cache may have been removed since
+            // it was last seen. That shows as "no such file", and only then
+            // is the entry checked; a dead one is dropped and the call
+            // repeated, which then resolves the path afresh.
+            let slots = core::mem::take(&mut c.unconfirmed);
+            let mut repeat = false;
+            for slot in slots.into_iter().flatten() {
+                repeat |= fs::settle(slot, result == Err(ENOENT));
+            }
+            if repeat {
+                result = simple(c);
+            }
+            match result {
+                Ok(value) => Outcome::Return(value as isize),
+                Err(errno) => Outcome::Return(-(errno as isize)),
+            }
+        }
     }
 }

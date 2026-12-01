@@ -225,6 +225,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let nofile = (handoff.nofile != NO_LIMIT_OVERRIDE).then_some(handoff.nofile);
 
     state::load_config();
+    crate::shared::map();
     if session_mut().exe.set(handoff.exe()).is_err() {
         fatal(&[Arg::S(b"exec handoff names no program")]);
     }

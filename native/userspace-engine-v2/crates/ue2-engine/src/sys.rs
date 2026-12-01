@@ -1,11 +1,15 @@
 //! Host system calls, as the engine issues them.
 
 use crate::arch::{ue2_gate_syscall, ue2_pregate_syscall};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use ue2_core::abi::*;
 use ue2_core::syscalls::nr;
 
 static GATE_READY: AtomicBool = AtomicBool::new(false);
+
+/// System calls this process has sent through the gate. Together with the
+/// trap count it lets a test hold the engine to its cost per guest call.
+pub static HOST_CALLS: AtomicU64 = AtomicU64::new(0);
 
 /// Called once the vestibule is mapped; from then on every call uses it.
 pub fn gate_is_ready() {
@@ -18,6 +22,7 @@ pub fn raw(number: u32, a: [usize; 6]) -> isize {
     // the memory safety of the request itself is the caller's concern.
     unsafe {
         if GATE_READY.load(Ordering::Relaxed) {
+            HOST_CALLS.fetch_add(1, Ordering::Relaxed);
             ue2_gate_syscall(number as usize, a[0], a[1], a[2], a[3], a[4], a[5], 0)
         } else {
             ue2_pregate_syscall(number as usize, a[0], a[1], a[2], a[3], a[4], a[5])

@@ -9,6 +9,7 @@
 pub mod abi;
 pub mod bpf;
 pub mod creds;
+pub mod dircache;
 pub mod elf;
 pub mod errno;
 pub mod path;

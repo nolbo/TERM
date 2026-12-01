@@ -26,7 +26,7 @@ pub const GATE_RETURN_PC: u64 = VESTIBULE_ADDR + 4;
 /// is the size any ordinary process has. Guest descriptors simply flow
 /// around the island; only an explicit request for one of these numbers is
 /// refused.
-pub const FD_ISLAND_FIRST: u32 = 1000;
+pub const FD_ISLAND_FIRST: u32 = 960;
 pub const FD_ISLAND_LAST: u32 = 1023;
 
 /// The engine executable itself, kept open so that guest exec can re-exec it
@@ -44,6 +44,12 @@ pub const INTERP_FD: i32 = LOADER_FD + 4;
 /// The executable of the image being exec'd. The loader moves it to
 /// `EXE_FD`; until then a failed exec leaves the current one untouched.
 pub const NEXT_EXE_FD: i32 = LOADER_FD + 5;
+/// One shared page of session-wide counters (see the engine's `shared`).
+pub const SHARED_FD: i32 = LOADER_FD + 6;
+
+/// Descriptors of cached guest directories occupy the end of the island.
+pub const DIR_CACHE_SLOTS: usize = 32;
+pub const DIR_CACHE_FIRST_FD: i32 = FD_ISLAND_LAST as i32 + 1 - DIR_CACHE_SLOTS as i32;
 
 /// Returns true when `fd` lies on the engine's island. The whole island is
 /// off limits to the guest, including the numbers not yet in use.

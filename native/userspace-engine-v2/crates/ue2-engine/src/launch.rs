@@ -143,6 +143,8 @@ pub unsafe fn run(stack: &Stack) -> ! {
 
     publish_config(flags, root, &binds[..nbinds]);
     state::load_config();
+    crate::shared::create();
+    crate::shared::map();
 
     let top = pool::ue2_stack_acquire();
     let work = pool::work_of(top);

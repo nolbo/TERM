@@ -213,15 +213,15 @@ static void identity(void) {
 /* --- guest: the engine's descriptors are out of reach -------------------- */
 static void descriptors(void) {
     struct rlimit limit, low = {64, 64}, back;
-    for (int fd = 1000; fd <= 1023; fd++) {
+    for (int fd = 960; fd <= 1023; fd++) {
         FAILS(close(fd), EBADF);
         FAILS(fcntl(fd, F_SETFD, FD_CLOEXEC), EBADF);
         FAILS(dup2(1, fd), EBADF);
     }
     /* Descriptors flow around the island instead of into it. */
-    int above = fcntl(1, F_DUPFD, 1000);
+    int above = fcntl(1, F_DUPFD, 960);
     CHECK(above >= 1024 && close(above) == 0);
-    CHECK(dup2(1, 999) == 999 && close(999) == 0);
+    CHECK(dup2(1, 959) == 959 && close(959) == 0);
     CHECK(dup2(1, 1024) == 1024 && close(1024) == 0);
 
     int high = fcntl(1, F_DUPFD, 500);
@@ -505,6 +505,142 @@ static int prctl_seccomp(void) {
     return prctl(PR_SET_SECCOMP, 1 /* strict */, 0, 0, 0);
 }
 
+static int put(const char *path, const char *text) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return -1;
+    ssize_t done = write(fd, text, strlen(text));
+    close(fd);
+    return done == (ssize_t)strlen(text) ? 0 : -1;
+}
+
+static int holds(const char *path, const char *text) {
+    char got[64];
+    return slurp(path, got, sizeof got) >= 0 && !strcmp(got, text);
+}
+
+/* --- names keep their meaning when the name space changes ------------------ */
+static void names(void) {
+    struct stat a, b;
+
+    /* A mount point is the mounted directory by whatever route it is named. */
+    CHECK(stat("/usr", &a) == 0 && chdir("/") == 0);
+    CHECK(stat("usr", &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev);
+    CHECK(lstat("usr", &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev);
+    CHECK(stat("usr/bin", &b) == 0 && stat("/usr/bin", &a) == 0 && a.st_ino == b.st_ino);
+    CHECK(stat("/usr", &a) == 0);
+    int root = open("/", O_RDONLY | O_DIRECTORY);
+    CHECK(root >= 0 && fstatat(root, "usr", &b, 0) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev);
+    int fd = openat(root, "usr", O_RDONLY | O_DIRECTORY);
+    CHECK(fd >= 0 && fstat(fd, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev);
+    close(fd);
+    fd = open("usr", O_RDONLY | O_DIRECTORY);
+    CHECK(fd >= 0 && fstat(fd, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev);
+    close(fd);
+    close(root);
+
+    /* A path through a linked directory follows the link as it is now. */
+    CHECK(mkdir("/tmp/n", 0755) == 0 && mkdir("/tmp/n/one", 0755) == 0 && mkdir("/tmp/n/two", 0755) == 0);
+    CHECK(put("/tmp/n/one/f", "one") == 0 && put("/tmp/n/two/f", "two") == 0);
+    CHECK(symlink("one", "/tmp/n/cur") == 0);
+    CHECK(holds("/tmp/n/cur/f", "one") && holds("/tmp/n/cur/f", "one"));
+    CHECK(unlink("/tmp/n/cur") == 0 && symlink("two", "/tmp/n/cur") == 0);
+    CHECK(holds("/tmp/n/cur/f", "two"));
+    CHECK(symlink("one", "/tmp/n/next") == 0 && rename("/tmp/n/next", "/tmp/n/cur") == 0);
+    CHECK(holds("/tmp/n/cur/f", "one"));
+    CHECK(stat("/tmp/n/cur/f", &a) == 0 && stat("/tmp/n/one/f", &b) == 0 && a.st_ino == b.st_ino);
+
+    /* Another process that has used a directory sees it renamed away. */
+    int to_child[2], to_parent[2];
+    char byte = 0;
+    CHECK(pipe(to_child) == 0 && pipe(to_parent) == 0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int bad = !holds("/tmp/n/one/f", "one");
+        bad += write(to_parent[1], "r", 1) != 1;
+        bad += read(to_child[0], &byte, 1) != 1;
+        bad += holds("/tmp/n/one/f", "one") || errno != ENOENT;
+        bad += !holds("/tmp/n/moved/f", "one");
+        bad += !holds("/tmp/n/cur/f", "two");
+        _exit(bad);
+    }
+    CHECK(read(to_parent[0], &byte, 1) == 1);
+    CHECK(rename("/tmp/n/one", "/tmp/n/moved") == 0);
+    CHECK(unlink("/tmp/n/cur") == 0 && symlink("two", "/tmp/n/cur") == 0);
+    CHECK(write(to_child[1], "g", 1) == 1);
+    int status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* A directory removed and made again is the new one. */
+    CHECK(unlink("/tmp/n/two/f") == 0 && unlink("/tmp/n/cur") == 0 && rmdir("/tmp/n/two") == 0);
+    FAILS(stat("/tmp/n/two/f", &a), ENOENT);
+    CHECK(mkdir("/tmp/n/two", 0755) == 0 && put("/tmp/n/two/f", "new") == 0 && holds("/tmp/n/two/f", "new"));
+    CHECK(unlink("/tmp/n/two/f") == 0 && rmdir("/tmp/n/two") == 0);
+    CHECK(unlink("/tmp/n/moved/f") == 0 && rmdir("/tmp/n/moved") == 0 && rmdir("/tmp/n") == 0);
+}
+
+/* --- guest: host system calls per guest call ------------------------------- */
+static void counters(unsigned long out[2]) {
+    if (prctl(0x55453200, out, 0, 0, 0) != 0) out[0] = out[1] = ~0UL;
+}
+
+/* Runs `statement` once to warm up, then `ROUNDS` times, and requires that
+ * each round trapped `traps` times and made exactly `host` host calls. */
+#define ROUNDS 16
+#define COSTS(traps, host, statement) \
+    do { \
+        unsigned long before_[2], after_[2]; \
+        statement; \
+        counters(before_); \
+        for (int round_ = 0; round_ < ROUNDS; round_++) { statement; } \
+        counters(after_); \
+        long traps_ = (long)(after_[0] - before_[0]) - 1, host_ = (long)(after_[1] - before_[1]); \
+        if (traps_ != ROUNDS * (traps) || host_ != ROUNDS * (host)) { \
+            failures++; \
+            printf("  FAIL %s:%d: %s: %.2f traps and %.2f host calls per round, want %d and %d\n", __FILE__, __LINE__, \
+                   #statement, (double)traps_ / ROUNDS, (double)host_ / ROUNDS, traps, host); \
+        } \
+    } while (0)
+
+static void budget(void) {
+    struct stat st;
+    char text[64];
+    int fd, dir;
+    CHECK(mkdir("/tmp/b", 0755) == 0 && put("/tmp/b/f", "x") == 0 && chdir("/tmp/b") == 0);
+    dir = open("/tmp/b", O_RDONLY | O_DIRECTORY);
+    fd = open("/tmp/b/f", O_RDONLY);
+    CHECK(dir >= 0 && fd >= 0);
+
+    /* Calls the kernel takes directly never reach the engine. */
+    COSTS(0, 0, getppid());
+    COSTS(0, 0, pread(fd, text, 1, 0));
+    COSTS(0, 0, lseek(fd, 0, SEEK_SET));
+    /* Answered from engine state. */
+    COSTS(1, 0, getuid());
+    COSTS(1, 0, sigprocmask(SIG_BLOCK, 0, 0));
+    /* One host call for one guest call. */
+    COSTS(1, 1, fstat(fd, &st));
+    COSTS(1, 1, stat("/tmp/b/f", &st));
+    COSTS(1, 1, lstat("/tmp/b/f", &st));
+    COSTS(1, 1, stat("f", &st));
+    COSTS(1, 1, stat("/tmp/b/missing", &st));
+    COSTS(1, 1, stat("/usr/lib/aarch64-linux-gnu/libc.so.6", &st));
+    COSTS(1, 1, access("/tmp/b/f", F_OK));
+    COSTS(1, 1, readlink("/links/absolute", text, sizeof text));
+    COSTS(1, 1, getcwd(text, sizeof text));
+    COSTS(1, 1, close(open("/tmp/b/f", O_RDONLY)));
+    COSTS(1, 1, close(open("f", O_RDONLY)));
+    COSTS(2, 2, (mkdir("/tmp/b/d", 0755), rmdir("/tmp/b/d")));
+    /* Documented extras: a link must be ruled out, or a type is needed. */
+    COSTS(1, 2, access("/tmp/b/f", R_OK));
+    COSTS(1, 2, fstatat(dir, "f", &st, 0));
+    COSTS(2, 3, (close(open("/tmp/b/g", O_WRONLY | O_CREAT, 0644)), unlink("/tmp/b/g")));
+    COSTS(2, 6, (rename("/tmp/b/f", "/tmp/b/h"), rename("/tmp/b/h", "/tmp/b/f")));
+
+    close(fd);
+    close(dir);
+    CHECK(chdir("/") == 0 && unlink("/tmp/b/f") == 0 && rmdir("/tmp/b") == 0);
+}
+
 /* The vestibule address is refused to fixed mappings (guest only). */
 static void vestibule(void) {
     void *at = (void *)0x3000000000UL;
@@ -545,6 +681,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(group, "sockets")) sockets();
     else if (!strcmp(group, "memory")) memory();
     else if (!strcmp(group, "vestibule")) vestibule();
+    else if (!strcmp(group, "names")) names();
+    else if (!strcmp(group, "budget")) budget();
     else {
         printf("unknown group %s\n", group);
         return 100;
