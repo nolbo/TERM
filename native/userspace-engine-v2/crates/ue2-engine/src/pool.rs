@@ -18,9 +18,6 @@ use crate::sys::{self, sys};
 const SLOTS: usize = 64;
 const STACK_LEN: usize = 128 * 1024;
 
-/// Size of the largest signal frame a vfork can set aside.
-pub const FRAME_SAVE: usize = 16 * 1024;
-
 /// Buffers shared by every path operation.
 pub struct Bufs {
     pub scratch: Scratch,
@@ -37,7 +34,8 @@ pub struct Work {
     pub r1: Resolved,
     pub r2: Resolved,
     pub handoff: Handoff,
-    pub frame: [u8; FRAME_SAVE],
+    /// The trap frame, set aside while something may overwrite it.
+    pub frame: [u8; crate::signal::FRAME_COPY_MAX],
 }
 
 /// Stored at the top of every slot stack. Its size keeps the stack top at
@@ -51,6 +49,9 @@ struct Footer {
     deferred: AtomicU32,
     /// One of them has a handler that does not restart system calls.
     no_restart: AtomicU32,
+    /// The trap frame of the current call.
+    info: AtomicUsize,
+    uc: AtomicUsize,
 }
 
 static BUSY: AtomicU64 = AtomicU64::new(0);
@@ -81,6 +82,8 @@ fn map_slot(index: usize) -> usize {
             work: (base + page + stack) as *mut Work,
             deferred: AtomicU32::new(0),
             no_restart: AtomicU32::new(0),
+            info: AtomicUsize::new(0),
+            uc: AtomicUsize::new(0),
         })
     };
     top
@@ -138,10 +141,91 @@ fn footer(top: usize) -> &'static Footer {
     unsafe { &*(top as *const Footer) }
 }
 
-/// Forgets deferrals of an earlier call on this slot.
-pub fn begin_call(top: usize) {
-    footer(top).deferred.store(0, Ordering::Relaxed);
-    footer(top).no_restart.store(0, Ordering::Relaxed);
+/// Starts a call on this slot: forgets earlier deferrals and records where
+/// the trap frame is.
+pub fn begin_call(top: usize, info: *mut u8, uc: *mut u8) {
+    let footer = footer(top);
+    footer.deferred.store(0, Ordering::Relaxed);
+    footer.no_restart.store(0, Ordering::Relaxed);
+    footer.info.store(info as usize, Ordering::Relaxed);
+    footer.uc.store(uc as usize, Ordering::Relaxed);
+}
+
+/// The slot whose stack the calling code runs on.
+fn current() -> Option<usize> {
+    let probe = 0u8;
+    let sp = &probe as *const u8 as usize;
+    let stack = round_up(STACK_LEN, session().page);
+    TOPS.iter().map(|top| top.load(Ordering::Relaxed)).find(|top| *top != 0 && sp <= *top && sp > top - stack)
+}
+
+/// A copy of the current trap frame, to put back after something that may
+/// overwrite it: a vfork child on the shared stack, or the frame of a
+/// signal delivered in an interruptible window.
+pub struct FrameGuard {
+    frame: usize,
+    len: usize,
+    saved: *mut [u8; crate::signal::FRAME_COPY_MAX],
+}
+
+impl FrameGuard {
+    /// `only_on_altstack`: set the frame aside only when it lies on the
+    /// thread's alternate signal stack, the one place another signal's
+    /// frame can land on it while the engine runs on its own stack.
+    pub fn new(top: usize, only_on_altstack: bool) -> Option<Self> {
+        let footer = footer(top);
+        let (info, uc) = (footer.info.load(Ordering::Relaxed), footer.uc.load(Ordering::Relaxed));
+        if info == 0 {
+            return None;
+        }
+        // SAFETY: the frame is the current trap's, and the slot is ours.
+        unsafe {
+            if only_on_altstack {
+                // uc_stack: ss_sp, ss_flags, ss_size.
+                let base = *((uc + 16) as *const usize);
+                let flags = *((uc + 24) as *const u32);
+                let size = *((uc + 32) as *const usize);
+                if flags & 2 != 0 || info < base || info >= base + size {
+                    return None;
+                }
+            }
+            let len = crate::signal::frame_len(info as *const u8, uc as *const u8);
+            let saved = &mut (*footer.work).frame as *mut [u8; crate::signal::FRAME_COPY_MAX];
+            core::ptr::copy_nonoverlapping(info as *const u8, (*saved).as_mut_ptr(), len);
+            Some(Self { frame: info, len, saved })
+        }
+    }
+}
+
+impl Drop for FrameGuard {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`.
+        unsafe { core::ptr::copy_nonoverlapping((*self.saved).as_ptr(), self.frame as *mut u8, self.len) };
+    }
+}
+
+/// A host call a guest signal may interrupt: for calls that can block for
+/// ever, such as opening a FIFO. Guest signals are let in for its duration;
+/// one that arrives makes the call fail with EINTR (see `signal`).
+pub fn interruptible(number: u32, a: [usize; 6]) -> crate::sys::Res {
+    let Some(top) = current() else { return crate::sys::call(number, a) };
+    let uc = footer(top).uc.load(Ordering::Relaxed);
+    if uc == 0 {
+        return crate::sys::call(number, a);
+    }
+    // SAFETY: the current trap's context.
+    let guest = unsafe { *((uc + 40) as *const u64) };
+    let open = guest & !ue2_core::abi::sigbit(ue2_core::abi::SIGSYS);
+    if open == crate::signal::ENGINE_BLOCK & !ue2_core::abi::sigbit(ue2_core::abi::SIGSYS) {
+        // The guest blocks everything anyway.
+        return crate::sys::call(number, a);
+    }
+    let guard = FrameGuard::new(top, true);
+    crate::sys::set_sigmask(open);
+    let result = crate::sys::interruptible(number, a);
+    crate::sys::set_sigmask(crate::signal::ENGINE_BLOCK);
+    drop(guard);
+    result
 }
 
 /// Whether guest signals arrived during the call, and whether all of them

@@ -634,6 +634,46 @@ static void interrupts(void) {
     }
     CHECK(opened > 0 && alarms > 0);
     signal(SIGUSR2, SIG_DFL);
+
+    /* The same with an alternate signal stack, as every Go thread has:
+     * the trap frame lies on that stack, where the kernel also puts the
+     * frame of a signal arriving while the engine works. Register state
+     * must survive. */
+    static char alt[1 << 16];
+    stack_t on_alt = {.ss_sp = alt, .ss_size = sizeof alt};
+    CHECK(sigaltstack(&on_alt, 0) == 0);
+    struct sigaction storm = {.sa_handler = count_alarm, .sa_flags = SA_ONSTACK | SA_RESTART};
+    CHECK(sigaction(SIGUSR2, &storm, 0) == 0);
+    alarms = 0;
+    int stop[2];
+    CHECK(pipe(stop) == 0);
+    pid = fork();
+    if (pid == 0) {
+        close(stop[1]);
+        fcntl(stop[0], F_SETFL, O_NONBLOCK);
+        char byte;
+        while (read(stop[0], &byte, 1) < 0) kill(getppid(), SIGUSR2);
+        _exit(0);
+    }
+    close(stop[0]);
+    /* Mostly inside trapped calls, with state held in registers. */
+    register unsigned long a = 1, b = 2, c3 = 3, d = 5, e = 8, f = 13, g = 21, h = 34;
+    const int rounds = 100000;
+    for (int i = 0; i < rounds; i++) {
+        struct stat st;
+        stat("/etc/target", &st);
+        a += b; b += c3; c3 += d; d += e; e += f; f += g; g += h; h += a;
+    }
+    CHECK(write(stop[1], "x", 1) == 1);
+    close(stop[1]);
+    unsigned long x = 1, y = 2, z = 3, u = 5, v = 8, w = 13, q = 21, r = 34;
+    for (int k = 0; k < rounds; k++) { x += y; y += z; z += u; u += v; v += w; w += q; q += r; r += x; }
+    int corrupted = x != a || y != b || z != c3 || u != d || v != e || w != f || q != g || r != h;
+    wait_status(pid);
+    CHECK(!corrupted && alarms > 0);
+    signal(SIGUSR2, SIG_DFL);
+    on_alt.ss_flags = SS_DISABLE;
+    sigaltstack(&on_alt, 0);
 }
 
 /* --- hard links ------------------------------------------------------------ */
@@ -928,13 +968,17 @@ static void budget(void) {
     COSTS(1, 1, access("/tmp/b/f", F_OK));
     COSTS(1, 1, readlink("/links/absolute", text, sizeof text));
     COSTS(1, 1, getcwd(text, sizeof text));
-    COSTS(1, 1, close(open("/tmp/b/f", O_RDONLY)));
-    COSTS(1, 1, close(open("f", O_RDONLY)));
+    /* An open that could block lets guest signals in around the call. */
+    COSTS(1, 3, close(open("/tmp/b/f", O_RDONLY)));
+    COSTS(1, 3, close(open("f", O_RDONLY)));
+    COSTS(1, 1, close(open("/tmp/b", O_RDONLY | O_DIRECTORY)));
+    COSTS(1, 1, close(open("/tmp/b/f", O_RDONLY | O_NONBLOCK)));
     COSTS(2, 2, (mkdir("/tmp/b/d", 0755), rmdir("/tmp/b/d")));
     /* Documented extras: a link must be ruled out, or a type is needed. */
     COSTS(1, 2, access("/tmp/b/f", R_OK));
     COSTS(1, 2, fstatat(dir, "f", &st, 0));
-    COSTS(2, 3, (close(open("/tmp/b/g", O_WRONLY | O_CREAT, 0644)), unlink("/tmp/b/g")));
+    COSTS(2, 5, (close(open("/tmp/b/g", O_WRONLY | O_CREAT, 0644)), unlink("/tmp/b/g")));
+    COSTS(2, 3, (close(open("/tmp/b/g", O_WRONLY | O_CREAT | O_EXCL, 0644)), unlink("/tmp/b/g")));
     COSTS(2, 6, (rename("/tmp/b/f", "/tmp/b/h"), rename("/tmp/b/h", "/tmp/b/f")));
 
     close(fd);

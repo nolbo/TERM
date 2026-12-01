@@ -19,7 +19,7 @@ use ue2_core::abi::*;
 use ue2_core::errno::{EINTR, EINVAL};
 use ue2_core::syscalls::nr;
 
-use crate::arch::{ue2_sigsys_entry, ue2_uaccess_fault, ue2_uaccess_start};
+use crate::arch::{ue2_signal_wrapper, ue2_sigsys_entry, ue2_uaccess_fault, ue2_uaccess_start};
 use crate::calls::{self, Call, Outcome};
 use crate::exec::{self, Tail};
 use crate::log::{debug, fatal, Arg};
@@ -52,7 +52,7 @@ const CHILD_FRAME_LEN: usize = SIGINFO_LEN + UC_RESERVED + FPSIMD_LEN + 16;
 
 /// What the engine blocks while it finishes a call after deferring a
 /// signal. Faults stay deliverable so that user access still works.
-const ENGINE_BLOCK: u64 = !(sigbit(SIGSEGV) | sigbit(SIGBUS) | sigbit(SIGKILL) | sigbit(SIGSTOP));
+pub const ENGINE_BLOCK: u64 = !(sigbit(SIGSEGV) | sigbit(SIGBUS) | sigbit(SIGKILL) | sigbit(SIGSTOP));
 
 /// The saved user context of the interrupted code.
 #[derive(Clone, Copy)]
@@ -82,10 +82,6 @@ impl Uc {
     }
     pub unsafe fn set_sigmask(self, mask: u64) {
         *self.word(UC_SIGMASK) = mask as usize;
-    }
-    /// End of the alternate signal stack recorded in the context.
-    unsafe fn altstack_end(self) -> usize {
-        *self.word(UC_STACK) + *self.word(UC_STACK + 16)
     }
 }
 
@@ -183,7 +179,12 @@ fn wrapper_action(guest: &SigAction) -> SigAction {
 /// Registers the engine's own handlers in this process image: SIGSYS, and
 /// the wrappers for faults. `ignored` lists such signals the guest ignores.
 pub fn install(ignored: u64) {
-    let action = SigAction { handler: ue2_sigsys_entry as usize, flags: SA_SIGINFO | SA_ONSTACK, restorer: 0, mask: 0 };
+    // Asynchronous signals wait until the trap returns: the trap frame may
+    // be at the top of the alternate stack, which is exactly where the
+    // kernel would put the frame of another signal arriving meanwhile (the
+    // engine stack is not the alternate stack). Calls that may block open
+    // a window for them (`pool::interruptible`).
+    let action = SigAction { handler: ue2_sigsys_entry as usize, flags: SA_SIGINFO | SA_ONSTACK, restorer: 0, mask: ENGINE_BLOCK };
     if sys::sigaction(SIGSYS, Some(&action), None).is_err() {
         fatal(&[Arg::S(b"cannot install the system call handler")]);
     }
@@ -251,9 +252,11 @@ fn set_default(signal: u32) {
     let _ = sys::sigaction(signal, Some(&default), None);
 }
 
-/// Registered with the kernel in place of every guest handler.
+/// Decides what to do with a wrapped signal; called by
+/// `ue2_signal_wrapper`. Returns the guest handler to enter with the
+/// delivered registers, or 0 when the signal has been dealt with.
 #[no_mangle]
-unsafe extern "C" fn ue2_signal_wrapper(signal: i32, info: *mut u8, context: *mut u8) {
+unsafe extern "C" fn ue2_signal_decide(signal: i32, info: *mut u8, context: *mut u8) -> usize {
     let uc = Uc(context);
     let signal = signal as u32;
     let code = *(info.add(8) as *const i32);
@@ -265,10 +268,22 @@ unsafe extern "C" fn ue2_signal_wrapper(signal: i32, info: *mut u8, context: *mu
             if in_user_access(pc) {
                 uc.set_pc(&ue2_uaccess_fault as *const u8 as usize);
             } else {
-                // A fault in the engine itself: die of it.
+                // A fault in the engine itself: report it and die of it.
+                let address = *(info.add(16) as *const usize);
+                crate::log::write(&[
+                    Arg::S(b"ue2: engine fault, signal "),
+                    Arg::D(signal as i64),
+                    Arg::S(b" at text+"),
+                    Arg::X((pc - TEXT_LO.load(Ordering::Relaxed)) as u64),
+                    Arg::S(b" address "),
+                    Arg::X(address as u64),
+                    Arg::S(b" sp "),
+                    Arg::X(uc.sp() as u64),
+                    Arg::S(b"\n"),
+                ]);
                 set_default(signal);
             }
-            return;
+            return 0;
         }
         // Deliver at the guest instruction once the engine is done.
         requeue(signal, info);
@@ -282,7 +297,7 @@ unsafe extern "C" fn ue2_signal_wrapper(signal: i32, info: *mut u8, context: *mu
             uc.set_pc(pc + 4);
             uc.set_reg(0, -(EINTR as isize) as usize);
         }
-        return;
+        return 0;
     }
 
     let action = shadow_of(signal);
@@ -292,11 +307,13 @@ unsafe extern "C" fn ue2_signal_wrapper(signal: i32, info: *mut u8, context: *mu
             if !synchronous {
                 requeue(signal, info);
             }
+            0
         }
         SIG_IGN => {
             if synchronous {
                 set_default(signal);
             }
+            0
         }
         handler => {
             if action.flags & SA_RESETHAND != 0 {
@@ -307,55 +324,59 @@ unsafe extern "C" fn ue2_signal_wrapper(signal: i32, info: *mut u8, context: *mu
                 let _ = sys::sigaction(signal, Some(&kernel), None);
                 unlock_actions();
             }
-            if action.flags & SA_SIGINFO != 0 {
-                let handler: extern "C" fn(i32, *mut u8, *mut u8) = core::mem::transmute(handler);
-                handler(signal as i32, info, context);
-            } else {
-                let handler: extern "C" fn(i32) = core::mem::transmute(handler);
-                handler(signal as i32);
-            }
+            handler
         }
     }
 }
 
-/// Bounds of the signal frame the kernel pushed for the current trap.
-unsafe fn frame_region(info: *mut u8, uc: Uc) -> Option<(usize, usize)> {
-    let base = info as usize;
-    let sp = uc.sp();
-    // The frame sits just below the interrupted stack pointer unless the
-    // kernel switched to the alternate stack.
-    let end = if sp > base && sp - base <= 0x1_0000 { sp } else { uc.altstack_end() };
-    (end > base && end - base <= pool::FRAME_SAVE).then(|| (base, end - base))
+/// Largest part of a trap frame the engine sets aside.
+pub const FRAME_COPY_MAX: usize = 4096 + 768;
+const EXTRA_MAGIC: u32 = 0x4558_5401;
+
+/// Length of the part of the trap frame `rt_sigreturn` reads: the signal
+/// information, the context up to its record area, and the records up to
+/// and including the terminator.
+pub unsafe fn frame_len(info: *const u8, uc: *const u8) -> usize {
+    let head = uc as usize - info as usize + UC_RESERVED;
+    let mut used = 0usize;
+    let records = uc.add(UC_RESERVED);
+    while used + 8 <= 4096 {
+        let magic = *(records.add(used) as *const u32);
+        let size = *(records.add(used + 4) as *const u32) as usize;
+        if magic == 0 {
+            used += 16;
+            break;
+        }
+        if magic == EXTRA_MAGIC || size < 8 || used + size > 4096 {
+            // Out-of-line state: keep the whole record area.
+            used = 4096;
+            break;
+        }
+        used += size;
+    }
+    (head + used.min(4096)).min(FRAME_COPY_MAX)
 }
 
-/// Sets the current signal frame aside while a vfork child runs on the
-/// same stack, where it would otherwise overwrite it.
-pub unsafe fn save_frame(info: *mut u8, uc: Uc, save: &mut [u8; pool::FRAME_SAVE]) -> Option<(usize, usize)> {
-    let (base, len) = frame_region(info, uc)?;
-    core::ptr::copy_nonoverlapping(base as *const u8, save.as_mut_ptr(), len);
-    Some((base, len))
-}
+/// The child hook must reinstall the engine's handlers: the kernel will
+/// have reset the child's.
+pub const CHILD_REINSTALL: usize = 1;
+/// The child is a vfork child running in its parent's memory.
+pub const CHILD_VFORK: usize = 2;
 
-pub unsafe fn restore_frame(region: (usize, usize), save: &[u8; pool::FRAME_SAVE]) {
-    core::ptr::copy_nonoverlapping(save.as_ptr(), region.0 as *mut u8, region.1);
-}
-
-/// Writes, below `child_sp`, a signal frame from which `rt_sigreturn`
+/// Writes, below `frame_top`, a signal frame from which `rt_sigreturn`
 /// resumes the guest in a clone child: same registers and signal mask as
-/// the parent, result 0, on the child's own stack.
-///
-/// `reinstall` tells the child hook that the kernel will have reset the
-/// child's signal handlers, the engine's among them.
-pub unsafe fn build_child_frame(uc: Uc, child_sp: usize, thread: bool, reinstall: bool) -> Result<usize, i32> {
-    let frame = (child_sp & !15).checked_sub(CHILD_FRAME_LEN).ok_or(EINVAL)?;
+/// the parent, result 0, stack pointer `resume_sp`. Returns the frame,
+/// which is also where the child's stack starts.
+pub unsafe fn build_child_frame(uc: Uc, frame_top: usize, resume_sp: usize, thread: bool, flags: usize) -> Result<usize, i32> {
+    let frame = (frame_top & !15).checked_sub(CHILD_FRAME_LEN).ok_or(EINVAL)?;
     let dst = frame as *mut u8;
     core::ptr::write_bytes(dst, 0, CHILD_FRAME_LEN);
     // The signal information part of the frame is not read by the kernel.
-    *(dst as *mut usize) = reinstall as usize;
+    *(dst as *mut usize) = flags;
     let child = Uc(dst.add(SIGINFO_LEN));
     core::ptr::copy_nonoverlapping(uc.0, child.0, UC_RESERVED);
     child.set_reg(0, 0);
-    *child.word(UC_SP) = child_sp;
+    *child.word(UC_SP) = resume_sp;
     if thread {
         // A new thread starts without an alternate stack; restoring the
         // parent's here would make two threads share one.
@@ -384,8 +405,12 @@ pub unsafe fn build_child_frame(uc: Uc, child_sp: usize, thread: bool, reinstall
 /// First code of a clone child that starts on a prepared frame. It runs on
 /// the child's new stack, just below that frame.
 pub unsafe extern "C" fn child_hook(frame: usize) {
-    if *(frame as *const usize) != 0 {
-        install(0);
+    let flags = *(frame as *const usize);
+    if flags & CHILD_VFORK != 0 {
+        state::enter_vfork_child();
+    }
+    if flags & CHILD_REINSTALL != 0 {
+        install(ignored_faults());
     }
 }
 
@@ -426,12 +451,11 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
         return 0;
     }
     TRAPS.fetch_add(1, Ordering::Relaxed);
-    pool::begin_call(top);
+    pool::begin_call(top, info, uc.0);
     let mut call = Call {
         nr: uc.reg(8) as u32,
         a: [uc.reg(0), uc.reg(1), uc.reg(2), uc.reg(3), uc.reg(4), uc.reg(5)],
         uc,
-        info,
         top,
         work: pool::work_of(top),
         len: 0,
@@ -459,10 +483,6 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
             uc.set_reg(0, value as usize);
             0
         }
-        Outcome::ReturnInChild => {
-            uc.set_reg(0, 0);
-            1
-        }
         Outcome::Restart => {
             // Back to the guest's system call instruction, with its
             // arguments untouched: the deferred signal is delivered there
@@ -485,10 +505,9 @@ unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize)
 /// not take a stack with it into the new image.
 #[no_mangle]
 unsafe extern "C" fn ue2_exec_tail(info: *mut u8, uc: *mut u8) {
+    // Signals stay blocked (the trap's mask) until the new image's loader
+    // puts the guest's mask back; on failure the trap frame restores it.
     let tail = (info as *const Tail).read();
-    // Nothing may be delivered in the new image before its loader has put
-    // the guest's mask back; on failure the trap frame restores it.
-    sys::set_sigmask(ENGINE_BLOCK);
     let errno = exec::commit(&tail);
     exec::abandon(&tail);
     Uc(uc).set_reg(0, -(errno as isize) as usize);

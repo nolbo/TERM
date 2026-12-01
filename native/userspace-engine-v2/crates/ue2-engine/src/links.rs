@@ -137,7 +137,7 @@ pub fn statx_mask() -> usize {
 
 pub fn open_data(stub: Stub, flags: u64, mode: usize) -> Res {
     let flags = flags & !(O_CREAT | O_EXCL | O_NOFOLLOW);
-    sys::interruptible(nr::OPENAT, [LINK_STORE_FD as usize, Name::data(stub.object).ptr(), flags as usize, mode, 0, 0])
+    crate::pool::interruptible(nr::OPENAT, [LINK_STORE_FD as usize, Name::data(stub.object).ptr(), flags as usize, mode, 0, 0])
 }
 
 /// Writes a stub for `object` and `slot` at `(dirfd, path)`, which must

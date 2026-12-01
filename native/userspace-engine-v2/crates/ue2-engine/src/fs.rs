@@ -156,14 +156,22 @@ pub unsafe fn resolve_user(
 static CACHE: Global<DirCache> = Global::new(DirCache::new());
 static CACHE_LOCK: AtomicBool = AtomicBool::new(false);
 
-fn with_cache<R>(f: impl FnOnce(&mut DirCache) -> R) -> R {
+pub fn lock_cache() {
     while CACHE_LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
         core::hint::spin_loop();
     }
-    // SAFETY: the lock gives exclusive access; the engine is not re-entered
-    // while it is held because asynchronous signals are blocked.
-    let result = f(unsafe { &mut *CACHE.get() });
+}
+
+pub fn unlock_cache() {
     CACHE_LOCK.store(false, Ordering::Release);
+}
+
+fn with_cache<R>(f: impl FnOnce(&mut DirCache) -> R) -> R {
+    lock_cache();
+    // SAFETY: the lock gives exclusive access; the engine never runs guest
+    // code while holding it, so it cannot be re-entered.
+    let result = f(unsafe { &mut *CACHE.get() });
+    unlock_cache();
     result
 }
 
@@ -279,6 +287,12 @@ pub fn settle(slot: usize, missing: bool) -> bool {
 /// The final component has not been examined: it may be a symbolic link or
 /// missing.
 pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: usize) -> Option<Fast> {
+    // A vfork child has its own descriptor table but shares the parent's
+    // memory: neither the cached descriptors nor what is known about the
+    // current directory are its own.
+    if crate::state::in_vfork_child() {
+        return None;
+    }
     let path = &bufs.upath[..len];
     if path[0] == b'/' {
         let (dir, name) = dircache::split_plain(path)?;

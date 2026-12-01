@@ -116,36 +116,64 @@ static MUTABLE: Global<Mutable> =
     Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None });
 static LOCK: AtomicBool = AtomicBool::new(false);
 
-/// While a vfork child runs in the parent's memory, the thread id of that
-/// child; it works on its own copy of the mutable state, so that changing
-/// credentials before exec does not change the parent's.
-static VFORK_CHILD: AtomicI32 = AtomicI32::new(0);
-static CHILD_MUTABLE: Global<Mutable> =
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None });
+/// The vfork children running in this memory right now, by thread id.
+/// Several threads of one process may vfork at once (Go does). A child
+/// shares the parent's memory but not its descriptor table, so it keeps
+/// its own credentials and signal state and stays away from the caches
+/// that name descriptors.
+const MAX_VFORK_CHILDREN: usize = 64;
+static VFORK_COUNT: AtomicI32 = AtomicI32::new(0);
+static VFORK_TIDS: [AtomicI32; MAX_VFORK_CHILDREN] = [const { AtomicI32::new(0) }; MAX_VFORK_CHILDREN];
+static CHILD_MUTABLE: [Global<Mutable>; MAX_VFORK_CHILDREN] = [const {
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None })
+}; MAX_VFORK_CHILDREN];
 
 fn gettid() -> i32 {
     crate::sys::raw(ue2_core::syscalls::nr::GETTID, [0; 6]) as i32
 }
 
+/// The slot of the calling thread when it is a vfork child.
+fn vfork_slot() -> Option<usize> {
+    if VFORK_COUNT.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let tid = gettid();
+    VFORK_TIDS.iter().position(|slot| slot.load(Ordering::Acquire) == tid)
+}
+
 /// Whether the calling thread is a vfork child running in its parent's
 /// memory.
 pub fn in_vfork_child() -> bool {
-    let child = VFORK_CHILD.load(Ordering::Acquire);
-    child != 0 && child == gettid()
+    vfork_slot().is_some()
 }
 
-/// Called by a new vfork child before it returns to the guest.
-pub fn enter_vfork_child() {
-    lock();
-    // SAFETY: under the lock; the parent thread is suspended.
-    unsafe { *CHILD_MUTABLE.get() = (*MUTABLE.get()).clone_state() };
-    VFORK_CHILD.store(gettid(), Ordering::Release);
-    unlock();
+/// Called by a new vfork child before it returns to the guest. Returns
+/// false when there is no room to give it its own state; it then shares
+/// the parent's, as before this was tracked.
+pub fn enter_vfork_child() -> bool {
+    let tid = gettid();
+    for (index, slot) in VFORK_TIDS.iter().enumerate() {
+        if slot.compare_exchange(0, -1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            lock();
+            // SAFETY: under the lock; the slot is reserved for this child.
+            unsafe { *CHILD_MUTABLE[index].get() = (*MUTABLE.get()).clone_state() };
+            unlock();
+            slot.store(tid, Ordering::Release);
+            VFORK_COUNT.fetch_add(1, Ordering::AcqRel);
+            return true;
+        }
+    }
+    false
 }
 
-/// Called by the parent when its vfork child has exec'd or exited.
-pub fn leave_vfork_child() {
-    VFORK_CHILD.store(0, Ordering::Release);
+/// Called by the parent when its vfork child `tid` has exec'd or exited.
+pub fn leave_vfork_child(tid: i32) {
+    for slot in &VFORK_TIDS {
+        if slot.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            VFORK_COUNT.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+    }
 }
 
 impl Mutable {
@@ -166,7 +194,10 @@ pub fn unlock() {
 
 /// Runs `f` with exclusive access to the mutable state.
 pub fn with<R>(f: impl FnOnce(&mut Mutable) -> R) -> R {
-    let state = if in_vfork_child() { &CHILD_MUTABLE } else { &MUTABLE };
+    let state = match vfork_slot() {
+        Some(index) => &CHILD_MUTABLE[index],
+        None => &MUTABLE,
+    };
     lock();
     // SAFETY: the lock gives exclusive access for the duration of `f`.
     let result = f(unsafe { &mut *state.get() });

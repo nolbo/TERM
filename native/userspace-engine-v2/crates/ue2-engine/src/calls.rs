@@ -25,7 +25,6 @@ pub struct Call<'a> {
     pub nr: u32,
     pub a: [usize; 6],
     pub uc: Uc,
-    pub info: *mut u8,
     pub top: usize,
     pub work: &'a mut Work,
     /// Length of the path most recently read into `work.bufs.upath`.
@@ -37,9 +36,6 @@ pub struct Call<'a> {
 pub enum Outcome {
     /// The value the guest sees in `x0`.
     Return(isize),
-    /// This is the child of a clone that shares the parent's stack: resume
-    /// the guest with result 0 and leave the engine stack to the parent.
-    ReturnInChild,
     /// Everything is staged; exec once the engine stack is released.
     Exec(Tail),
     /// A guest signal interrupted the call and its handler restarts system
@@ -175,6 +171,23 @@ unsafe fn fix_owner(uid_ptr: usize) {
 const STAT_UID: usize = 24;
 const STATX_UID: usize = 20;
 
+/// Whether an open can block: only one that waits for the other end of a
+/// FIFO, a device or a remote file, which none of these flags allow.
+fn open_may_block(flags: u64) -> bool {
+    const O_NONBLOCK: u64 = 0o4000;
+    flags & (O_PATH | O_DIRECTORY | O_NONBLOCK) == 0 && flags & (O_CREAT | O_EXCL) != (O_CREAT | O_EXCL)
+}
+
+/// Opens with the interruptible window only when the open could block.
+fn open_at(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+    let a = [dirfd, path, flags as usize, mode, 0, 0];
+    if open_may_block(flags) {
+        pool::interruptible(nr::OPENAT, a)
+    } else {
+        sys::call(nr::OPENAT, a)
+    }
+}
+
 unsafe fn open(c: &mut Call) -> Res {
     let flags = c.a[2] as u64;
     let follow = flags & O_NOFOLLOW == 0 && !(flags & O_CREAT != 0 && flags & O_EXCL != 0);
@@ -187,7 +200,7 @@ unsafe fn open(c: &mut Call) -> Res {
             // Ask without following; only a link (or what may be one behind
             // O_DIRECTORY) needs the engine to look at the final component.
             let nofollow = flags | O_NOFOLLOW;
-            match sys::interruptible(nr::OPENAT, [dirfd, path, nofollow as usize, c.a[3], 0, 0]) {
+            match open_at(dirfd, path, nofollow, c.a[3]) {
                 Err(ELOOP) | Err(ENOTDIR) if follow => match c.full(0, 1, true, false)? {
                     Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path, flags),
                 },
@@ -196,7 +209,7 @@ unsafe fn open(c: &mut Call) -> Res {
             }
         }
     };
-    match sys::interruptible(nr::OPENAT, [dirfd, path, flags as usize, c.a[3], 0, 0]) {
+    match open_at(dirfd, path, flags, c.a[3]) {
         Err(EACCES) => open_as_root(dirfd, path, flags, c.a[3]),
         Ok(fd) if flags & O_PATH != 0 && links::enabled() => path_handle(fd, flags, c.a[3]),
         result => result,
@@ -861,11 +874,14 @@ unsafe fn clone(c: &mut Call) -> Outcome {
     // stack, which is the same as passing none: both run on this stack.
     let own_stack = stack_top != 0 && stack_top != c.uc.sp();
 
+    let vfork = shares_memory && flags & CLONE_VFORK != 0;
+    let child_flags = if clears_handlers { signal::CHILD_REINSTALL } else { 0 } | if vfork { signal::CHILD_VFORK } else { 0 };
+
     if own_stack {
         // The child starts on its own stack, where no engine frame exists.
         // It resumes the guest from a frame prepared there in advance.
-        let thread = shares_memory && flags & CLONE_VFORK == 0;
-        let frame = match signal::build_child_frame(c.uc, stack_top, thread, clears_handlers) {
+        let thread = shares_memory && !vfork;
+        let frame = match signal::build_child_frame(c.uc, stack_top, stack_top, thread, child_flags) {
             Ok(frame) => frame,
             Err(errno) => return done(Err(errno)),
         };
@@ -874,60 +890,62 @@ unsafe fn clone(c: &mut Call) -> Outcome {
         } else {
             a[1] = frame;
         }
-        return done(sys::check(sys::clone_onto_frame(c.nr, a, signal::child_hook)));
-    }
-
-    // From here on the child continues in the engine exactly where the
-    // parent is, so it must start on the engine stack: a stack argument
-    // equal to the guest stack pointer is replaced by "none". The guest
-    // stack pointer comes back with the registers when the child returns.
-    if c.nr == nr::CLONE3 {
-        args[CLONE_ARGS_STACK / 8] = 0;
-        args[CLONE_ARGS_STACK_SIZE / 8] = 0;
-    } else {
-        a[1] = 0;
+        let result = sys::check(sys::clone_onto_frame(c.nr, a, signal::child_hook));
+        if vfork {
+            if let Ok(pid) = result {
+                state::leave_vfork_child(pid as i32);
+            }
+            fs::cwd_changed();
+        }
+        return done(result);
     }
 
     if shares_memory {
-        // vfork: the child runs on the guest stack while the parent is
-        // suspended, and overwrites the frame the parent must return
-        // through. Set the frame aside and put it back afterwards.
-        let Some(region) = signal::save_frame(c.info, c.uc, &mut c.work.frame) else {
-            debug!(Arg::S(b"ue2: vfork frame too large; forking instead\n"));
-            if c.nr == nr::CLONE3 {
-                args[0] &= !CLONE_VM;
-            } else {
-                a[0] &= !(CLONE_VM as usize);
-            }
-            return fork(c, a, clears_handlers);
-        };
-        return match sys::call(c.nr, a) {
-            Ok(0) => {
-                if clears_handlers {
-                    signal::install(signal::ignored_faults());
-                }
-                state::enter_vfork_child();
-                Outcome::ReturnInChild
-            }
-            result => {
-                state::leave_vfork_child();
-                signal::restore_frame(region, &c.work.frame);
-                // The child may have changed directory while this side's
-                // knowledge of the current directory was shared with it.
-                fs::cwd_changed();
-                done(result)
+        // vfork on the caller's stack. The child must not come back through
+        // the engine frames the suspended parent still lives in: it starts
+        // on an engine stack of its own, from a prepared frame that resumes
+        // the guest on the shared guest stack, where it may overwrite the
+        // parent's trap frame: that is set aside and put back.
+        let child_stack = pool::ue2_stack_acquire();
+        let frame = match signal::build_child_frame(c.uc, child_stack, c.uc.sp(), false, child_flags) {
+            Ok(frame) => frame,
+            Err(errno) => {
+                pool::ue2_stack_release(child_stack);
+                return done(Err(errno));
             }
         };
+        if c.nr == nr::CLONE3 {
+            args[CLONE_ARGS_STACK / 8] = (frame - 4096) as u64;
+            args[CLONE_ARGS_STACK_SIZE / 8] = 4096;
+        } else {
+            a[1] = frame;
+        }
+        let guard = pool::FrameGuard::new(c.top, false);
+        let result = sys::check(sys::clone_onto_frame(c.nr, a, signal::child_hook));
+        drop(guard);
+        // The child has exec'd or exited: its stack is the parent's again.
+        if let Ok(pid) = result {
+            state::leave_vfork_child(pid as i32);
+        }
+        pool::ue2_stack_release(child_stack);
+        // The child may have changed directory while this side's knowledge
+        // of the current directory was shared with it.
+        fs::cwd_changed();
+        return done(result);
     }
     fork(c, a, clears_handlers)
 }
 
 unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool) -> Outcome {
     // No thread may hold the state lock at the instant of the fork, or the
-    // child would inherit it locked for ever.
+    // child would inherit it locked for ever; and no thread may be between
+    // placing a cached directory descriptor and recording it, or the
+    // child's table and cache would disagree.
+    fs::lock_cache();
     state::lock();
     let result = sys::call(c.nr, a);
     state::unlock();
+    fs::unlock_cache();
     match result {
         Ok(0) => {
             pool::only_holder_is(c.top);
@@ -1116,12 +1134,12 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::CONNECT => {
             let address = socket_address(c, a[1], a[2], true)?;
             let (addr, len) = (address.addr, address.len);
-            address.done(sys::interruptible(nr::CONNECT, [a[0], addr, len, 0, 0, 0]))
+            address.done(pool::interruptible(nr::CONNECT, [a[0], addr, len, 0, 0, 0]))
         }
         nr::SENDTO => {
             let address = socket_address(c, a[4], a[5], true)?;
             let (addr, len) = (address.addr, address.len);
-            address.done(sys::interruptible(nr::SENDTO, [a[0], a[1], a[2], a[3], addr, len]))
+            address.done(pool::interruptible(nr::SENDTO, [a[0], a[1], a[2], a[3], addr, len]))
         }
 
         nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::SETUID
