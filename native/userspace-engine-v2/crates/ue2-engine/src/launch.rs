@@ -53,6 +53,32 @@ fn open_link_store(path: &[u8]) {
     }
 }
 
+/// The name the kernel itself gives the file at `path`, written into `out`.
+/// Every path the kernel reports later (the working directory, procfs
+/// links) uses that name, and the engine maps them back by prefix, so a
+/// root reached through a symbolic link or another mount of the same
+/// directory must be named the kernel's way. Android's app data isolation
+/// is such a case: inside an app, `/data/user/0/<app>` reaches the files
+/// through the `/data/data/<app>` mount. A path that cannot be opened is
+/// kept as given.
+fn canonical<'a>(path: &'a [u8], out: &'a mut [u8; ue2_core::path::PATH_MAX]) -> &'a [u8] {
+    let mut name = ue2_core::path::PathBuf::new();
+    if name.set(path).is_err() {
+        return path;
+    }
+    let Ok(fd) = sys::open(name.as_ptr(), O_PATH | O_CLOEXEC, 0) else { return path };
+    let mut link = ue2_core::path::PathBuf::new();
+    let read = link
+        .set(b"/proc/self/fd/")
+        .and_then(|_| crate::fs::push_decimal(&mut link, fd as u64))
+        .and_then(|_| sys::readlink(link.as_ptr(), &mut out[..]));
+    sys::close(fd as i32);
+    match read {
+        Ok(len) if len < out.len() && out[0] == b'/' && !out[..len].ends_with(b" (deleted)") => &out[..len],
+        _ => path,
+    }
+}
+
 /// Stores the configuration in a sealed memory file on `CONFIG_FD`.
 fn publish_config(flags: u32, root: &[u8], binds: &[Bind]) {
     let Ok(area) = sys::mmap(0, CONFIG_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) else {
@@ -373,6 +399,18 @@ pub unsafe fn run(stack: &Stack) -> ! {
         flags |= FLAG_LINK_STORE;
     } else if flags & FLAG_FORCE_LINK_EMULATION != 0 {
         usage(b"--emulate-links needs --link-store");
+    }
+    // Name the root and every bind source as the kernel does (see
+    // `canonical`). The names are needed until the configuration is
+    // published and when mount points are made.
+    let Ok(names) = sys::mmap(0, (MAX_BINDS + 1) * ue2_core::path::PATH_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) else {
+        fatal(&[Arg::S(b"out of memory")]);
+    };
+    let names = core::slice::from_raw_parts_mut(names as *mut [u8; ue2_core::path::PATH_MAX], MAX_BINDS + 1);
+    let (root_name, bind_names) = names.split_first_mut().unwrap();
+    let root = canonical(root, root_name);
+    for (bind, name) in binds[..nbinds].iter_mut().zip(bind_names.iter_mut()) {
+        bind.host = canonical(bind.host, name);
     }
     publish_config(flags, root, &binds[..nbinds]);
     state::load_config();

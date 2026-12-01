@@ -151,6 +151,12 @@ sleep 0.5
 kill -TERM $supervisor; kill -HUP $supervisor
 wait $supervisor
 check "--supervise forwards signals sent back to back" test "$(sort "$root/tmp/signals" 2>/dev/null | tr '\n' ' ')" = "HUP TERM "
+# A root and bind sources named through other paths (as Android's app data
+# isolation does) still map the kernel's paths back to guest paths.
+ln -sfn "$root" "$work/root-alias"
+ln -sfn /usr "$work/usr-alias"
+check "a rootfs and binds named through links keep guest paths" eval \
+    '[ "$(timeout -k 5 20 "$engine" --rootfs "$work/root-alias" --bind "$work/usr-alias:/usr" --bind /proc:/proc --bind /dev:/dev -- /bin/sh -c "cd /tmp && /bin/pwd && readlink /proc/self/cwd && cd /usr/lib && /bin/pwd" 2>&1 | tr "\n" " ")" = "/tmp /tmp /usr/lib " ]'
 check "--cwd that cannot be entered starts in /" eval '[ "$(launch --cwd /nowhere -- /bin/pwd 2>/dev/null)" = / ]'
 # Mount points are made for binds whose guest path is missing.
 mkdir -p "$work/bound" "$work/share"
