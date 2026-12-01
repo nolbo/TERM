@@ -52,8 +52,8 @@ Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 
 | 필터 | 번호 이진 탐색, 항상-직행 leaf는 번호만 읽음(커널 캐시 대상), FD 섬·mmap·clone·sendto 인자 조건 | 게스트 seccomp 해석 |
 | loader | static-PIE 자기 재배치, 커널 stack·auxv 재사용, ET_EXEC/ET_DYN + PT_INTERP, 커널식 comm | 실행 가능 stack, 16 KiB host에서 page를 공유하는 4 KiB 구간(거부) |
 | exec | commit 전 검증(권한·shebang 4단계·ELF·interpreter), 봉인 handoff, 실제 `execveat`, 실패 원자성 | `fexecve`/`AT_EMPTY_PATH` exec, 가상 setuid 파일 |
-| 프로세스 | fork, vfork(공유 stack 보관·복원, child 전용 자격 증명·시그널 상태), 새 stack clone/clone3, 스레드 직행, `CLONE_CLEAR_SIGHAND` | |
-| 시그널 | guest handler wrapper와 shadow action(`SA_RESETHAND` 포함), 엔진 구간 도착 시그널 재큐잉, blocking 호출의 EINTR/재시작, SIGSYS 보호, exec 간 mask·무시 상태 | |
+| 프로세스 | fork, vfork(child는 자기 engine stack에서 시작, 여러 스레드의 동시 vfork, child 전용 자격 증명·시그널 상태), 새 stack clone/clone3, 스레드 직행, `CLONE_CLEAR_SIGHAND` | |
+| 시그널 | guest handler wrapper(커널이 준 레지스터를 그대로 복원해 진입)와 shadow action(`SA_RESETHAND` 포함), trap 중 비동기 시그널 차단, 멈출 수 있는 호출만 guest 시그널을 받아 EINTR/재시작, SIGSYS 보호, exec 간 mask·무시 상태 | |
 | fault | guest 포인터는 fault-safe 루틴으로만 접근해 `EFAULT`, guest SIGSEGV handler 정상 동작 | |
 | 경로 | 기준 해석기(root 탈출 불가, bind, procfs link), 디렉터리 FD 캐시, 낙관적 NOFOLLOW, 세 종류 무효화, procfs link handle | symlink 결과 캐시, chroot(무동작만) |
 | 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시 | 저장되는 소유권·mode, DAC 검사 |
@@ -80,8 +80,25 @@ capability를 막아 커널로 재현할 수 없으므로 엔진 전용 군(`ide
 
 군: `paths`, `files`, `procfs`, `identity`, `descriptors`, `processes`, `exec`, `signals`,
 `interrupts`(FIFO open의 EINTR/재시작, 기본 동작 종료, EFAULT, guest SIGSEGV handler,
-`SA_RESETHAND`, 엔진 구간 시그널 폭주), `sockets`(긴 경로 포함), `memory`, `names`,
-`hardlinks`, `vestibule`, `budget`(호출당 host syscall 수).
+`SA_RESETHAND`, 시그널 폭주, alternate stack에서 trap 중 시그널 폭주와 레지스터 보존),
+`sockets`(긴 경로 포함), `memory`, `names`, `hardlinks`, `vestibule`, `budget`(호출당 host
+syscall 수).
+
+`tests/pty_session.py`는 PTY로 대화형 bash를 띄워 창 크기 변경과 SIGWINCH, Ctrl-C,
+Ctrl-Z/bg/jobs/kill, here-doc, tty 판별, 입력을 확인한다. 엔진과 커널(bubblewrap)의 결과가
+같다.
+
+### 3.3 Go toolchain
+
+Debian rootfs에 `golang-go`(1.24)를 설치해 엔진 안에서 `go build`와 실행을 반복했다.
+`tests/fixtures/gostress`는 비동기 선점(SIGURG), 16개 스레드의 동시 파일 작업, 병렬
+subprocess(vfork), TCP loopback, 시그널 전달을 섞는다. 빈 캐시에서의 빌드 6회와 실행이
+모두 성공했고 출력은 커널과 같다(빌드 시간 7.3–7.6 s, 커널 6.4–6.7 s).
+
+이 과정에서 세 결함을 찾아 고쳤다(I19–I21): Rust에서 guest handler를 부르며 Go가 x28에
+두는 goroutine 포인터를 깨뜨린 것, vfork child가 부모가 아직 쓰는 engine stack frame을
+덮은 것, alternate stack 맨 위의 trap frame을 trap 중 도착한 다른 시그널의 frame이 덮은
+것. 세 번째는 `interrupts` 군의 alternate stack 시험이 재현한다(수정 전 엔진에서 실패 확인).
 
 ### 3.2 실제 배포판
 
@@ -124,6 +141,8 @@ hardlink가 되는 저장소(제품의 `NATIVE` 형식):
 | --- | ---: | ---: | ---: | ---: | --- |
 | 설치 | 100.9 s | 91.8 s | 52.0 s | 48.0 s | 동일(325) |
 | 개발 작업(3회) | 8.3–9.0 s | 11.2–11.5 s | 4.1–4.7 s | 6.6–6.9 s | 3회 모두 동일 |
+| 설치(최종 엔진 재측정) | 102.8 s | 95.4 s | 54.5 s | 49.8 s | 동일(325) |
+| 개발 작업(최종 엔진, 3회) | 8.4–8.6 s | 11.4–11.5 s | 4.1–4.4 s | 6.6–7.0 s | 3회 모두 동일 |
 
 hardlink가 거부되는 저장소의 구성(PRoot `--link2symlink`, v2 `--link-store`·`--emulate-links`):
 
@@ -149,8 +168,8 @@ v2는 상주 프로세스가 없고, 엔진 몫은 각 프로세스의 private d
 
 ### 4.3 커널 대비(호스트)
 
-같은 rootfs의 개발 작업을 bubblewrap(커널)과 v2로 3회씩 실행: 커널 3.1–3.7 s(CPU
-5.6 s), v2 4.1–4.6 s(CPU 6.7 s), 출력 동일. 이 작업에서 v2는 약 19.7만 번 trap했다
+같은 rootfs의 개발 작업을 bubblewrap(커널)과 v2로 3회씩 실행: 커널 3.2–3.3 s(CPU
+5.5 s), v2 4.1–4.3 s(CPU 6.6–6.8 s), 출력 동일. 이 작업에서 v2는 약 19.7만 번 trap했다
 (stat 7.2만, open 4만, fstat 2.9만, readlink 1.7만, unlink 1.2만). trap 하나의 신호
 왕복은 약 1.3 µs이므로, 코드 연결(P 경로)로 줄일 수 있는 몫은 이 작업에서 약 6%다.
 
@@ -158,10 +177,12 @@ v2는 상주 프로세스가 없고, 엔진 몫은 각 프로세스의 private d
 
 | 연산 | 커널 | v2 | | 연산 | 커널 | v2 |
 | --- | ---: | ---: | --- | --- | ---: | ---: |
-| read | 236 | 255 | | stat(짧은 경로) | 1,288 | 2,721 |
-| getppid | 171 | 194 | | stat(깊은 경로) | 1,692 | 2,818 |
-| fstat | 968 | 2,244 | | open+close | 1,611 | 3,811 |
-| fork+wait | 162,529 | 243,474 | | vfork+exec+wait | 376,290 | 655,981 |
+| read | 236 | 254 | | stat(짧은 경로) | 1,291 | 2,861 |
+| getppid | 170 | 193 | | stat(깊은 경로) | 1,703 | 2,812 |
+| fstat | 973 | 2,250 | | open+close | 1,610 | 4,479 |
+| fork+wait | 160,965 | 251,301 | | vfork+exec+wait | 404,748 | 649,731 |
+
+open+close에는 시그널 창(mask 변경 2회, I13)이 포함된다.
 
 redroid에서 같은 연산의 가속 PRoot(동적, preload)는 stat 8,095, open+close 11,659,
 fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
@@ -182,12 +203,15 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I10 | exec의 `execveat`는 engine stack 반납 후 signal stack에서, 모든 시그널을 막고 수행 | vfork child가 stack 칸을 쥔 채 떠나지 않게, 새 image의 loader가 mask를 복원하기 전에 전달되지 않게 |
 | I11 | session ABI 상수는 빌드 시 상수 | 필터가 exec 전에 알아야 하는 값 |
 | I12 | target은 hard-float `aarch64-unknown-linux-gnu` | softfloat target 없음. T 경로는 커널이 FP 상태를 보존한다. P 경로 구현 시 재결정 |
-| I13 | **설계 §7의 "엔진 구간 지연·되감기"를 재큐잉 방식으로 구현**: 엔진은 guest 시그널을 막지 않고, 엔진 구간에 도착한 시그널은 wrapper가 `rt_tgsigqueueinfo`로 다시 넣고 그 구간 동안 모두 막는다 | 평상시 비용 0. blocking 호출(`x9=1` 표시)은 EINTR로 끝내고 handler의 `SA_RESTART`에 따라 guest 명령에서 재시작 |
+| I13 | **설계 §7의 "엔진 구간 지연·되감기"를 창(window) 방식으로 구현**: trap 동안 비동기 시그널은 막고, 멈출 수 있는 호출(대기 가능한 open, connect, sendto)만 guest mask로 열어 둔다. 그 사이 도착한 시그널은 wrapper가 다시 넣고 호출을 EINTR로 끝내며, handler의 `SA_RESTART`에 따라 guest 명령에서 재시작한다 | 처음에는 trap 전체를 열어 두었으나 I21의 frame 손상이 생겼다. 창은 open 한 번에 host 호출 2회(약 0.65 µs)를 더한다 |
 | I14 | guest 메모리는 asm 복사 루틴으로만 접근하고, 그 범위의 fault를 `EFAULT`로 바꾼다 | SIGSEGV/SIGBUS는 항상 wrapper로 등록 |
 | I15 | 권한 판정은 euid가 아니라 capability로 | setpriv(man-db)가 keepcaps 후 uid를 먼저 바꾼다 |
 | I16 | root 의미는 실패한 경우에만 처리한다(EACCES/EPERM 뒤 재시도) | 일반 경로 비용 0. 디렉터리만 실제 mode에 소유자 rwx를 유지 |
 | I17 | **hardlink 에뮬레이션은 설계 §9.3의 xattr 대신 stub의 size·mtime과 slot 디렉터리**로 | xattr·host hardlink가 필요 없다. stub 판별은 이미 받은 stat의 mode로, 비용 0. slot 디렉터리 수가 원자적 link 수 |
-| I18 | vfork child는 자격 증명·SIGSYS 상태를 복사본에서 바꾼다 | 부모와 주소 공간을 공유한다 |
+| I18 | vfork child는 자격 증명·SIGSYS 상태를 복사본에서 바꾸고, 디렉터리·cwd 캐시를 쓰지 않는다. thread id로 추적한다 | 부모와 메모리는 공유하지만 FD 표는 다르다. Go는 여러 스레드에서 동시에 vfork한다 |
+| I19 | guest handler는 asm 발판으로 진입한다. 판단은 Rust가 하고, 모든 일반 레지스터를 커널이 준 값으로 되돌려 분기한다 | Go는 handler에서 x28(goroutine)을 읽는다 |
+| I20 | vfork child는 자기 engine stack slot에서 준비된 frame으로 시작해 `rt_sigreturn`으로 guest에 돌아간다. 부모가 재개 후 slot을 반납한다 | child가 부모의 engine frame 위로 돌아오며 덮어썼다 |
+| I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
 
@@ -199,9 +223,10 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 - **소유권·mode는 저장되지 않는다.** 모든 파일이 root 소유로 보이고 `chown`은 존재 확인 후
   성공만 돌려준다. 비root guest의 권한 검사는 실제 Android 소유자 기준이다.
 - **guest의 ptrace 디버거**는 trap마다 SIGSYS 정지를 본다(gdb는 `handle SIGSYS nostop noprint pass`).
+- **handler가 있는 시그널은 trap 동안 기다린다.** 창이 없는 엔진 호출(예: 아주 느린 원격
+  파일시스템의 stat)은 그 시그널로 중단되지 않는다. 기본 동작 시그널도 같다.
 - **게스트 seccomp, 실제 chroot, `sendmsg` 주소 변환**은 미구현이다.
 - **PRoot 형식(`EMULATED`/`LEGACY_EMULATED`) Environment는 열 수 없다.** 변환 도구가 필요하다.
-- **Go 등 raw syscall 프로그램**은 동작하지만(raw 시험 통과) Go toolchain으로 검증하지 않았다.
 
 ## 7. 다음 단계
 

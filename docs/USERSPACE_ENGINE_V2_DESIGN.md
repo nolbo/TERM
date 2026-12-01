@@ -294,10 +294,12 @@ SIGSYS handler는 `SA_ONSTACK`으로 등록한다. 게스트가 altstack을 등�
 altstack도 없고 stack도 작은 스레드가 연결되지 않은 raw syscall을 하면 일반 시그널과
 같은 이유로 실패할 수 있다(알려진 한계, 진단 계수 제공).
 
-**구현(I13):** 엔진 구간의 지연·되감기는 재큐잉으로 구현했다. 엔진은 guest 시그널을 막지
-않고, 엔진 구간에 도착한 시그널은 wrapper가 다시 대기열에 넣은 뒤 그 구간 동안만 모두
-막는다. 표시된 blocking 호출은 EINTR로 끝나고 handler의 `SA_RESTART`에 따라 guest 명령에서
-재시작한다. 평상시 비용은 0이다. 자세한 내용은 구현 현황 §5를 따른다.
+**구현(I13, I19–I21):** trap 동안 비동기 시그널은 막는다. 엔진은 자기 stack에서 돌기 때문에,
+열어 두면 커널이 중첩된 시그널 frame을 alternate stack 맨 위(즉 trap frame 자리)에 놓는다.
+멈출 수 있는 호출만 guest mask로 창을 열고, 그동안 trap frame을 보관한다. 창에서 도착한
+시그널은 wrapper가 다시 대기열에 넣고 호출을 EINTR로 끝내며, handler의 `SA_RESTART`에 따라
+guest 명령에서 재시작한다. guest handler는 커널이 준 레지스터를 그대로 받는다. 자세한 내용은
+구현 현황 §5를 따른다.
 
 이 절은 설계에서 **가장 위험한 부분**이다. 검증용으로 "엔진 구간 전후에 실제
 `rt_sigprocmask`로 전부 차단"하는 느리지만 단순한 기준 구현을 빌드 옵션으로 두고
@@ -505,7 +507,7 @@ link 그룹)로 기록하는 새 레코드를 추가하고, 이를 모르는 rea
 | 직행 호출(read, lseek, getppid …) | 0 | 0 | trap도 없음 |
 | `getuid`, `sigprocmask` | 0 | 0 | 엔진 상태에서 응답 |
 | `stat`/`lstat`/`fstat`, 기본 메타데이터 | 1 | 1 | 절대·cwd 상대·없는 파일 포함 |
-| `open`(일반 파일) | 1 | 1 | |
+| `open`(일반 파일) | 1 | 3 | 대기 가능한 open은 시그널 창(mask 2회). `O_DIRECTORY`·`O_NONBLOCK`·`O_PATH`·`O_EXCL` 생성은 1 |
 | `readlink`, `getcwd`, `mkdir`, `rmdir` | 1 | 1 | |
 | `access(F_OK)` | 1 | 1 | |
 | `access(R_OK…)` | 1 | 2 | link 여부를 먼저 확인 |
