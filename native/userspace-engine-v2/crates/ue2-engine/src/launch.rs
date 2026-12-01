@@ -141,12 +141,7 @@ fn for_each_child(found: &mut dyn FnMut(i32)) {
         let Ok(fd) = sys::open(path.as_ptr(), O_CLOEXEC, 0) else { return };
         let read = sys!(nr::READ, fd, stat.as_mut_ptr(), stat.len()).unwrap_or(0);
         sys::close(fd as i32);
-        // "pid (comm) state ppid ...": comm may contain anything but ')'
-        // ends at the last one.
-        let Some(close) = stat[..read].iter().rposition(|byte| *byte == b')') else { return };
-        let mut fields = stat[close + 1..read].split(|byte| *byte == b' ').filter(|field| !field.is_empty());
-        let _state = fields.next();
-        if fields.next().and_then(ue2_core::procfs::parse_pid) == Some(me) {
+        if ue2_core::procfs::parent_in_stat(&stat[..read]) == Some(me) {
             found(pid);
         }
     });

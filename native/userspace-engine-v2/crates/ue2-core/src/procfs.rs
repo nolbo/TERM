@@ -54,9 +54,27 @@ pub fn parse_pid(bytes: &[u8]) -> Option<i32> {
     Some(bytes.iter().fold(0, |value, digit| value * 10 + (digit - b'0') as i32))
 }
 
+/// The parent pid in the text of `/proc/<pid>/stat`: "pid (comm) state
+/// ppid ...", where comm may hold spaces and parentheses but ends at the
+/// last closing one.
+pub fn parent_in_stat(stat: &[u8]) -> Option<i32> {
+    let close = stat.iter().rposition(|byte| *byte == b')')?;
+    let mut fields = stat[close + 1..].split(|byte| *byte == b' ').filter(|field| !field.is_empty());
+    fields.next()?;
+    parse_pid(fields.next()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_parent_in_a_stat_line() {
+        assert_eq!(parent_in_stat(b"42 (sh) S 7 42 42 0 -1"), Some(7));
+        assert_eq!(parent_in_stat(b"42 (a) b) (c) R 1 42"), Some(1));
+        assert_eq!(parent_in_stat(b"42 (sh)"), None);
+        assert_eq!(parent_in_stat(b"garbage"), None);
+    }
 
     #[test]
     fn recognises_only_the_host_naming_links() {
