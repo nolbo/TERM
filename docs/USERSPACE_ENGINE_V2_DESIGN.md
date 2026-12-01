@@ -1,11 +1,15 @@
 # Userspace Linux 기반 엔진 v2 설계
 
-작성일: 2026-12-01. 상태: **설계 제안(구현 전)**. 워크트리 `work/userspace-engine-v2`.
+작성일: 2026-12-01. 상태: **설계 기준, M1 구현 진행**. 워크트리 `work/userspace-engine-v2`.
+실제 구현 범위·측정·설계 대비 변경은 [구현 현황](USERSPACE_ENGINE_V2_IMPLEMENTATION.md)을 따른다.
 
 이 문서는 Userspace Linux(Rootless)의 실행 엔진을 자체 설계·구현하기 위한 독립
 설계다. 제품의 현재 엔진(PRoot), 설치된 Environment, 기본 동작은 이 문서로 바뀌지
-않는다. 2026-10-28의 [기존 자체 엔진 설계](USERSPACE_ENGINE_DESIGN.md)와 그 구현
-워크트리는 수정하지 않았으며, 차이는 [§15](#15-기존-자체-엔진-설계와의-관계)에 적는다.
+않는다. 사용자 지시(2026-12-01)에 따라 이 작업은 `work/userspace-engine`과 **별개로**
+진행하며 나중에 두 워크트리의 품질과 결과를 비교한다. 그쪽의 코드와 `dev`의 기존
+`native/userspace-engine` crate는 재사용하지 않고, 2026-10-28의
+[기존 자체 엔진 설계](USERSPACE_ENGINE_DESIGN.md)와 그 워크트리는 수정하지 않는다.
+설계상의 차이는 [§15](#15-기존-자체-엔진-설계와의-관계)에 적는다.
 
 수치는 두 종류로 구분한다. **관찰**은 저장소에 기록된 측정이고, **예산**은 설계
 추정에서 도출한 채택 조건이다. 예산은 달성된 성능이 아니다. 플랫폼 사실 중 실기기에서
@@ -100,7 +104,7 @@ aarch64 Linux 호스트와 redroid이며 enforcing 실기기 결과는 없다.
 | D4 | **고정 주소 현관(vestibule) 2페이지 + ASLR되는 static-PIE 엔진 본체** | exec를 넘어 필터가 유효. 고정 영역 최소화 |
 | D5 | 코드 연결은 메모리 수정이 아니라 **내용 주소 캐시 파일의 overlay 매핑** | `execmod` 불필요, page cache 공유로 프로세스당 private dirty 0 |
 | D6 | **스레드별 엔진 상태 없음.** 호출 단위 context를 lock-free pool에서 빌림 | TLS·레지스터 탈취 불필요. 스레드 생성은 커널 직행 |
-| D7 | FD 번호는 커널 그대로. 엔진 내부 FD는 상위 예약 구간 | read/write/epoll 직행, SCM_RIGHTS 무변환 |
+| D7 | FD 번호는 커널 그대로. 엔진 내부 FD는 **낮은 번호의 작은 섬**(960~1023) | read/write/epoll 직행, SCM_RIGHTS 무변환. 높은 번호는 fork마다 FD 테이블 복사 비용을 키움(실측) |
 | D8 | 시그널은 커널이 전달. 엔진은 얇은 wrapper로 **엔진 내부 구간만** 지연·되감기 | frame·altstack·restart 의미를 커널에 맡김 |
 | D9 | 경로는 **낙관적 NOFOLLOW + 디렉터리 FD 캐시 + 공유 세대 카운터** | warm 경로에서 추가 syscall 0, 커널 path walk는 오히려 짧아짐 |
 | D10 | 메타데이터는 **inode에 붙는 sparse xattr**, 기본값인 파일은 표식 없음 | journal·공유 DB·전역 락 없음. rename/hardlink에 자동 추종 |
@@ -128,34 +132,42 @@ P와 T는 같은 dispatcher와 같은 syscall 의미 구현을 호출한다. 차
 ### 4.1 필터 계약
 
 필터는 launcher가 한 번 설치하고 이후 모든 fork/exec가 상속한다. 내용은 세션 동안
-불변이므로 `{gate 주소, 예약 FD 하한, 분류 표 버전}`이 세션 ABI가 된다.
+불변이므로 `{gate 주소, FD 섬 범위, 분류 표 버전}`이 세션 ABI가 된다.
 
 ```text
-if arch != AARCH64                         → KILL_PROCESS
-if instruction_pointer == GATE_SVC + 4     → ALLOW        # 엔진의 유일한 svc
-if nr == mmap && args == BOOTSTRAP_SIGNATURE → ALLOW      # exec 직후 vestibule 매핑 1회용
-switch nr:
-  항상 직행 집합                             → ALLOW
-  FD 직행 집합: args[0](u32) < FD_BASE      → ALLOW, 아니면 TRAP
-  인자 조건 집합(아래 표)                    → ALLOW 또는 TRAP
-  default                                  → TRAP
+if arch != AARCH64                          → KILL_PROCESS
+if nr ∈ 소수의 고빈도 항상-직행 호출          → ALLOW
+nr에 대한 이진 탐색 → 같은 처리를 받는 번호 구간마다 leaf 하나
+  항상 직행 leaf                             → ALLOW        # arch와 nr만 읽음
+  그 외 leaf: instruction_pointer == GATE    → ALLOW        # 엔진 자신
+              (mmap) bootstrap 서명 일치      → ALLOW        # exec 직후 1회
+              인자 조건 판정                  → ALLOW / TRAP / ERRNO
 ```
 
+번호만으로 결정되는 leaf는 architecture와 번호 외에는 읽지 않는다. 커널 5.11 이후는
+이런 판정을 번호별 bitmap으로 캐시하므로 항상-직행 호출은 필터를 실행하지 않는다.
+gate 주소 검사를 맨 앞에 두면 모든 호출이 캐시 대상에서 빠지므로 **직행이 아닌 leaf
+안에서만** 검사한다. 어떤 호출도 수십 명령 이상을 실행하지 않도록 탐색 깊이를 시험으로
+제한한다.
+
 상속된 Android 필터는 별도로 평가되고 더 제한적인 결과가 우선한다. v2 필터는 그 결과를
-덮지 않는다. `BOOTSTRAP_SIGNATURE`는 `addr==VESTIBULE`, `len`, `prot==R|X`,
-`flags==MAP_PRIVATE|MAP_FIXED_NOREPLACE`, `fd==LOADER_FD`가 모두 일치할 때만 허용한다.
-loader는 exec 직후 이 mmap 하나만 자기 text에서 호출하고 나머지는 전부 gate로 보낸다.
+덮지 않는다. bootstrap 서명은 `addr==VESTIBULE`, `len`, `prot==R|X`,
+`flags==MAP_PRIVATE|MAP_FIXED_NOREPLACE`, `fd==LOADER_FD`, 파일 offset이 모두 일치할
+때만 허용한다. loader는 exec 직후 이 mmap 하나만 자기 text에서 호출하고 나머지는 전부
+gate로 보낸다. 엔진 실행 파일 전체에 `svc` 명령은 gate와 이 pre-gate 두 개뿐이며
+시험이 개수를 검사한다.
 
 ### 4.2 syscall 분류
 
 | 계층 | 조건 | 대표 syscall |
 | --- | --- | --- |
 | K 항상 | 엔진 상태와 무관, 의미 동일 | futex, clock_*, nanosleep, sched_*, getpid/gettid, getrandom, brk, madvise, munmap, wait4/waitid, kill/tgkill, pipe2, socket, epoll_*, eventfd2, timerfd_*, sigaltstack, rt_sigsuspend, rt_sigtimedwait, rt_sigreturn, exit, exit_group, setsid/setpgid, rseq |
-| K FD | `fd < FD_BASE` | read/write 계열, pread/pwrite, lseek, fsync, ftruncate, fallocate, flock, ioctl, getdents64, sendfile/splice, recvmsg/recvfrom, shutdown, getsockopt/setsockopt, epoll_ctl, dup |
-| K 인자 | BPF로 판정 가능 | `mmap`: 익명 ∧ ¬MAP_FIXED ∧ ¬PROT_EXEC · `mprotect`: ¬PROT_EXEC · `clone`: CLONE_VM∧CLONE_THREAD · `sendto`: 주소 NULL · `accept4`: 주소 NULL · `fcntl`: F_DUPFD 대상 < FD_BASE |
+| K 항상(FD) | 번호만으로 직행 | read/write 계열, pread/pwrite, lseek, fsync, ftruncate, fallocate, flock, getdents64, sendfile/splice, recvmsg/recvfrom, shutdown, getsockopt/setsockopt, epoll_ctl, dup, mprotect |
+| K 섬 밖 | 해당 인자의 FD가 엔진 섬 밖 | close, fcntl, ioctl, dup3(새 번호) |
+| K 인자 | BPF로 판정 가능 | `mmap`: 익명 ∧ ¬MAP_FIXED ∧ ¬PROT_EXEC · `clone`: CLONE_VM∧CLONE_THREAD · `sendto`: 주소 NULL |
 | 엔진(P/T) 경로 | 경로 인자 | openat, newfstatat/statx, readlinkat, faccessat, unlinkat, renameat*, mkdirat, mknodat, symlinkat, linkat, chdir, chroot, utimensat, truncate, *xattr, statfs, inotify_add_watch |
 | 엔진 신원·메타 | 가상 상태 | fstat, fchmod*, fchown*, get/set*id, getgroups/setgroups, capget/capset, umask, getcwd, uname, prlimit64(NOFILE) |
-| 엔진 수명 | 프로세스 전이 | execve/execveat, fork형 clone, vfork형 clone, clone3, rt_sigaction, rt_sigprocmask, 실행·파일·고정 주소 mmap, 실행 mprotect, close_range, fchdir |
+| 엔진 수명 | 프로세스 전이 | execve/execveat, fork형 clone, vfork형 clone, clone3, rt_sigaction, rt_sigprocmask, 실행·파일·고정 주소 mmap, close_range, chdir/fchdir |
 | 엔진 주소 | 포인터 안의 경로 | bind, connect, 주소 있는 sendto/sendmsg, getsockname/getpeername, 주소 받는 accept4 |
 | 정책 | 지원 불가 또는 미정의 | seccomp/prctl(SECCOMP)([§10](#10-가상화-표면과-알려진-차이)), ptrace(통과), mount 계열, io_uring_*(ENOSYS), 알 수 없는 번호(ENOSYS + 계수) |
 
@@ -166,14 +178,27 @@ Android 제약, 테스트)에서 생성한다. 새 번호를 무조건 직행시
 `fstat`이 K가 아닌 이유는 가상 소유권·mode 때문이다([§9.2](#92-신원과-메타데이터)).
 연결된 libc 지점에서는 실제 fstat 한 번에 수십 ns가 더해질 뿐이다.
 
-### 4.3 예약 FD 구간
+읽기·쓰기 계열을 FD 값과 무관하게 직행시키는 것은 엔진에 가상 FD가 없기 때문이다.
+게스트가 엔진 FD를 읽어도 해가 없고(설정은 봉인된 memfd), 보호가 필요한 것은 엔진
+FD를 **닫거나 덮어쓰거나 close-on-exec로 바꾸는** 호출뿐이다. `mprotect`는 JIT가
+자주 호출하고 엔진이 할 일이 없으므로 직행이다.
 
-엔진 내부 FD(디렉터리 캐시, handoff, 설정, loader, exe slot)는 `FD_BASE` 이상에만
-둔다. 게스트의 `close`/`dup3`/`fcntl`/`close_range`가 이 구간을 건드리면 TRAP으로
-엔진에 들어와 "열려 있지 않음"(EBADF) 또는 한도 초과로 처리된다. 게스트가 보는
-`RLIMIT_NOFILE`은 예약분만큼 줄인다. 게스트가 수만 개의 FD를 열어 커널이 예약 구간
-번호를 내주는 경우에도 번호 충돌은 없고, 그 FD의 호출이 T 경로로 느려질 뿐 의미는
-유지된다. `/proc/self/fd` 목록에는 예약 FD가 보인다(알려진 차이).
+### 4.3 엔진 FD 섬
+
+엔진 내부 FD(엔진 실행 파일, 설정, handoff, exe slot, 공유 page, 디렉터리 캐시)는
+960~1023의 고정 번호에 둔다. 번호가 낮은 이유는 측정 결과다. 커널은 프로세스의 FD
+테이블을 **열려 있는 가장 높은 번호**에 맞춰 잡고 fork마다 전체를 복사한다. 엔진 FD를
+번호 공간 최상단(31744 이상)에 두었을 때 fork와 vfork가 각각 약 100 µs 느려졌고,
+1024 미만으로 옮기자 사라졌다([구현 현황](USERSPACE_ENGINE_V2_IMPLEMENTATION.md)).
+
+- 섬의 쓰지 않는 칸도 placeholder로 열어 둔다. 커널이 섬의 번호를 게스트에 내주지
+  않으므로 게스트 FD는 섬을 건너뛰어 흐른다(959 다음은 1024).
+- 게스트가 섬의 번호를 명시적으로 요구하는 `close`/`dup3`/`fcntl`/`ioctl`만 TRAP으로
+  들어와 EBADF를 받는다. 섬 밖의 FD는 값이 아무리 커도 직행이다.
+- `close_range`는 섬을 피해 나눠 실행한다. `/proc/self/fd` 목록에는 섬이 보인다(알려진 차이).
+- 실제 `RLIMIT_NOFILE`은 섬 끝보다 낮아지면 다음 exec가 FD를 놓을 수 없다. 게스트가
+  더 낮은 한도를 설정하면 값을 기억해 되돌려 보여 주되 실제 한도는 섬 끝 이상으로
+  둔다. 이 경우 한도는 강제되지 않는다(알려진 차이).
 
 ## 5. 코드 연결(patch)과 캐시
 
@@ -312,22 +337,30 @@ handoff와 함께 자기 자신을 exec한다. 로그인 셸의 cmdline이 처�
   시도한다. `openat(…|O_NOFOLLOW)`가 성공하거나 `fstatat(…, AT_SYMLINK_NOFOLLOW)`가
   symlink가 아님을 보이면 그 한 번으로 끝난다. symlink일 때만 `readlinkat` 뒤 엔진이
   대상을 게스트 규칙으로 해석해 재시도한다.
-- **디렉터리 FD 캐시.** 정규화된 게스트 디렉터리 경로 → `O_PATH` FD(예약 구간). 절대
-  경로는 부모 접두부를 해시로 찾고 `*at(dirfd, name)`으로 호출한다. 커널은 host의 긴
-  접두부(`/data/user/0/…/rootfs`) 대신 구성 요소 하나만 걷는다. miss는 가장 긴 캐시된
-  조상에서부터 구성 요소마다 `openat(O_PATH|O_NOFOLLOW|O_DIRECTORY)` 한 번으로 내려가고
-  그 FD가 곧 캐시 항목이 된다.
-- **단일 이름 상대 경로.** `openat(dirfd, "name")`이나 cwd 기준의 `"name"`처럼 `/`와
-  `..`이 없는 이름은 게스트의 dirfd/cwd를 그대로 써서 커널에 넘긴다. 그 디렉터리가
-  어디든 한 구성 요소 조회는 이름공간 안에 머문다. `fts`·`find`·`rm -r`·git의
-  주된 패턴이 native 비용에 가깝게 된다.
-- **symlink 결과 캐시.** `(부모 항목, 이름) → 해석 결과`의 작은 LRU. `/usr/bin/python3`,
-  `lib*.so.N` 같은 반복 symlink를 두 번째부터 한 번의 호출로 처리한다.
-- **무효화.** Environment마다 공유 page 하나에 세대 카운터를 둔다. 디렉터리 rename,
-  rmdir, symlink의 unlink·덮어쓰기에서 증가시키고 모든 캐시 조회는 세대를 한 번
-  읽어 비교한다. 파일 생성·일반 파일 unlink·symlink 생성은 기존 긍정 항목을 무효화하지
-  않으므로 증가시키지 않는다. 공유 page가 손상돼도 결과는 불필요한 flush 또는 해당
+- **디렉터리 FD 캐시.** 게스트가 쓴 그대로의 디렉터리 경로 → `O_PATH` FD(섬의 캐시
+  칸). 절대 경로는 마지막 `/` 앞부분을 키로 찾고 `*at(dirfd, name)`으로 호출한다.
+  커널은 host의 긴 접두부(`/data/user/0/…/rootfs`) 대신 구성 요소 하나만 걷는다.
+  miss는 기준 해석기로 디렉터리를 한 번 해석하고 `O_PATH|O_DIRECTORY|O_NOFOLLOW`로
+  열어 캐시에 넣는다. 키가 link를 거치는 경로(`/bin` → `usr/bin`)여도 캐시되며
+  "link 경유" 표시를 단다.
+- **단일 이름 상대 경로.** cwd 기준의 `"name"`처럼 `/`와 `..`이 없는 이름은 그대로
+  커널에 넘긴다. 단, 그 디렉터리 바로 아래에 bind가 있거나 procfs 안이면 안 되므로
+  cwd의 성격(평범/특수)을 한 번 판정해 기억하고 `chdir`/`fchdir`/vfork 복귀 때
+  버린다. 임의의 dirfd는 기억할 수 없어 `/proc/self/fd/N`을 한 번 읽어 판정한다
+  (host 호출 2회). `fts`·`find`·`rm -r`의 주된 패턴이 걷기 없이 처리된다.
+- **무효화.** Environment마다 공유 page 하나에 세 계수기를 둔다.
+  - *디렉터리 rename:* 어떤 경로든 뜻이 바뀔 수 있으므로 모든 프로세스의 캐시를 비운다.
+  - *symlink 삭제·교체:* "link 경유" 항목만 버린다.
+  - *디렉터리 삭제:* 항목이 죽은 디렉터리를 쥐고 있을 수 있다. 죽은 디렉터리는 모든
+    조회에 `ENOENT`를 주므로, 삭제 이후 살아 있음이 확인되지 않은 항목을 통한 호출이
+    **`ENOENT`를 낼 때만** `fstat`으로 link 수를 확인한다. 죽었으면 항목을 버리고
+    호출을 다시 수행한다. `rm -rf`나 mkdir/rmdir 반복이 캐시를 흔들지 않는다.
+
+  파일 생성·일반 파일 unlink·symlink 생성은 기존 항목을 틀리게 만들 수 없으므로 아무
+  계수기도 올리지 않는다. 공유 page가 손상돼도 결과는 불필요한 비움 또는 해당
   프로세스의 일시적 stale이며 다른 상태로 번지지 않는다.
+- **symlink 결과 캐시.** 마지막 구성 요소가 link인 반복 조회(`/usr/bin/python3`,
+  `lib*.so.N`)를 줄이는 작은 LRU. 아직 구현하지 않았으며 측정 후 결정한다.
 - **bind.** 정규 게스트 경로 기준의 작은 정렬 표. 디렉터리 bind는 구성 요소 경계에서,
   파일 bind(`/etc/resolv.conf` 등)는 부모 항목의 표식이 있을 때만 검사한다. 외부에서
   바뀔 수 있는 공유 저장소 아래에는 긍정·부정 캐시를 두지 않는다.
@@ -454,19 +487,25 @@ link 그룹)로 기록하는 새 레코드를 추가하고, 이를 모르는 rea
 | idle | 엔진 기인 주기 wakeup 0 | 반응형 구조 |
 
 **호출당 host syscall 계약.** 엔진 계층 호출 하나가 gate로 내보내는 syscall 수의 상한이다.
-계수로 검사하며 초과는 시간 결과와 무관하게 회귀로 취급한다.
+게스트에서 읽을 수 있는 계수기로 검사하며(`budget` 시험군), 초과는 시간 결과와 무관하게
+회귀로 취급한다. "현재"는 구현이 시험으로 보장하는 값이다.
 
-| 게스트 호출(warm 캐시) | 상한 | 비고 |
-| --- | ---: | --- |
-| `stat`/`lstat`/`fstat`, 기본 메타데이터 | 1 | 표식이 있으면 2 |
-| `open`(일반 파일, 기존 또는 생성) | 1 | 표현 불가능한 mode로 생성하면 2 |
-| 마지막 구성 요소가 symlink인 `stat`/`open` | 1 | 결과 캐시 miss면 3 |
-| `access`, `readlink`, `chdir`, `mkdir` | 1 | |
-| `unlink`, `chmod`, `chown` | 2 | stub·표식 확인 포함. 표현 불가능한 값이면 +1 |
-| `rename` | 3 | 대상 확인과 세대 증가 조건 판정 포함 |
-| hardlink된 파일의 `stat` | 4 | 에뮬레이션 저장소에서만 |
-| 캐시되지 않은 디렉터리 구성 요소 | +1/개 | 그 FD가 캐시가 됨 |
-| `execve` | loader 고정 비용 + PT_LOAD 수 + overlay 구간 수에 비례 | 상태 replay·색인 구성 없음 |
+| 게스트 호출(warm 캐시) | 설계 상한 | 현재 | 비고 |
+| --- | ---: | ---: | --- |
+| 직행 호출(read, lseek, getppid …) | 0 | 0 | trap도 없음 |
+| `getuid`, `sigprocmask` | 0 | 0 | 엔진 상태에서 응답 |
+| `stat`/`lstat`/`fstat`, 기본 메타데이터 | 1 | 1 | 절대·cwd 상대·없는 파일 포함 |
+| `open`(일반 파일) | 1 | 1 | |
+| `readlink`, `getcwd`, `mkdir`, `rmdir` | 1 | 1 | |
+| `access(F_OK)` | 1 | 1 | |
+| `access(R_OK…)` | 1 | 2 | link 여부를 먼저 확인 |
+| dirfd 상대 `fstatat` | 1 | 2 | dirfd의 성격을 매번 확인 |
+| `unlink` | 2 | 2 | 대상이 link인지 확인 |
+| `rename` | 3 | 3 | 옮겨지는 것과 대체되는 것의 종류 확인 |
+| 마지막 구성 요소가 symlink인 `stat`/`open` | 1 (miss 3) | 깊이+2 | 결과 캐시 미구현 |
+| hardlink된 파일의 `stat` | 4 | — | 에뮬레이션 미구현 |
+| 캐시되지 않은 디렉터리 | +1/구성 요소 | 깊이+3 | 해석 + open + dup3 + close |
+| `execve` | loader 고정 비용 + 매핑 수 | 측정 필요 | 상태 replay·색인 구성 없음 |
 
 관찰된 PRoot 기준(§2.1)에 비추면 stat·open 예산은 20배 이상, exec 예산은 2배 이상
 단축에 해당한다. 이 비율은 redroid 기준에 대한 것이며 실기기에서 다시 잰다.
@@ -529,7 +568,7 @@ LTP syscall 부분집합, 기존 `tools/rootless` 회귀·workload다. 통과 �
 이중 진입, APK bootstrap의 실제 exec, 디스크 ELF 비수정이다. 그 구현은 이후 일반
 파일의 이름·link 수를 커널 소유로 옮기고 inode별 xattr를 쓰는 방향으로 수정되었으며
 v2의 D10과 같은 방향이다. 아래 표의 "기존 설계"는 `dev`에 있는 설계 문서 기준이다.
-v2가 다르게 정한 것은 다음이며, 어느 쪽을 구현 기준으로 삼을지는 사용자 결정이다.
+v2가 다르게 정한 것은 다음과 같다. 두 워크트리는 독립적으로 진행해 결과를 비교한다.
 
 | 주제 | 기존 설계 | v2 |
 | --- | --- | --- |
@@ -553,5 +592,5 @@ v2가 다르게 정한 것은 다음이며, 어느 쪽을 구현 기준으로 �
 - **플랫폼 가정**(§2.2의 가정 행)은 P0 전까지 사실이 아니다.
 - **app-data 실행 매핑 정책의 장래 변화**는 현 PRoot 경로와 같은 위험이며 v2가 새로
   만드는 위험이 아니다.
-- **구현 위치.** 기존 `native/userspace-engine` crate의 재사용 여부는 이 설계가
-  전제하지 않는다. 구현 착수 시 코드 구조 문서에서 결정한다.
+- **구현 위치.** `native/userspace-engine-v2/`에 새로 구현한다. 기존
+  `native/userspace-engine` crate와 `work/userspace-engine`의 코드는 재사용하지 않는다.
