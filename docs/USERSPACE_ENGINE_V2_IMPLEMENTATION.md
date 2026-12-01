@@ -249,6 +249,7 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I24 | `--supervise`의 자식 검색은 `children` 목록, 없으면 `/proc/*/stat` 부모 필드 | `CONFIG_PROC_CHILDREN`이 없는 커널이 있다 |
 | I25 | launcher는 `--rootfs`와 모든 bind 원본을 O_PATH로 열어 커널이 붙이는 이름(`/proc/self/fd` link)으로 바꾼 뒤 설정에 기록한다 | 엔진은 커널이 돌려주는 경로(getcwd, procfs link)를 접두사로 게스트 경로에 되돌린다. Android 앱의 data isolation에서는 `/data/user/0/<app>`이 `/data/data/<app>` mount로 보이므로, 제품 경로의 첫 설치에서 dpkg(systemd 설정)가 getcwd·`/etc/machine-id` 실패로 멈췄다(redroid 앱 실행에서 발견) |
 | I26 | supervised 세션(`--supervise`/`--kill-on-exit`)은 모든 신호를 기본 동작·차단 없음으로 시작하고, 앱은 유예 뒤 supervisor의 자손 전체를 죽인 다음 supervisor를 죽인다 | Android 앱은 SIGHUP을 무시하고 일부 신호를 막아 두며 guest가 이를 물려받아 hangup이 배경 작업에 닿지 않았다. PRoot는 tracer가 죽으면 모든 tracee가 끝나 이 차이가 드러나지 않았다(redroid 앱 실행에서 발견) |
+| I27 | 로더는 프로그램으로 들어가기 직전에 slot 작업 메모리를 `MADV_DONTNEED`로 반납한다 | 로더는 별도 stack이 아니라 커널이 준 초기 stack에서 돌고 slot의 작업 메모리만 쓴다. exec마다 채운 그 페이지가 프로세스 수명 내내 남았다. 비용은 exec당 `madvise` 1회 |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
@@ -360,6 +361,30 @@ bash PSS 차이(5.9 대 4.6 MB)의 대부분은 엔진 비용이 아니라 공�
 프로세스당 비용은 `libue2.so` 244 kB RSS(프로세스 간 공유되는 코드, 이 bash의 PSS 134 kB)와 엔진 익명 메모리 약 128 kB이며,
 PRoot는 대신 세션마다 tracer(약 1 MB)와 실행환경마다 NSS 캐시 프로세스(약 1 MB)를 둔다. 프로세스가
 많은 세션의 비교는 §4.2다.
+
+**같은 rootfs에서 엔진만 바꾼 메모리(앱 UID, `run-as`, 한 번에 한 엔진, 2회 반복 ±10 kB).** PSS 합계:
+
+| 세션 | ue2 | PRoot |
+| --- | --- | --- |
+| bash + sleep 1개 | 3,472–3,496 kB(엔진 프로세스 없음) | 4,116–4,128 kB(tracer 약 1,025 kB 포함) |
+| bash + sleep 21개 | 6,629 kB(로더 작업 메모리 반납 전 6,885–6,901 kB) | 6,134–6,151 kB |
+
+ue2는 프로세스마다 엔진 메모리(엔진 데이터의 재배치 페이지·엔진 stack slot·신호 stack, 약 100 kB 중 PRoot보다 약
+55 kB 많음)를 갖고, PRoot는 세션마다 tracer 약 1 MB를 갖는다. 그래서 프로세스 약 10개 이하인 세션은 ue2가,
+그보다 많은 세션은 PRoot가 메모리를 덜 쓴다. 로더가 exec마다 채우는 slot 작업 메모리를 프로그램 진입 전에 반납해
+프로세스당 약 12 kB를 줄였다(I27). 남은 차이를 더 줄이려면 경로 버퍼 구조나 재배치 방식을 바꿔야 한다.
+
+**호환성(앱 터미널 세션 안에서 같은 점검 스크립트, 14항목).** 패키지 관리자로 gcc·make·git·curl·perl·python 설치,
+pthread C 프로그램 빌드·실행(make), git commit, TLS(curl), python(sqlite3·ssl·subprocess), perl, 신원(`id`·
+`/proc/self/exe`·cwd), `useradd`+`su`, 사용자에게 `chown` 후 유지, tar의 소유권 보존, hardlink, symlink, `ps -e`,
+파이프·신호.
+
+| 실행환경 | 결과 |
+| --- | --- |
+| ue2 Debian 13(새 실행환경) | 14/14 |
+| ue2 Ubuntu 24.04 LTS(앱에서 설치 150 s) | 14/14 |
+| ue2 Arch Linux ARM(앱에서 설치 143 s) | 14/14 |
+| 가속 PRoot Debian 13(같은 경로로 만든 새 실행환경) | 12/14: `chown` 후 소유자 유지와 tar 소유권 보존 실패(PRoot의 fake root는 소유권을 저장하지 않음) |
 
 redroid는 enforcing SELinux도, zygote의 seccomp 필터도 없으므로 P0를 대신하지 않는다.
 
