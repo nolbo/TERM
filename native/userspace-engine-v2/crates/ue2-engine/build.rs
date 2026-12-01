@@ -18,14 +18,27 @@ fn main() {
         println!("cargo:rustc-link-arg-bin=ue2={arg}");
     }
     // The source the engine was built from, for diagnostics.
-    let source = std::process::Command::new("git")
-        .args(["describe", "--always", "--dirty", "--abbrev=12"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
+    // Only the engine's own directory counts, so that a commit elsewhere
+    // (such as the one pinning this binary's digest) leaves it unchanged.
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir("../..")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    };
+    let mut source = git(&["log", "-1", "--format=%h", "--abbrev=12", "--", "."]).filter(|commit| !commit.is_empty()).unwrap_or_else(|| "unknown".to_string());
+    if git(&["status", "--porcelain", "--", "."]).is_some_and(|changes| !changes.is_empty()) {
+        source.push_str("-dirty");
+    }
     println!("cargo:rustc-env=UE2_SOURCE={source}");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../../../../.git/HEAD");
+    // Recomputed when the engine's files change or a commit is made.
+    println!("cargo:rerun-if-changed=..");
+    println!("cargo:rerun-if-changed=../../Cargo.toml");
+    if let Some(index) = git(&["rev-parse", "--path-format=absolute", "--git-path", "index"]) {
+        println!("cargo:rerun-if-changed={index}");
+    }
 }
