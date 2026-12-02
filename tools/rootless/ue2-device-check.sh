@@ -94,13 +94,29 @@ else
     echo "no timing recorded (installed by an app version without it)"
 fi
 
-echo "== session memory (PSS, kB)"
-mem() {
-    local total=0 n=0 pid
+echo "== memory (PSS, kB)"
+# The root file system the engine runs, from its command line (-r for PRoot, --rootfs for ue2).
+engine_rootfs=$(tr '\0' '\n' < /proc/$engine_pid/cmdline 2>/dev/null | awk 'take { print; exit } $0 == "-r" || $0 == "--rootfs" { take = 1 }')
+# Other engine processes serving the same Environment outside this session, such as
+# accelerated PRoot's NSS cache (a PRoot process running nscd); ue2 has none.
+helpers=
+for pid in $(ls /proc | grep -E '^[0-9]+$'); do
+    [ "$pid" = "$engine_pid" ] && continue
+    case $(cat /proc/$pid/comm 2>/dev/null) in libue2.so|ue2|libproot.so|proot) ;; *) continue ;; esac
+    [ -n "$engine_rootfs" ] && tr '\0' '\n' < /proc/$pid/cmdline 2>/dev/null | grep -qxF "$engine_rootfs" || continue
+    # Not the session itself (an engine process inside it, such as a nested launch).
+    p=$pid inside=0
+    while [ "$p" -gt 1 ] 2>/dev/null; do [ "$p" = "$engine_pid" ] && { inside=1; break; }; p=$(ppid_of $p); [ -n "$p" ] || break; done
+    [ $inside = 0 ] && helpers="$helpers $pid"
+done
+mem() { # label, roots...: PSS of the roots and all their descendants
+    local label=$1 total=0 n=0 pid
+    shift
     for pid in $(ls /proc | grep -E '^[0-9]+$'); do
-        local p=$pid up=0
+        local p=$pid up=0 root
         while [ "$p" -gt 1 ] 2>/dev/null; do
-            [ "$p" = "$engine_pid" ] && { up=1; break; }
+            for root in "$@"; do [ "$p" = "$root" ] && up=1; done
+            [ $up = 1 ] && break
             p=$(ppid_of $p)
             [ -n "$p" ] || break
         done
@@ -108,13 +124,16 @@ mem() {
         local pss=$(awk '/^Pss:/{print $2}' /proc/$pid/smaps_rollup 2>/dev/null)
         [ -n "$pss" ] && { total=$((total + pss)); n=$((n + 1)); }
     done
-    echo "$1: $n processes, $total kB"
+    echo "$label: $n processes, $total kB"
 }
-mem "idle session"
+mem "idle session" $engine_pid
+mem "environment helpers outside the session" $helpers
+mem "idle session + helpers" $engine_pid $helpers
 extra=
 for i in $(seq 20); do sleep 30 & extra="$extra $!"; done
 sleep 2
-mem "with 20 extra processes"
+mem "with 20 extra processes" $engine_pid
+mem "with 20 extra processes + helpers" $engine_pid $helpers
 # Only these: a bare wait would also wait for the tee writing the report.
 kill $extra 2>/dev/null; wait $extra 2>/dev/null
 
