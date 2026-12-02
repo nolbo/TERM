@@ -253,6 +253,7 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I27 | 로더는 프로그램으로 들어가기 직전에 slot 작업 메모리를 `MADV_DONTNEED`로 반납한다 | 로더는 별도 stack이 아니라 커널이 준 초기 stack에서 돌고 slot의 작업 메모리만 쓴다. exec마다 채운 그 페이지가 프로세스 수명 내내 남았다. 비용은 exec당 `madvise` 1회 |
 | I28 | 엔진은 위치 독립 실행 파일(static-PIE)로 유지하고 고정 주소 링크는 하지 않는다 | 고정 주소 링크는 엔진 코드의 ASLR을 없애고, 주소 충돌 보호와 APK 검사·적재 방식 변경을 요구한다. 같은 메모리 이득은 I29로 얻었다 |
 | I29 | 시스템 호출 표는 번호와 분류만 갖고 이름은 시험 전용 표에 둔다 | 재배치 447개 중 440개가 이름 포인터였고, 자기 재배치가 모든 프로세스에서 그 4쪽을 써서 사본을 만들었다. 표를 읽기 전용 데이터로 옮겨 재배치 130개, 재배치 데이터 2.9 KB(쓰기가 일어나는 `.data`와 같은 쪽)로 줄였다. 프로세스당 약 12 kB |
+| I30 | 필터는 `socket(AF_NETLINK, *, NETLINK_AUDIT)`만 `EPROTONOSUPPORT`로 답하고 나머지 `socket`은 그대로 커널로 보낸다 | 실기기(enforcing)에서 Android 정책이 앱의 audit netlink 소켓을 `EACCES`로 막고, shadow의 `groupadd`·`useradd`는 그 오류에 "Cannot open audit interface"로 중단한다. Ubuntu의 `libibverbs1` 설정(`groupadd rdma`)이 사용자 휴대폰에서 실패했다. 커널에 audit이 없을 때의 오류로 답하면 그대로 진행한다. redroid는 SELinux가 꺼져 있어 드러나지 않았다 |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이

@@ -55,6 +55,11 @@ if perl_ok; then
         my ($a, $b) = ("/tmp/p0a", "/tmp/p0b");
         my $r = syscall(276, -100, $a, -100, $b, 2); $r == 0 or die "renameat2: $!"'
     check memfd_create perl -e 'my $n = "p0"; my $fd = syscall(279, $n, 1); $fd >= 0 or die "memfd_create: $!"'
+    # Android denies apps the audit netlink socket; shadow's groupadd aborts unless the
+    # error says the kernel has no audit (EPROTONOSUPPORT and friends).
+    check audit-socket-unsupported perl -e '
+        socket(my $s, 16, 3, 9) and die "audit socket opened";
+        $!{EPROTONOSUPPORT} || $!{EINVAL} || $!{EAFNOSUPPORT} or die "audit socket: $!"'
     check prctl-get-seccomp perl -e 'my $r = syscall(167, 21, 0, 0, 0, 0); print "mode $r\n"; $r >= 0 or die "$!"'
     # (3) user.* extended attributes and the sticky bit on a regular file.
     check user-xattr perl -e '
