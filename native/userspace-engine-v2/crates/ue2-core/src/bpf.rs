@@ -158,6 +158,14 @@ impl Program {
                 self.ret(RET_TRAP);
                 self.ret(RET_ALLOW);
             }
+            Class::Cond(Cond::SocketNotAudit) => {
+                self.ld(arg_lo(0));
+                self.push(JEQ, 0, 3, crate::syscalls::AF_NETLINK as u32);
+                self.ld(arg_lo(2));
+                self.push(JEQ, 0, 1, crate::syscalls::NETLINK_AUDIT as u32);
+                self.ret(RET_ERRNO | crate::errno::EPROTONOSUPPORT as u32);
+                self.ret(RET_ALLOW);
+            }
             Class::Cond(Cond::SendtoConnected) => {
                 self.admit_engine();
                 self.ld(arg_lo(4));
@@ -397,7 +405,10 @@ mod tests {
     #[test]
     fn program_agrees_with_the_reference_decision() {
         let program = build(OFFSET);
-        let samples: [u64; 11] = [
+        let samples: [u64; 14] = [
+            crate::syscalls::AF_NETLINK,
+            crate::syscalls::NETLINK_AUDIT,
+            crate::syscalls::NETLINK_AUDIT | 1 << 32,
             0,
             1,
             3,

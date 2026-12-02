@@ -23,4 +23,5 @@ pub const ENODATA: i32 = 61;
 pub const ENAMETOOLONG: i32 = 36;
 pub const ENOSYS: i32 = 38;
 pub const ELOOP: i32 = 40;
+pub const EPROTONOSUPPORT: i32 = 93;
 pub const ENOTSUP: i32 = 95;

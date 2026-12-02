@@ -161,6 +161,16 @@ check "a rootfs and binds named through links keep guest paths" eval \
 # whatever its starter ignored or blocked (an Android app ignores SIGHUP).
 check "--supervise starts the session with a fresh signal state" eval \
     '[ "$(bash -c "trap \"\" HUP; exec \"\$0\" --rootfs \"\$1\" --bind /usr:/usr --bind /proc:/proc --bind /dev:/dev --supervise -- /bin/sh -c \"grep -E \\\"^Sig(Ign|Blk)\\\" /proc/self/status\"" "$engine" "$root" | tr -s "\t\n" "  ")" = "SigBlk: 0000000000000000 SigIgn: 0000000000000000 " ]'
+# The kernel audit interface reads as unsupported (Android denies it to apps with EACCES,
+# which makes shadow's groupadd abort); other netlink sockets are untouched.
+check "audit netlink sockets read as unsupported" eval \
+    '[ "$(launch -- /usr/bin/python3 -c "
+import socket
+try:
+    socket.socket(16, 3, 9); print(\"opened\")
+except OSError as e:
+    print(e.errno)
+s = socket.socket(16, 3, 0); print(\"route ok\")" 2>&1 | tr "\n" " ")" = "93 route ok " ]'
 check "--cwd that cannot be entered starts in /" eval '[ "$(launch --cwd /nowhere -- /bin/pwd 2>/dev/null)" = / ]'
 # Mount points are made for binds whose guest path is missing.
 mkdir -p "$work/bound" "$work/share"

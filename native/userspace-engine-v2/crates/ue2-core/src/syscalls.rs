@@ -5,7 +5,11 @@
 //! not listed traps into the engine, which answers `ENOSYS`.
 
 use crate::abi::*;
-use crate::errno::ENOSYS;
+use crate::errno::{ENOSYS, EPROTONOSUPPORT};
+
+/// `socket` domain and protocol of the kernel audit interface.
+pub const AF_NETLINK: u64 = 16;
+pub const NETLINK_AUDIT: u64 = 9;
 
 /// How a system call issued by guest code is routed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +35,12 @@ pub enum Cond {
     CloneThread,
     /// `sendto`: no destination address.
     SendtoConnected,
+    /// `socket`: anything but the kernel audit interface, which the filter
+    /// refuses with `EPROTONOSUPPORT` instead of trapping. Android's policy
+    /// denies apps that socket with `EACCES`, and tools such as shadow's
+    /// `groupadd` abort on that error but carry on when the kernel reports
+    /// no audit support, as it does here in effect.
+    SocketNotAudit,
 }
 
 /// What the filter does with one system call.
@@ -264,7 +274,7 @@ syscall_table! {
     195 SHMCTL A;
     196 SHMAT A;
     197 SHMDT A;
-    198 SOCKET A;
+    198 SOCKET Class::Cond(Cond::SocketNotAudit);
     199 SOCKETPAIR A;
     200 BIND E;
     201 LISTEN A;
@@ -437,6 +447,14 @@ pub fn decide(number: u32, args: &[u64; 6]) -> Action {
                 Action::Allow
             } else {
                 Action::Trap
+            }
+        }
+        Class::Cond(Cond::SocketNotAudit) => {
+            // Domain and protocol are C ints: only the low halves count.
+            if args[0] as u32 as u64 == AF_NETLINK && args[2] as u32 as u64 == NETLINK_AUDIT {
+                Action::Errno(EPROTONOSUPPORT)
+            } else {
+                Action::Allow
             }
         }
     }
