@@ -202,7 +202,7 @@ fn ranges(out: &mut [Range; MAX_RANGES]) -> usize {
         len += 1;
     };
     let mut next = 0u32;
-    for (number, _, class) in TABLE {
+    for (number, class) in TABLE {
         if *number > next {
             add(next, Class::Engine);
         }
@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn always_direct_calls_are_decided_by_number_alone() {
         let program = build(OFFSET);
-        for (number, name, class) in TABLE {
+        for (number, name, class) in crate::syscalls::NAMED {
             let (value, looked_further) = run(program.as_slice(), &data(AUDIT_ARCH_AARCH64, *number, GUEST_PC, &[0; 6]));
             if *class == Class::Allow {
                 assert_eq!(value, RET_ALLOW, "{name}");

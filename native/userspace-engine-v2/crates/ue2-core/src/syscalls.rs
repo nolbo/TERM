@@ -49,8 +49,15 @@ macro_rules! syscall_table {
         pub mod nr {
             $(pub const $name: u32 = $nr;)*
         }
-        /// Every known call as `(number, name, class)`, in number order.
-        pub const TABLE: &[(u32, &str, Class)] = &[
+        /// Every known call as `(number, class)`, in number order. It holds no
+        /// pointers: the engine relocates itself, and a pointer here would be
+        /// written in every process, turning shared pages into private ones.
+        pub const TABLE: &[(u32, Class)] = &[
+            $(($nr, $class),)*
+        ];
+        /// The same with names, for tests.
+        #[cfg(test)]
+        pub const NAMED: &[(u32, &str, Class)] = &[
             $(($nr, stringify!($name), $class),)*
         ];
     };
@@ -386,7 +393,7 @@ pub const HOT: &[u32] = &[nr::FUTEX, nr::READ, nr::WRITE, nr::EPOLL_PWAIT, nr::P
 /// Class of system call `number`; unknown numbers belong to the engine.
 pub fn class_of(number: u32) -> Class {
     match TABLE.binary_search_by_key(&number, |entry| entry.0) {
-        Ok(index) => TABLE[index].2,
+        Ok(index) => TABLE[index].1,
         Err(_) => Class::Engine,
     }
 }
@@ -441,7 +448,7 @@ mod tests {
 
     #[test]
     fn table_is_sorted_and_unique() {
-        for pair in TABLE.windows(2) {
+        for pair in NAMED.windows(2) {
             assert!(pair[0].0 < pair[1].0, "{} then {}", pair[0].1, pair[1].1);
         }
     }
@@ -475,7 +482,7 @@ mod tests {
         }
         assert!(known.len() > 250, "header was not parsed");
         let mut checked = 0;
-        for (number, name, _) in TABLE {
+        for (number, name, _) in NAMED {
             let lower = name.to_lowercase();
             let lookup = if lower == "newfstatat" { "fstatat" } else { lower.as_str() };
             if let Some(expected) = known.get(lookup) {
