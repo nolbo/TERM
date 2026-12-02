@@ -231,11 +231,17 @@ fn add_name(object: u64, dirfd: usize, path: usize) -> Res {
 /// `link(2)` where the host refuses one, or always when forced.
 /// `host` performs the real call.
 pub fn link(old: (usize, usize), new: (usize, usize), host: impl FnOnce() -> Res) -> Res {
-    if !forced() || crate::fs::in_share(new.0, new.1) {
+    // Shared folders keep host semantics. A first name that this
+    // environment does not own alone (in a shared folder, a bound file such
+    // as the app's USB client, or outside the root and its directory binds)
+    // is never emulated either: converting it would move a file others use
+    // into this environment's store and leave a stub in its place.
+    if !enabled() || crate::fs::in_share(new.0, new.1) || !crate::fs::owned(old.0, old.1) {
+        return host();
+    }
+    if !forced() {
         match host() {
-            // Shared folders keep host semantics.
-            result if crate::fs::in_share(new.0, new.1) => return result,
-            Err(EPERM) | Err(ue2_core::errno::EACCES) if enabled() => {}
+            Err(EPERM) | Err(ue2_core::errno::EACCES) => {}
             result => return result,
         }
     }

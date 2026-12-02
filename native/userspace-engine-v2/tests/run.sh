@@ -176,6 +176,16 @@ xattrs() { python3 -c 'import os,sys; print(sum(1 for p in sys.argv[1:] for n in
 check "shared folders: calls succeed" test $status = 0
 check "shared folders: no records" test "$(xattrs "$work/share/f" "$work/share/new" "$work/share/user")" = 0
 check "shared folders: real hard links and modes" test "$(stat -c '%h %a' "$work/share/f")" = "2 640"
+# A first name the environment does not own alone is never moved into the
+# store, even when emulation is forced: not a shared-folder file, not a
+# bound file, and not when the host refuses the link either.
+printf 'shared\n' > "$work/share/owned-elsewhere"
+printf 'bound\n' > "$work/bound-source"
+launch --link-store "$work/links" --emulate-links --share "$work/share:/share" --bind "$work/bound-source:/mnt/bound" -- /bin/sh -c \
+    'ln /share/owned-elsewhere /root/from-share; ln /mnt/bound /root/from-bind; rm -f /root/from-share /root/from-bind' 2>/dev/null
+sticky() { [ $(( 0$(stat -c %a "$1") & 01000 )) != 0 ]; }
+check "links from a shared folder leave its file in place" eval '[ "$(cat "$work/share/owned-elsewhere")" = shared ] && ! sticky "$work/share/owned-elsewhere"'
+check "links from a bound file leave the file in place" eval '[ "$(cat "$work/bound-source")" = bound ] && ! sticky "$work/bound-source"'
 leftover=$(find "$work/links" -mindepth 1 | wc -l)
 total=$((total + 1))
 if [ "$leftover" = 0 ]; then say "ok    link store empty after the suite"; else failures=$((failures + 1)); say "FAIL  link store keeps $leftover entries"; fi
