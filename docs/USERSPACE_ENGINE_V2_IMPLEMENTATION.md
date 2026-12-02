@@ -250,6 +250,7 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I25 | launcher는 `--rootfs`와 모든 bind 원본을 O_PATH로 열어 커널이 붙이는 이름(`/proc/self/fd` link)으로 바꾼 뒤 설정에 기록한다 | 엔진은 커널이 돌려주는 경로(getcwd, procfs link)를 접두사로 게스트 경로에 되돌린다. Android 앱의 data isolation에서는 `/data/user/0/<app>`이 `/data/data/<app>` mount로 보이므로, 제품 경로의 첫 설치에서 dpkg(systemd 설정)가 getcwd·`/etc/machine-id` 실패로 멈췄다(redroid 앱 실행에서 발견) |
 | I26 | supervised 세션(`--supervise`/`--kill-on-exit`)은 모든 신호를 기본 동작·차단 없음으로 시작하고, 앱은 유예 뒤 supervisor의 자손 전체를 죽인 다음 supervisor를 죽인다 | Android 앱은 SIGHUP을 무시하고 일부 신호를 막아 두며 guest가 이를 물려받아 hangup이 배경 작업에 닿지 않았다. PRoot는 tracer가 죽으면 모든 tracee가 끝나 이 차이가 드러나지 않았다(redroid 앱 실행에서 발견) |
 | I27 | 로더는 프로그램으로 들어가기 직전에 slot 작업 메모리를 `MADV_DONTNEED`로 반납한다 | 로더는 별도 stack이 아니라 커널이 준 초기 stack에서 돌고 slot의 작업 메모리만 쓴다. exec마다 채운 그 페이지가 프로세스 수명 내내 남았다. 비용은 exec당 `madvise` 1회 |
+| I28 | 엔진은 위치 독립 실행 파일(static-PIE)로 유지하고 고정 주소 링크는 하지 않는다 | 고정 주소면 재배치되는 `.data.rel.ro` 4쪽(프로세스당 약 16 kB)을 공유할 수 있지만 엔진 코드의 ASLR이 사라지고 APK 검사·적재 방식이 바뀐다. 가속 PRoot와의 프로세스당 차이(약 25 kB)는 PRoot의 실행환경별 NSS 캐시(약 1 MB)로 상쇄된다 |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
@@ -279,7 +280,10 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 1. 제품 연결 나머지(M5 2단계): 실기기에서 실험실 ue2 검증(P0와 함께), 구 앱이 열지 않게 하는
    별도 저장 표지와 형식 버전, 설치 경로의 hardlink stub 작성과 link store, 백업 레코드, 기본
    Environment(legacy 저장소)의 ue2 선택. 1단계 연결은 §9.
-2. P0 probe APK. enforcing 실기기가 필요하다.
+2. P0: enforcing 실기기에서 `tools/rootless/ue2-device-check.sh`를 ue2 세션과 PRoot 세션에서 한 번씩 실행해 보고서를
+   비교한다(ADB 없이 앱 터미널에서 실행). 기기 정보(SELinux 도메인, 상속 seccomp 필터 수, page 크기, 주소 폭, CPU
+   기능), P0 목록의 시스템 호출·xattr·sticky·exec 매핑·`/proc/<pid>/fd`·BTI/PAC·SIGSYS 차단, 호출 비용, 세션 메모리,
+   호환성 항목을 기록한다. redroid에서는 ue2 22/22, 가속 PRoot 20/22(소유권 두 항목)였다.
 3. P 경로(코드 연결): trap 1.3 µs 제거. FP 상태 처리 결정(I12)이 선행한다.
 
 ## 8. 검증 환경과 도구
