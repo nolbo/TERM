@@ -38,10 +38,12 @@ class RootlessDebianBackend(
     private val state = MutableStateFlow<RuntimeState>(RuntimeState.Stopped)
     private val progressTracker = RootlessProgressTracker(android.os.SystemClock::elapsedRealtime)
     private val installation = RootlessInstallation()
+    private val timeline = RootlessInstallTimeline(android.os.SystemClock::elapsedRealtime)
     private val progressReporter = object : RootlessProgressReporter {
         override fun report(phase: RootlessPhase, detail: String) = update(RootlessProgressUpdate(phase, detail))
         override fun update(progress: RootlessProgressUpdate) {
             installation.ensureActive()
+            timeline.record(progress.phase)
             if (progressTracker.record(progress)) reporter.report(progress.phase, progressTracker.latest!!.update.detail)
         }
     }
@@ -86,6 +88,7 @@ class RootlessDebianBackend(
                 }
                 if (progressTracker.latest?.update?.phase != RootlessPhase.WAITING) progressTracker.reset()
                 state.value = RuntimeState.Preparing
+                timeline.reset()
                 layout.createHostDirectories()
                 progressReporter.report(RootlessPhase.EXECUTABLE, "셸 실행에 필요한 파일을 확인하고 있습니다")
                 require("arm64-v8a" in android.os.Build.SUPPORTED_ABIS) {
@@ -103,6 +106,8 @@ class RootlessDebianBackend(
                         resolverFile = dns.resolverFile(layout)).prepare()
                 } else configureRootlessLoginHome(layout)
                 state.value = if (controller == null) RuntimeState.Stopped else RuntimeState.Ready
+                if (timeline.installedSomething()) timeline.write(layout.rootfs,
+                    timeline.entry(if (engine is RootlessEngine.Ue2) "ue2" else "proot", System.currentTimeMillis()))
                 progressReporter.report(RootlessPhase.READY, "${distribution.displayName} 기본 구성과 셸 실행을 확인했습니다")
                 progressTracker.finish()
             }

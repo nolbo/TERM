@@ -286,7 +286,10 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 2. P0: enforcing 실기기에서 `tools/rootless/ue2-device-check.sh`를 ue2 세션과 PRoot 세션에서 한 번씩 실행해 보고서를
    비교한다(ADB 없이 앱 터미널에서 실행). 기기 정보(SELinux 도메인, 상속 seccomp 필터 수, page 크기, 주소 폭, CPU
    기능), P0 목록의 시스템 호출·xattr·sticky·exec 매핑·`/proc/<pid>/fd`·BTI/PAC·SIGSYS 차단, 호출 비용, 세션 메모리,
-   호환성 항목을 기록한다. redroid에서는 ue2 22/22, 가속 PRoot 20/22(소유권 두 항목)였다.
+   호환성 항목을 기록한다. redroid에서는 ue2 22/22, 가속 PRoot 20/22(소유권 두 항목)였다. 설치 시간은 앱이
+   설치·보완이 끝날 때 단계별로 rootfs의 `/var/lib/terminal-environment/install-timing`에 남기고(엔진 이름 포함,
+   `RootlessInstallTimeline`), 스크립트가 마지막 기록을 네트워크 단계(이미지·패키지 내려받기, 목록 갱신)와 나머지로 나눠
+   보여 준다. redroid의 새 ue2 Debian 설치는 합계 75.1 s, 네트워크 8.1 s, 나머지 67.0 s였다.
 3. P 경로(코드 연결): trap 1.3 µs 제거. FP 상태 처리 결정(I12)이 선행한다.
 
 ## 8. 검증 환경과 도구

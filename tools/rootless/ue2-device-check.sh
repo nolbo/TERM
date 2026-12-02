@@ -82,6 +82,18 @@ check bti-pac-binaries sh -c '/bin/ls / >/dev/null && /usr/bin/env true'
 # Signals delivered while system calls are in flight.
 check signal-storm sh -c 'n=0; trap "n=\$((n+1))" USR1; for i in $(seq 200); do kill -USR1 $$; done; [ $n -ge 1 ]'
 
+echo "== installation time (recorded by the app; latest entry)"
+timing=/var/lib/terminal-environment/install-timing
+if [ -f "$timing" ]; then
+    awk '/^#/ { entry = $0 "\n"; network = 0; next }
+         { entry = entry $0 "\n" }
+         /^(DOWNLOAD|PACKAGE_INDEX|PACKAGE_DOWNLOAD) / { network += $2 }
+         /^TOTAL / { total = $2; last = entry; net = network }
+         END { printf "%s", last; printf "network-bound %.1f s, other %.1f s\n", net, total - net }' "$timing"
+else
+    echo "no timing recorded (installed by an app version without it)"
+fi
+
 echo "== system call cost (lower is better)"
 if perl_ok; then
     perl -MPOSIX -MTime::HiRes=time -e '
