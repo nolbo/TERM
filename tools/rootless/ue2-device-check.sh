@@ -94,17 +94,6 @@ else
     echo "no timing recorded (installed by an app version without it)"
 fi
 
-echo "== system call cost (lower is better)"
-if perl_ok; then
-    perl -MPOSIX -MTime::HiRes=time -e '
-        sub bench { my ($name, $n, $code) = @_; my $t = time; $code->() for 1..$n; printf "%-14s %7.2f us\n", $name, (time - $t) / $n * 1e6 }
-        bench("getppid", 200000, sub { getppid() });
-        bench("stat", 100000, sub { my @s = stat("/usr/bin/env") });
-        bench("open+close", 50000, sub { open(my $f, "<", "/etc/hostname"); close($f) });
-        bench("fork+wait", 300, sub { my $p = fork(); if (!$p) { POSIX::_exit(0) } waitpid($p, 0) });
-        bench("fork+exec", 200, sub { system("/bin/true") });'
-fi
-
 echo "== session memory (PSS, kB)"
 mem() {
     local total=0 n=0 pid
@@ -154,5 +143,18 @@ check tar-ownership sh -c 'cd /tmp && tar -cpf o.tar o && rm o && tar -xpf o.tar
 check hardlink sh -c 'echo a > /tmp/h1 && ln -f /tmp/h1 /tmp/h2 && [ "$(stat -c %h /tmp/h1)" = 2 ]'
 check symlink sh -c 'ln -sfn /etc/hostname /tmp/s && [ "$(readlink /tmp/s)" = /etc/hostname ]'
 check pipes sh -c '[ "$(yes | head -1000 | wc -l)" = 1000 ]'
+
+echo "== system call cost (lower is better; after the package step, which installs perl's Time::HiRes)"
+if perl_ok && perl -MTime::HiRes -e 1 2>/dev/null; then
+    perl -MPOSIX -MTime::HiRes=time -e '
+        sub bench { my ($name, $n, $code) = @_; my $t = time; $code->() for 1..$n; printf "%-14s %7.2f us\n", $name, (time - $t) / $n * 1e6 }
+        bench("getppid", 200000, sub { getppid() });
+        bench("stat", 100000, sub { my @s = stat("/usr/bin/env") });
+        bench("open+close", 50000, sub { open(my $f, "<", "/etc/hostname"); close($f) });
+        bench("fork+wait", 300, sub { my $p = fork(); if (!$p) { POSIX::_exit(0) } waitpid($p, 0) });
+        bench("fork+exec", 200, sub { system("/bin/true") });'
+else
+    echo "SKIP system call cost (perl Time::HiRes is missing; run without --quick)"
+fi
 
 echo "== TOTAL pass=$pass fail=$fail   report: $report"

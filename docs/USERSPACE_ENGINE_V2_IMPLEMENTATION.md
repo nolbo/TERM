@@ -419,6 +419,26 @@ pthread C 프로그램 빌드·실행(make), git commit, TLS(curl), python(sqlit
 
 redroid는 enforcing SELinux도, zygote의 seccomp 필터도 없으므로 P0를 대신하지 않는다.
 
+### 9.2 실기기 결과(P0 일부)
+
+2026-12-02, 사용자 휴대폰: Android 16 커널 `6.12.69-android16-6`(4 KiB page), 앱 도메인
+`u:r:untrusted_app_34:s0:…`, `Seccomp_filters: 2`(zygote 필터 + 엔진 필터), CPU `sve paca pacg bti`. 출하 구성 디버그
+APK(가속 PRoot + ue2)를 설치해 Ubuntu 24.04 실행환경 두 개(PRoot, ue2)에서 `ue2-device-check.sh`를 실행했다.
+
+| 항목 | ue2 | 가속 PRoot |
+| --- | --- | --- |
+| P0 항목 11개(시스템 호출·감사 소켓·xattr·sticky·SIGSYS 차단·앱 저장소 exec·`/proc/<pid>/fd`·BTI/PAC·신호) | 11/11 | 11/11 |
+| 호환성 12항목 | 12/12 | 10/12(chown 유지, tar 소유권) |
+| 세션 PSS, 프로세스 4개 / 24개(NSS 캐시 PRoot 제외) | 4,555 / 8,131 kB | 4,509 / 7,982 kB |
+| 설치(앱 기록, ue2만) | 155.4 s(네트워크 60.8 s, 나머지 94.6 s) | 기록 없음(이전 APK로 설치) |
+| 호출 비용 | 측정 안 됨(스크립트가 패키지 설치 전에 perl `Time::HiRes`를 썼음, 순서 수정) | stat 55.5 µs, open+close 161 µs, fork+exec 3.2 ms |
+
+- 이 기기에서 처음 드러난 결함: Android 정책이 앱의 audit netlink 소켓을 막아 Ubuntu `libibverbs1` 설정의 `groupadd`가
+  중단됐다(I30으로 수정, 위 결과는 수정 후).
+- 메모리는 세션만 보면 ue2가 1–2% 많다. PRoot의 실행환경별 NSS 캐시 프로세스를 넣은 비교와 ue2의 호출 비용·
+  PRoot의 설치 시간은 아직 실기기에서 재지 않았다.
+- P0 중 상속 필터가 막는 호출의 전체 목록(1)과 K/P/T 단위 비용(4), 16 KiB page 기기(5)는 남았다.
+
 남은 제한:
 
 - **구 앱 downgrade.** `native-hardlinks-1` ue2 Environment는 별도 저장 표지가 없어 `engine`을
