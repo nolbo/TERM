@@ -336,7 +336,7 @@ class Ue2LinkStoreTest {
     }
 
     @Test fun removalTakesTheStoreAlongAndNeverStrandsHomeStubs() {
-        // Home with a stub: keeping home is refused before anything is deleted.
+        // Home with a stub whose data is missing: keeping home is refused before anything is deleted.
         val stranded = linkStoreLayout("stranded/debian")
         stub(stranded.home.toPath().resolve("notes"), 1, 0)
         val refused = runCatching {
@@ -348,6 +348,22 @@ class Ue2LinkStoreTest {
         assertTrue(runCatching { removeRootlessImage(stranded.rootfs.toPath()) }.isFailure)
         removeRootlessImage(stranded.rootfs.toPath(), home = stranded.home.toPath(), removeHome = true)
         listOf(stranded.rootfs, stranded.home, stranded.ue2LinkStore).forEach { assertFalse(it.path, it.exists()) }
+
+        // Home stubs with their data (git writes objects this way): kept home gets ordinary files.
+        val linked = linkStoreLayout("linked/debian")
+        stub(linked.home.toPath().resolve("repo/.git/objects/ab/cd"), 5, 0)
+        stub(linked.home.toPath().resolve("copy"), 5, 1)
+        data(linked.ue2LinkStore, 5, "object")
+        removeRootlessImage(linked.rootfs.toPath(), home = linked.home.toPath(), removeHome = false)
+        assertFalse(linked.rootfs.exists())
+        assertFalse(linked.ue2LinkStore.exists())
+        for (name in listOf("repo/.git/objects/ab/cd", "copy")) {
+            val file = linked.home.toPath().resolve(name)
+            assertEquals("object", Files.readString(file))
+            assertEquals(null, Ue2LinkStore.stubOf(file))
+            assertEquals(0, (Files.getAttribute(file, "unix:mode") as Int) and Ue2LinkStore.STUB_MODE)
+        }
+        assertFalse(Ue2LinkStore.containsStubs(linked.home.toPath()))
 
         // Home without stubs is kept; the rootfs and its store go.
         val kept = linkStoreLayout("kept/debian")
@@ -373,6 +389,14 @@ class Ue2LinkStoreTest {
         stub(needed.home.toPath().resolve("linked"), 7, 0)
         val refused = runCatching { cleanupIncompleteRootlessInstall(needed.rootfs.toPath(), downloads) }.exceptionOrNull()
         assertTrue(refused?.message.orEmpty().contains("홈까지 함께 제거"))
+
+        // With the data in the store, home keeps it as an ordinary file and the retry proceeds.
+        val kept = linkStoreLayout("kept-retry/debian")
+        stub(kept.home.toPath().resolve("linked"), 8, 0)
+        data(kept.ue2LinkStore, 8, "kept")
+        cleanupIncompleteRootlessInstall(kept.rootfs.toPath(), downloads)
+        assertFalse(kept.ue2LinkStore.exists())
+        assertEquals("kept", Files.readString(kept.home.toPath().resolve("linked")))
         assertTrue(needed.rootfs.isDirectory && needed.ue2LinkStore.isDirectory)
     }
 

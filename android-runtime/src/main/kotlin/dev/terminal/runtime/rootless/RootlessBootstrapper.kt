@@ -313,8 +313,8 @@ internal fun rootlessStorageKeepsHardLinks(directory: Path, createHardLink: (Pat
 
 /**
  * Deletes image data and, only when explicitly requested, that distribution's separate home.
- * ue2's link store goes with the rootfs. Keeping a home that still has stubs in it is refused
- * before anything is deleted: their data lives in that store. The store is deleted last, after
+ * ue2's link store goes with the rootfs. A kept home first gets its stubs turned back into
+ * ordinary files from that store (refused before anything is deleted if their data is missing). The store is deleted last, after
  * home and `tmp/graphics-shm` (the other private bind where ue2 can leave stubs), so an
  * interrupted removal always leaves the store behind as the sign that stubs may remain.
  */
@@ -325,7 +325,7 @@ internal fun removeRootlessImage(rootfs: Path, downloadDirectory: Path? = null, 
     }
     val store = Ue2LinkStore.directory(rootfs.parent)
     val hasStore = Files.exists(store, NOFOLLOW_LINKS)
-    if (hasStore && !removeHome) check(!Ue2LinkStore.containsStubs(home ?: rootfs.parent.resolve("home"))) { Ue2LinkStore.HOME_STUBS_REFUSED }
+    if (hasStore && !removeHome) Ue2LinkStore.materialize(home ?: rootfs.parent.resolve("home"), store)
     deleteRootlessTreeIfPresent(rootfs)
     downloadDirectory?.let(::deleteRootlessTreeIfPresent)
     if (Files.isDirectory(rootfs.parent, NOFOLLOW_LINKS)) {
@@ -362,14 +362,12 @@ internal fun prepareUe2LinkStoreLocation(environmentRoot: Path) {
 
 /**
  * Removes only invalid/incomplete app-owned installation state before a retry. A ue2 link store
- * whose rootfs is gone is stale and is removed too, unless home still has stubs that need it:
- * then nothing is removed and the retry is refused.
+ * whose rootfs is gone is stale and is removed too, after home's stubs are turned back into
+ * ordinary files from it (refused before anything is removed if their data is missing).
  */
 internal fun cleanupIncompleteRootlessInstall(rootfs: Path, downloadDirectory: Path) {
     val hasStore = Files.exists(Ue2LinkStore.directory(rootfs.parent), NOFOLLOW_LINKS)
-    if (hasStore) {
-        check(!Ue2LinkStore.containsStubs(rootfs.parent.resolve("home"))) { UE2_HOME_STUBS_REINSTALL }
-    }
+    if (hasStore) Ue2LinkStore.materialize(rootfs.parent.resolve("home"), Ue2LinkStore.directory(rootfs.parent))
     if (Files.exists(rootfs)) deleteRootlessTree(rootfs)
     Files.list(downloadDirectory).use { files -> files.forEach(::deleteRootlessTreeIfPresent) }
     Files.list(rootfs.parent).use { files ->
@@ -379,8 +377,6 @@ internal fun cleanupIncompleteRootlessInstall(rootfs: Path, downloadDirectory: P
     if (hasStore) deleteUe2LinkStore(rootfs.parent)
 }
 
-private const val UE2_HOME_STUBS_REINSTALL = "홈에 ue2가 에뮬레이션한 하드링크가 있어 rootfs를 다시 설치할 수 없습니다. " +
-    "그 데이터는 다시 설치할 때 지워지는 ue2 링크 저장소에 있습니다. 홈까지 함께 제거한 뒤 설치하세요"
 
 internal const val UE2_STALE_HOME_STUBS = "홈에 이전 ue2 링크 저장소를 가리키던 하드링크가 남아 있어 새 링크 저장소로 설치할 수 없습니다. " +
     "그 데이터는 이미 지워졌습니다. 홈까지 함께 제거한 뒤 설치하세요"

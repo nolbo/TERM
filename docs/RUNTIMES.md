@@ -275,10 +275,13 @@ enforcing-device gate (P0) has not passed, so ue2 is offered only through Labs.
   stub and reads its data in the store; it never creates or changes stubs. A restored
   data pin wins: `native-hardlinks-1` still requires real hard links, and a pin ue2
   cannot open is refused before the download. The native-link migration refuses the
-  link-store format. Removing the rootfs removes the store with it; keeping home is
-  refused while home still contains stubs (their data is in the store), and so is a
-  reinstall of a damaged rootfs (which deletes the store). Remove home too in that
-  case. Besides home, the only private bind where stubs can appear is
+  link-store format. Removing the rootfs removes the store with it. When home is kept
+  (removal keeping home, or a reinstall of a damaged rootfs, which deletes the store),
+  every stub in home is first turned back into an ordinary file holding its data
+  (written beside the stub and renamed over it); names that shared an object become
+  independent copies. Programs such as git create such names in home, since they save
+  files with link(2). This is refused before anything is deleted only if a stub's data
+  is missing. Besides home, the only private bind where stubs can appear is
   `<environment root>/tmp/graphics-shm` (`/dev/shm`); it is scratch space and is
   deleted together with the store. The store is deleted last (after home and that
   directory), so an interrupted removal leaves the store as the sign that stubs may

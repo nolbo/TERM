@@ -149,6 +149,38 @@ internal object Ue2LinkStore {
         else -> throw IllegalArgumentException(UE2_RESTORED_FORMAT_UNSUPPORTED)
     }
 
+    /**
+     * Turns every stub below [tree] back into an ordinary file holding its data from [store], so
+     * that [tree] can outlive the store (a home kept when its distribution is removed or
+     * reinstalled). Names of one object become independent copies; the data is kept. Each file
+     * is written beside the stub and renamed over it, so an interruption leaves either the stub
+     * or the copy. Fails, changing nothing further, when the data of a stub is missing.
+     */
+    fun materialize(tree: Path, store: Path) {
+        if (!Files.isDirectory(tree, NOFOLLOW_LINKS)) return
+        val stubs = mutableListOf<Pair<Path, Stub>>()
+        Files.walkFileTree(tree, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (attributes.isRegularFile) stubOf(file)?.let { stubs += file to it }
+                return FileVisitResult.CONTINUE
+            }
+        })
+        for ((file, stub) in stubs) {
+            val data = dataPath(store, stub)
+            check(Files.isRegularFile(data, NOFOLLOW_LINKS)) { HOME_STUBS_REFUSED }
+            val copy = file.resolveSibling(".ue2-materialize-${file.fileName}-${System.nanoTime()}")
+            try {
+                Files.copy(data, copy, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+                // The sticky bit marks an ownership record, an extended attribute that is not copied.
+                val mode = (Files.getAttribute(copy, "unix:mode", NOFOLLOW_LINKS) as Int) and 4095
+                Files.setAttribute(copy, "unix:mode", (mode and STUB_MODE.inv()) or 384, NOFOLLOW_LINKS)
+                Files.move(copy, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(copy)
+            }
+        }
+    }
+
     /** Whether any file below [tree] is a stub. Unreadable directories count as stubs (fail closed). */
     fun containsStubs(tree: Path): Boolean {
         if (!Files.isDirectory(tree, NOFOLLOW_LINKS)) return stubOf(tree) != null
@@ -255,6 +287,6 @@ internal object Ue2LinkStore {
     const val UE2_RESTORED_NATIVE_REFUSED = "복원한 데이터는 실제 하드링크 저장 형식이 필요하지만 이 기기 저장소가 하드링크를 허용하지 않아 " +
         "Userspace 엔진 v2(ue2) 실행환경을 설치할 수 없습니다"
     const val UE2_RESTORED_FORMAT_UNSUPPORTED = "복원한 데이터의 저장 형식은 Userspace 엔진 v2(ue2)가 열 수 없습니다"
-    const val HOME_STUBS_REFUSED = "홈에 ue2가 에뮬레이션한 하드링크가 있어 홈만 남기고 제거할 수 없습니다. " +
-        "그 데이터는 함께 지워지는 ue2 링크 저장소에 있습니다. 홈까지 함께 제거하세요"
+    const val HOME_STUBS_REFUSED = "홈에 있는 ue2 하드링크의 데이터를 ue2 링크 저장소에서 찾을 수 없어 홈만 남기고 제거할 수 없습니다. " +
+        "홈까지 함께 제거하세요"
 }
