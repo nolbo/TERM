@@ -10,7 +10,8 @@ hardlink가 거부되는 저장소용 에뮬레이션과 소유권·mode·장치
 연결에 필요한 엔진 쪽 기능(공유 폴더, 세션 감독, mount point 생성, APK payload 도구)은
 갖췄다. 제품 Kotlin/Gradle 연결(M5 1단계)은 Environment별 opt-in으로 들어갔고, redroid에서
 플래그 APK의 실제 앱 화면으로 Debian 설치·세션·패키지 설치·종료까지 확인했다(§9.1). 남은 것은
-enforcing 실기기 확인(P0), link store의 제품 연결, 코드 연결(P 경로, 추가 성능)이다. 제품의
+enforcing 실기기 확인(P0), 코드 연결(P 경로, 추가 성능)이다. link store는 제품에 연결해 하드링크를 거부하는
+일반(루팅하지 않은) 휴대폰에서도 ue2 Environment를 만든다(§9). 제품의
 기본 엔진은 PRoot 그대로다.
 
 ## 1. 코드와 실행
@@ -78,7 +79,7 @@ Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 
 | 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시 | 기록된 소유권 기준 DAC 검사 |
 | 메타데이터(M3) | chown/chmod/비root 생성자/mode가 소유자를 막는 디렉터리/문자·블록 장치 `mknod`를 `user.ue2.m` xattr 기록으로 저장, stat·statx에 반영, 게스트 xattr 호출에서는 숨김 | 기록 없는 파일의 비root 소유, 실제 장치 접근 |
 | root 의미 | `CAP_DAC_OVERRIDE`/`CAP_FOWNER`가 있으면 권한 비트에 막힌 open·access·chmod·utime·보안 xattr를 root처럼 허용, 디렉터리는 소유자 rwx 유지 | |
-| hardlink | host가 거부하면(또는 강제 시) link store로 에뮬레이션, stub 판별 비용 0 | 연결된 파일의 fd에서 `fstat` nlink(1로 보임) |
+| hardlink | host가 거부하면(또는 강제 시) link store로 에뮬레이션, stub 판별 비용 0. 기존 이름이 공유 폴더·단일 파일 bind·rootfs와 디렉터리 bind 밖이거나 새 이름이 공유 폴더이면 에뮬레이션하지 않고 host 결과를 그대로 돌려준다(`fs::owned`) | 연결된 파일의 fd에서 `fstat` nlink(1로 보임) |
 | FD | 960~1023 섬과 placeholder, `close_range` 분할, NOFILE 한도 가상화 | 한도 강제 |
 | 소켓 | AF_UNIX `bind`/`connect`/`sendto` 경로 변환, 108바이트 초과는 `/proc/self/fd/<dir>/<name>` | `sendmsg` 주소, 이름 역변환 |
 | 수명 | subreaper supervisor(polling 없음): `--supervise`는 모든 자손을 기다림, `--kill-on-exit`은 프로그램 종료 시 정리 | |
@@ -278,9 +279,9 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 ## 7. 다음 단계
 
-1. 제품 연결 나머지(M5 2단계): 실기기에서 실험실 ue2 검증(P0와 함께), 구 앱이 열지 않게 하는
-   별도 저장 표지와 형식 버전, 설치 경로의 hardlink stub 작성과 link store, 백업 레코드, 기본
-   Environment(legacy 저장소)의 ue2 선택. 1단계 연결은 §9.
+1. 제품 연결 나머지(M5 2단계): 실기기에서 실험실 ue2 검증(P0와 함께, link store 형식 포함),
+   `native-hardlinks-1` ue2 Environment를 구 앱이 열지 않게 하는 별도 표지, 백업 레코드, 기본
+   Environment(legacy 저장소)의 ue2 선택. 연결 현황은 §9.
 2. P0: enforcing 실기기에서 `tools/rootless/ue2-device-check.sh`를 ue2 세션과 PRoot 세션에서 한 번씩 실행해 보고서를
    비교한다(ADB 없이 앱 터미널에서 실행). 기기 정보(SELinux 도메인, 상속 seccomp 필터 수, page 크기, 주소 폭, CPU
    기능), P0 목록의 시스템 호출·xattr·sticky·exec 매핑·`/proc/<pid>/fd`·BTI/PAC·SIGSYS 차단, 호출 비용, 세션 메모리,
@@ -303,7 +304,9 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 2026-12-01, M5 1단계. 기존 Environment의 동작은 바뀌지 않는다. 모든 빌드가 검토된 엔진을 포함하고,
 ue2는 Environment별 opt-in이며 P0 전까지는 실험실(설정 → 실험실 → ue2 엔진 사용, 기본 꺼짐)에서
 켠 사용자만 새 Environment에 고를 수 있다. 사용자용 문서는
-[RUNTIMES.md](RUNTIMES.md#userspace-engine-v2-opt-in)에 있다.
+[RUNTIMES.md](RUNTIMES.md#userspace-engine-v2-opt-in)에 있다. 2026-12-02에 link store(I17)를 연결해,
+하드링크를 거부하는 저장소에서도 ue2 Environment를 `ue2-link-store-1` 형식으로 설치한다(아래 표의
+link store·host 판독·설치·수명주기 행).
 
 | 영역 | 연결 | 위치 |
 | --- | --- | --- |
@@ -313,10 +316,13 @@ ue2는 Environment별 opt-in이며 P0 전까지는 실험실(설정 → 실험�
 | 표시 | ue2 Environment의 실행 방식은 실행환경 목록·상세, 프로필 편집, 새 세션 프로필 목록에서 "Userspace Linux (ue2)"로 표시한다 | `ui/RuntimeLabels.kt` |
 | 엔진 모델 | `RootlessEngine { Proot(proot, loader), Ue2(executable) }`를 backend·설치 명령·세션 controller·launch spec에 전달한다. ue2가 없는 빌드의 ue2 Environment는 설치 불가·설정 필요로 보고하며 PRoot로 대체하지 않는다. legacy backend는 engine이 없는 Environment만 받는다 | `RootlessDebianBackend`, `RootlessEnvironmentSetup`, `RootlessSessionController`, `VmRuntimeService` |
 | launch | 공통 계획(bind 순서, 게스트 cwd, `env -i` 꼬리)을 엔진별로 렌더링한다. PRoot 출력은 바이트 단위로 같다. ue2: `--rootfs`, `--bind`/`--share`(공유 폴더·`/sdcard`), `--cwd`, `--supervise`, `--`. 유지보수 명령은 index 1의 `--kill-on-exit`. PRoot 가속·NSS cache·`nscd`·`PROOT_*` 없음 | `buildRootlessLaunchSpec`, `ue2BindOptions` |
-| 사전 조건 | `NATIVE` 저장 형식만, 정규화된 절대 경로, 게스트 경로에 `:` 없음, bind+share 32개 이하, PRoot 실험 옵션 거부. 모두 명시적 오류이며 잘라내지 않는다 | 같은 곳 |
+| link store | 저장 형식 `ue2-link-store-1`(`LaunchFormat.UE2_LINK_STORE`)의 Environment는 모든 ue2 실행(설치 단계·세션)에 `--link-store <environment root>/ue2-links`를 준다. 저장소는 0700, rootfs의 형제이며 어떤 bind에도 들어가지 않는다. `native-hardlinks-1`은 저장소 없이 실행한다. PRoot는 이 형식을 거부하고 이 값을 모르는 구 앱은 알 수 없는 표지로 거부한다. 디버그 빌드에서만 시스템 속성 `debug.term.ue2.emulate_links=1`이면 새 ue2 Environment를 이 형식으로 설치하고 저장소에 `.emulate-links`를 남겨 모든 실행에 `--emulate-links`를 더한다(에뮬레이터 시험용, 릴리스 빌드는 읽지 않음) | `RootlessStorageFormat`, `Ue2LinkStore`, `buildRootlessLaunchSpec` |
+| host 판독 | rootfs 파일을 host에서 읽는 코드(rootfs·환경 검증의 실행 가능 검사, `resolveRootlessFile`/`readRootlessFile`, 터미널 그래픽 파일 전송, 저장 공간 측정)는 stub(일반 파일, mode `01000`, 크기 > 0)을 알아보고 `<store>/<object 16진수>/data`를 읽는다. Kotlin은 stub과 저장소를 만들거나 바꾸지 않는다 | `Ue2LinkStore.hostFile`, `GraphicsMediaResolver`, `StorageRegistry` |
+| 사전 조건 | `NATIVE` 또는 `UE2_LINK_STORE` 저장 형식만, 정규화된 절대 경로, 게스트 경로에 `:` 없음, bind+share 32개 이하, PRoot 실험 옵션 거부. 모두 명시적 오류이며 잘라내지 않는다 | 같은 곳 |
 | 수명 | 종료 요청은 SIGHUP·SIGTERM(supervisor가 세션에 전달) → 최대 2초 → SIGKILL | `RootlessSessionController.terminate/close` |
-| 설치 | 하드링크가 거부되는 저장소에서는 ue2 설치를 내려받기 전에 실패시키고, 압축 해제 뒤 기존 preferred `NATIVE` 경로로 다시 확인한다 | `RootlessBootstrapper` |
-| 백업 | ue2 Environment 거부 | `requireBackupSupported` |
+| 설치 | 내려받기 전에 하드링크를 시험해 유지되면 `NATIVE`(압축 해제 뒤 기존 preferred `NATIVE` 경로로 다시 확인), 거부되면 `UE2_LINK_STORE`를 고른다. 복원 데이터 표지가 있으면 그것이 우선이며 ue2가 열 수 없는 값은 내려받기 전에 거부한다. link store 설치에서는 압축 해제 전에 저장소를 만들고, 추출기가 tar hardlink를 직접 만들지 않고 검증·정렬만 한 뒤 디렉터리 mode 복원 전에 엔진 명령 하나(`ue2 --rootfs <staging> --link-store <store> --kill-on-exit -- /bin/sh -c '…ln -- target link…'`, 게스트 경로 쌍 목록 `/.terminal-hardlinks`, 끝나면 삭제)로 만든다. 실패하면 설치가 실패하고, 게시되지 않은 시도의 저장소는 지운다 | `RootlessBootstrapper`, `RootlessArchiveExtractor`, `Ue2LinkStore.applyHardLinks` |
+| 수명주기 | 이미지 제거는 저장소도 지운다. 홈을 남기는 제거와 손상된 rootfs의 재설치(저장소 삭제)는 홈에 stub이 있으면 아무것도 지우기 전에 거부한다. 홈 밖에서 stub이 생길 수 있는 유일한 비공유 bind인 `tmp/graphics-shm`(`/dev/shm`)은 저장소와 함께 지운다. 저장소는 홈·`graphics-shm` 다음에 마지막으로 지워 중단된 제거가 저장소를 남기게 한다. 객체 번호는 재사용되는 host inode 번호이므로, 새 link store 설치는 내려받기 전에 홈에 이전 저장소의 stub이 남아 있으면 거부하고 `graphics-shm`은 비운다. 저장소만 남은 경우는 재설치 정리에서 지운다. 네이티브 하드링크 이전은 이 형식을 거부한다 | `removeRootlessImage`, `cleanupIncompleteRootlessInstall`, `RootlessNativeMigration` |
+| 백업 | ue2 Environment 거부. 형식 분기의 `UE2_LINK_STORE`도 거부하고, 복원은 이 형식을 만들지 않는다(복원 표지로도 받지 않음) | `requireBackupSupported`, `EnvironmentBackupJobs`, `EnvironmentRestore` |
 | 진단 | 엔진 상세에 "Userspace 엔진 v2(ue2)" 행: 포함 여부, 실행 가능 여부, 고정 SHA-256 | `RootlessEngineInfo`, `DiagnosticsScreens` |
 
 엔진을 갱신하고 APK를 확인하기:
@@ -411,10 +417,21 @@ redroid는 enforcing SELinux도, zygote의 seccomp 필터도 없으므로 P0를 
 
 남은 제한:
 
-- **구 앱 downgrade.** 별도 저장 표지가 없어 `engine`을 모르는 구 앱은 ue2 Environment를 PRoot로
-  연다(기록된 소유권은 보이지 않음). 구 앱이 registry를 다시 쓰면 필드가 사라진다.
-- **link store 미연결.** 제품 실행에는 `--link-store`를 쓰지 않는다. hardlink가 거부되는 기기에는
-  ue2 Environment를 만들 수 없다.
+- **구 앱 downgrade.** `native-hardlinks-1` ue2 Environment는 별도 저장 표지가 없어 `engine`을
+  모르는 구 앱이 PRoot로 연다(기록된 소유권은 보이지 않음). 구 앱이 registry를 다시 쓰면 필드가
+  사라진다. `ue2-link-store-1` Environment는 구 앱이 표지를 거부해 열지 않는다.
+- **link store는 기기에서 아직 확인하지 않았다.** 하드링크를 거부하는 실기기(P0)와 디버그 스위치를
+  켠 에뮬레이터의 설치·세션 검증은 별도로 해야 한다. 단위 시험은 stub 판별, 형식 선택, 실행 인자,
+  추출기의 hardlink 넘김, 목록·명령 생성, 제거 경로를 다룬다.
+- **공유 파일은 옮기지 않는다.** 기존 이름이 공유 폴더(`--share`), 단일 파일 bind(`/etc/resolv.conf`,
+  USB client), rootfs와 디렉터리 bind 밖에 있으면 강제 모드에서도 에뮬레이션하지 않는다. 그런 파일을
+  저장소로 옮기면 다른 Environment·앱이 stub만 보게 되고 이 Environment를 지울 때 데이터가 사라지기
+  때문이다. 휴대폰에서는 host가 거부하므로 `ln /mnt/<공유>/f ~/f`는 `EACCES`로 실패한다(`tests/run.sh`).
+- **공유 폴더로 옮긴 stub.** 공유 폴더 안에서는 에뮬레이션하지 않지만, 게스트가 rootfs의 stub을
+  같은 파일 시스템의 공유 폴더로 `rename`하면 stub이 그대로 옮겨진다. 그 데이터는 이
+  Environment의 저장소에 있어 다른 런타임은 읽지 못한다(앱의 공유 폴더 복사는 권한 오류로
+  실패한다).
+- **에뮬레이션된 hardlink의 fd `fstat` nlink는 1**(§6), getdents의 `d_ino`는 stub의 inode다.
 - **종료.** supervisor에 SIGKILL이 가면 주 자식만 끝나고 입양된 daemon은 남을 수 있다. 그래서
   SIGHUP과 SIGTERM을 먼저 보낸다(대화형 bash는 SIGTERM을 무시하고 SIGHUP으로 끝난다).
   supervisor는 신호를 막아 둔 채 `rt_sigtimedwait`로 하나씩 받으므로 연달아 보낸 신호도 모두

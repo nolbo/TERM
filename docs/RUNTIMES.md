@@ -94,7 +94,8 @@ workflow. Acceleration also supports emulated hardlinks; storage conversion is n
 New installations probe hardlinks in unpublished staging and record either
 `native-hardlinks-1` or `emulated-hardlinks-1`. Ordinary Android SELinux policy
 forbids untrusted apps from creating real hardlinks, so emulation is the expected
-stock-device format. Both formats, including unmarked legacy installations,
+stock-device format. (ue2 Environments record `native-hardlinks-1` or ue2's own
+`ue2-link-store-1` instead; see the ue2 Storage notes below.) Both formats, including unmarked legacy installations,
 receive the packaged acceleration profile. Emulated installations retain
 `--link2symlink`; ordinary metadata/open/create/close operations use validated
 fast paths, while virtual link-count mutations keep PRoot bookkeeping.
@@ -242,14 +243,62 @@ enforcing-device gate (P0) has not passed, so ue2 is offered only through Labs.
   tracee. A supervised session starts with every signal at its default action and none
   blocked, although the app process ignores SIGHUP; background jobs therefore hang up
   as in a terminal on Linux.
-- **Storage.** ue2 opens only `native-hardlinks-1` rootfs storage. Installation fails
-  with an explicit message on devices that refuse hard links, checked before the
-  download and again on the extracted rootfs. `EMULATED` and
-  `LEGACY_EMULATED` storage is refused at launch. Guest ownership and mode are kept in
-  `user.ue2.m` extended attributes. No separate storage marker exists yet, so an older
-  app that ignores `engine` would open a ue2 Environment with PRoot, without the
-  recorded ownership. If that app rewrites the registry, the field is lost.
-- **Backup.** ue2 Environments are refused, because archives drop extended attributes.
+- **Storage.** ue2 opens two rootfs storage formats and refuses the rest at launch:
+  - `native-hardlinks-1`, chosen when the storage keeps real hard links (probed before
+    the download). It launches without a link store, as before.
+  - `ue2-link-store-1`, chosen when the storage refuses hard links, which is the
+    ordinary unrooted phone (see above). No root is needed: ue2 emulates every
+    `link(2)` the host refuses with its own link store
+    ([decision I17](USERSPACE_ENGINE_V2_IMPLEMENTATION.md)). The store is
+    `<environment root>/ue2-links` (mode 0700, a sibling of `rootfs`, outside every
+    bind). It is created before the installation's first engine command, and every ue2
+    launch of the Environment (setup stages and sessions) passes
+    `--link-store <store>`. Each guest name of a multiply linked file is a stub, a
+    regular file of mode `01000` whose size and mtime name the object and slot; the
+    data is `<store>/<object in hex>/data`. Only files the Environment owns alone are
+    emulated: a link whose new name is in a shared folder or `/sdcard` (`--share`), or
+    whose existing name is in one of them, is a single bound file (such as
+    `/etc/resolv.conf` or the app's USB client) or lies outside the rootfs and the
+    Environment's directory binds, gets the host's answer unchanged (normally `EACCES`),
+    so ue2 never moves a file others use into this store. The rootfs archive's own tar hard links are not made by the app
+    in this format: the extractor validates and orders them, then one engine command
+    in the unpublished staging rootfs (`ue2 --rootfs <staging> --link-store <store>
+    --kill-on-exit -- /bin/sh -c '… ln -- target link …'`, reading guest path pairs
+    from `/.terminal-hardlinks`, which is removed afterwards) creates them before
+    directory modes are restored. A failure fails the installation.
+
+  `EMULATED` and `LEGACY_EMULATED` (PRoot formats) are refused for ue2, and PRoot
+  refuses `ue2-link-store-1`. App versions that predate the value reject it as an
+  unknown marker, so a downgrade fails closed instead of opening stubs with PRoot.
+  App code that reads rootfs files from the host (rootfs and environment validation,
+  locale and home seeding, terminal graphics file transfer, storage size) recognises a
+  stub and reads its data in the store; it never creates or changes stubs. A restored
+  data pin wins: `native-hardlinks-1` still requires real hard links, and a pin ue2
+  cannot open is refused before the download. The native-link migration refuses the
+  link-store format. Removing the rootfs removes the store with it; keeping home is
+  refused while home still contains stubs (their data is in the store), and so is a
+  reinstall of a damaged rootfs (which deletes the store). Remove home too in that
+  case. Besides home, the only private bind where stubs can appear is
+  `<environment root>/tmp/graphics-shm` (`/dev/shm`); it is scratch space and is
+  deleted together with the store. The store is deleted last (after home and that
+  directory), so an interrupted removal leaves the store as the sign that stubs may
+  remain. Because ue2 numbers objects by host inode numbers, which the file system
+  reuses, a new link-store installation is refused before the download while home
+  still holds stubs from an earlier store, and stale `/dev/shm` scratch space is
+  cleared first. Guest ownership and mode are kept in `user.ue2.m` extended attributes. A
+  `native-hardlinks-1` ue2 Environment has no separate marker, so an older app that
+  ignores `engine` would open it with PRoot, without the recorded ownership; if that
+  app rewrites the registry, the field is lost.
+- **Test-only link emulation switch.** Emulators usually allow hard links, so the
+  link store would not be exercised there. In a **debug build only**, when the Android
+  system property `debug.term.ue2.emulate_links` is `1` while a new ue2 Environment
+  is installed (`adb shell setprop debug.term.ue2.emulate_links 1`), the app installs
+  it as `ue2-link-store-1` even where hard links work, records that choice in the
+  store (`ue2-links/.emulate-links`), and adds `--emulate-links` to every launch of
+  that Environment. Release builds never read the property and ignore the record.
+  Setting the property does not change an existing Environment.
+- **Backup.** ue2 Environments are refused, because archives drop extended attributes
+  and cannot carry the link store. Restore never creates `ue2-link-store-1`.
 - **Diagnostics.** The Userspace Linux diagnostics show whether the build includes ue2,
   whether `libue2.so` is executable, and its pinned SHA-256. The engine is never run to
   produce them.

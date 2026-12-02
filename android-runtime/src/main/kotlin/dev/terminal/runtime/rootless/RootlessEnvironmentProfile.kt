@@ -24,7 +24,9 @@ internal object RootlessEnvironmentProfile {
     fun validate(layout: RootlessDebianLayout): Result<Unit> = runCatching {
         layout.validateInstalledRootfs().getOrThrow()
         require(readRootlessFile(layout.rootfs, MARKER)?.trim() == VERSION) { "기본 도구와 사용자 환경 보완이 필요합니다" }
-        require(commands(layout.distribution).all { command -> listOf("usr/bin", "bin", "usr/sbin").any { File(layout.rootfs, "$it/$command").canExecute() } }) {
+        val linkStore = Ue2LinkStore.storeFor(layout.rootfs)
+        require(commands(layout.distribution).all { command -> listOf("usr/bin", "bin", "usr/sbin").any {
+            Ue2LinkStore.hostFile(linkStore, File(layout.rootfs, "$it/$command")).canExecute() } }) {
             "기본 도구가 누락되었습니다. 환경 보완을 실행하세요"
         }
         require(Files.exists(File(layout.home, ".bashrc").toPath(), NOFOLLOW_LINKS)) { "기본 홈 설정이 필요합니다" }
@@ -59,7 +61,10 @@ internal object RootlessEnvironmentProfile {
     }
 }
 
-/** Resolve symlinks in the guest namespace, never in the Android host namespace. */
+/**
+ * Resolve symlinks in the guest namespace, never in the Android host namespace. In a ue2
+ * link-store Environment a stub resolves to its data in the store (read-only use only).
+ */
 internal fun resolveRootlessFile(rootfs: File, path: String): File? = runCatching {
     val root = rootfs.canonicalFile.toPath()
     var current = root
@@ -87,7 +92,7 @@ internal fun resolveRootlessFile(rootfs: File, path: String): File? = runCatchin
             target.split('/').filter(String::isNotEmpty).asReversed().forEach(remaining::addFirst)
         }
     }
-    current.toFile()
+    Ue2LinkStore.hostFile(Ue2LinkStore.storeFor(rootfs), current.toFile())
 }.getOrNull()
 
 /** Read bounded data only, never evaluate shell assignments. */

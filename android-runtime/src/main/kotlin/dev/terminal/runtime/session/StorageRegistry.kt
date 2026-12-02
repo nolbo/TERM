@@ -304,6 +304,8 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
                 throw java.nio.file.AccessDeniedException(path.toString())
             var size = 0L
             var incomplete = false
+            // A ue2 stub's size is an object number; its data is counted once, in the link store.
+            val linkStore = Files.isDirectory(path.resolve(dev.terminal.runtime.rootless.Ue2LinkStore.DIRECTORY), NOFOLLOW_LINKS)
             Files.walkFileTree(path, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
                 override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
                     if (!Files.isReadable(dir) || !Files.isExecutable(dir)) {
@@ -314,6 +316,8 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
                 override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (linkStore && attrs.isRegularFile && dev.terminal.runtime.rootless.Ue2LinkStore.stubOf(file) != null)
+                        return java.nio.file.FileVisitResult.CONTINUE
                     try {
                         // Android lstat does not follow links; st_blocks uses 512-byte units.
                         // Plain JVM tests return null for the Android API stub.

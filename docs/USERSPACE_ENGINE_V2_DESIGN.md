@@ -489,10 +489,12 @@ link 그룹)로 기록하는 새 레코드를 추가하고, 이를 모르는 rea
 - DNS·USB·공유 폴더·백업: 기존 host-selected binding 계약 유지. 백업은 xattr를 잃으므로
   v2 Environment를 거부한다.
 
-hardlink 표현은 위 형식 호환 문단의 xattr 대신 stub과 link store(I17)이며, link store는
-제품 연결 1단계에 포함하지 않는다. 1단계의 v2 Environment는 `NATIVE` 형식만 쓰고, 엔진 종류는
-`runtimeMetadata.engine`에 기록한다. 저장 형식 버전 필드와 구 앱이 열지 못하게 하는 별도 표지는
-아직 없다.
+hardlink 표현은 위 형식 호환 문단의 xattr 대신 stub과 link store(I17)다. 엔진 종류는
+`runtimeMetadata.engine`에 기록한다. v2 Environment는 저장소가 하드링크를 유지하면 `NATIVE`
+(`native-hardlinks-1`), 거부하면 `ue2-link-store-1` 형식을 쓴다. 후자는 rootfs의 저장 형식 표지가
+곧 형식 버전이며, 구 앱과 PRoot는 이 값을 거부해 열지 않는다. link store는
+`<environment root>/ue2-links`이고 모든 v2 실행에 `--link-store`로 전달한다(RUNTIMES.md). `NATIVE`
+v2 Environment에는 구 앱이 열지 못하게 하는 별도 표지가 아직 없다.
 
 ## 12. 성능 예산과 측정
 

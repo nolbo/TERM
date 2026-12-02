@@ -173,6 +173,8 @@ internal class EnvironmentBackupJobs(
                     RootlessStorageFormat.LaunchFormat.NATIVE -> "native-hardlinks-1"
                     RootlessStorageFormat.LaunchFormat.EMULATED -> "emulated-hardlinks-1"
                     RootlessStorageFormat.LaunchFormat.LEGACY_EMULATED -> "legacy-emulated-hardlinks"
+                    // Archives cannot carry stubs or the store; requireBackupSupported already refuses ue2.
+                    RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> throw IllegalArgumentException(UE2_BACKUP_REFUSED)
                 }
             }
             val inventory = archive.inventory(source)
@@ -248,7 +250,8 @@ internal class EnvironmentBackupJobs(
 /** Archives keep mode bits but drop xattrs, so a ue2 Environment's ownership records would be lost. */
 internal fun requireBackupSupported(environment: dev.terminal.runtime.session.Environment) {
     require(environment.runtime != EnvironmentRuntime.AVF) { "AVF backups are not supported" }
-    require(environment.runtimeMetadata.engine == null) {
-        "Userspace 엔진 v2(ue2) 실행환경은 아직 백업할 수 없습니다. 백업 형식이 ue2의 소유권·mode 기록을 보존하지 못합니다"
-    }
+    require(environment.runtimeMetadata.engine == null) { UE2_BACKUP_REFUSED }
 }
+
+private const val UE2_BACKUP_REFUSED =
+    "Userspace 엔진 v2(ue2) 실행환경은 아직 백업할 수 없습니다. 백업 형식이 ue2의 소유권·mode 기록과 링크 저장소를 보존하지 못합니다"

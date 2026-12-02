@@ -12,7 +12,10 @@ internal class GraphicsMediaResolver(
     private val temporaryDirectories: Set<String>,
     private val sharedMemoryDirectory: String? = null,
     private val reader: (String, String, Long, Long, Boolean) -> ByteArray = GraphicsFileReader::read,
+    /** ue2's link store when the Environment has one: a stub is read from its data there. */
+    linkStore: File? = null,
 ) : KittyGraphicsTransport.Resolver {
+    private val linkStore = linkStore?.canonicalFile
     data class Mapping(val guest: String, val host: File)
     // Resolve Android's trusted /data/user/0 alias once when the backend grants the roots.
     // Guest-controlled components below them are still walked without symlinks by JNI.
@@ -63,6 +66,15 @@ internal class GraphicsMediaResolver(
         if (relative.isEmpty()) throw IOException("EACCES: regular files only")
         val remove = medium == 's' || (medium == 't' && path.contains("tty-graphics-protocol") &&
             temporaryDirectories.any { inside(path, it) })
+        linkStore?.let { store ->
+            val stub = dev.terminal.runtime.rootless.Ue2LinkStore.stubOf(File(mapping.host, relative).toPath())
+            if (stub != null) {
+                // The data has other names; never unlink it from the store on the guest's behalf.
+                if (remove) throw IOException("EACCES: emulated hard link")
+                val data = dev.terminal.runtime.rootless.Ue2LinkStore.dataPath(store.toPath(), stub)
+                return reader(store.path, store.toPath().relativize(data).toString(), offset, size, false)
+            }
+        }
         // JNI walks each component with openat/O_NOFOLLOW, pins the final directory,
         // verifies a regular file, bounds pread, and unlinks only that directory entry.
         return reader(mapping.host.path, relative, offset, size, remove)

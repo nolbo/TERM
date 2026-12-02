@@ -12,6 +12,15 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 
+/** A tar hard link inside the extraction root: [link] is the new name of the regular file [target]. */
+data class RootlessHardLink(val link: Path, val target: Path)
+
+/** Creates an archive's hard links some other way than host `link(2)`. */
+internal fun interface RootlessHardLinkWriter {
+    /** [links] are host paths below [root], in an order where every target already exists. */
+    fun write(root: Path, links: List<RootlessHardLink>)
+}
+
 /** Pure, fixture-testable verifier and extractor for the catalog-pinned rootfs. */
 internal class RootlessArchiveExtractor(
     private val archiveRoot: String,
@@ -38,7 +47,14 @@ internal class RootlessArchiveExtractor(
         require(actual == expected) { "Rootless archive SHA-256 mismatch" }
     }
 
-    fun extract(archive: Path, destination: Path, progress: (Int, Long) -> Unit = { _, _ -> }) {
+    /**
+     * Extracts [archive] into [destination]. Tar hard links become host hard links unless
+     * [hardLinks] is given: then they are validated, ordered and handed to it in one call, after
+     * every file exists and before directory modes are restored (ue2's link store, where the
+     * engine creates them; docs/RUNTIMES.md).
+     */
+    fun extract(archive: Path, destination: Path, hardLinks: RootlessHardLinkWriter? = null,
+        progress: (Int, Long) -> Unit = { _, _ -> }) {
         val directoryModes = linkedMapOf<Path, Int>()
         val pendingHardLinks = mutableListOf<PendingHardLink>()
         var extractedBytes = 0L
@@ -76,7 +92,8 @@ internal class RootlessArchiveExtractor(
                 }
             }
         }
-        resolveHardLinks(destination, pendingHardLinks)
+        if (hardLinks == null) resolveHardLinks(destination, pendingHardLinks)
+        else orderHardLinks(destination, pendingHardLinks).takeIf { it.isNotEmpty() }?.let { hardLinks.write(destination, it) }
         directoryModes.entries.sortedByDescending { it.key.nameCount }
             .forEach { (path, mode) -> setPermissions(path, mode) }
     }
@@ -145,6 +162,35 @@ internal class RootlessArchiveExtractor(
             }
             require(progress) { "Rootless archive contains an unresolved hard link" }
         }
+    }
+
+    /**
+     * The same checks as [resolveHardLinks] without creating anything: each name is new, its
+     * parent exists without symbolic-link ancestors, and its source is a regular file that
+     * exists or is an earlier link. The result is in creation order.
+     */
+    private fun orderHardLinks(root: Path, links: MutableList<PendingHardLink>): List<RootlessHardLink> {
+        val ordered = mutableListOf<RootlessHardLink>()
+        val linked = mutableSetOf<Path>()
+        while (links.isNotEmpty()) {
+            checkCancellation()
+            var progress = false
+            val iterator = links.iterator()
+            while (iterator.hasNext()) {
+                val link = iterator.next()
+                if (link.source !in linked && !Files.isRegularFile(link.source, NOFOLLOW_LINKS)) continue
+                require(link.target !in linked && !Files.exists(link.target, NOFOLLOW_LINKS)) { "Duplicate Rootless archive path" }
+                val parent = requireNotNull(link.target.parent)
+                ensureNoSymlinkAncestors(root, parent)
+                Files.createDirectories(parent)
+                ordered += RootlessHardLink(link = link.target, target = link.source)
+                linked.add(link.target)
+                iterator.remove()
+                progress = true
+            }
+            require(progress) { "Rootless archive contains an unresolved hard link" }
+        }
+        return ordered
     }
 
     private fun safeTarget(root: Path, name: String): Path {

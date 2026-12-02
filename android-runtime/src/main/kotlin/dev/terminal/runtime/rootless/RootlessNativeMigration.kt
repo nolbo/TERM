@@ -40,7 +40,10 @@ internal class RootlessNativeMigration(
 
     fun migrate() {
         recover()
-        if (RootlessStorageFormat.resolveForLaunch(roots[0]) == RootlessStorageFormat.LaunchFormat.NATIVE) return
+        val format = RootlessStorageFormat.resolveForLaunch(roots[0])
+        if (format == RootlessStorageFormat.LaunchFormat.NATIVE) return
+        // This converts PRoot's emulated links. ue2's link store is never rewritten in place.
+        require(format != RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) { "ue2 링크 저장소 형식은 네이티브 하드링크 형식으로 이전할 수 없습니다" }
         workspaceIncluded = exists(roots[2])
         selectedRoots().forEach { require(Files.isDirectory(it, NOFOLLOW_LINKS) && it.toRealPath() == it) { "이전 대상 경로가 실제 디렉터리가 아닙니다: $it" } }
         state("STAGING")

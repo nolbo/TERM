@@ -210,7 +210,7 @@
     <string name="settings_labs_summary">Try features that are still in development.</string>
     <string name="settings_labs_description">These features are experimental and may change or be removed without notice.</string>
     <string name="labs_ue2_engine">Use the ue2 engine</string>
-    <string name="labs_ue2_engine_support">Adds Userspace Linux (ue2) to the runtimes when you create an execution environment. Backup isn\'t supported, and storage must allow hard links.</string>
+    <string name="labs_ue2_engine_support">Adds Userspace Linux (ue2) to the runtimes when you create an execution environment. Backup isn\'t supported.</string>
     <string name="labs_ue2_engine_not_included">This app build doesn\'t include the ue2 engine, so Userspace Linux (ue2) can\'t be chosen.</string>
     <string name="debug_ui_section">Screen tests</string>
     <string name="debug_recreate_activity">Recreate debug screen</string>

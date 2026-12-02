@@ -152,7 +152,18 @@ bind table are compatibility features. It stores guest ownership, mode and devic
 numbers as `user.ue2.m` extended attributes (sticky bit as marker) inside the
 rootfs and home only; shared folders and `/sdcard` are passed as `--share` and keep
 host semantics. It reads no environment variables, so guest or host variables
-cannot change its configuration; the host selects every bind.
+cannot change its configuration; the host selects every bind. On storage that refuses
+hard links, an Environment in the `ue2-link-store-1` format keeps the data of
+multiply linked files in its app-private link store `<environment root>/ue2-links`
+(mode 0700, never bound into the guest), passed as `--link-store`; guest names are
+mode-`01000` stubs. ue2 emulates a link only when the existing name belongs to the
+Environment alone (below the rootfs or a private directory bind, not a single bound
+file) and neither name is in a `--share` folder; otherwise the host's refusal stands,
+so a shared-folder file or the app's USB client is never moved into the store. App code only reads
+stubs (to find their data) and never creates them; PRoot and older app versions refuse
+the format. `--emulate-links` is added only for Environments installed by a debug
+build while the test property `debug.term.ue2.emulate_links` was `1`; release builds
+never read that property.
 The Direct Linux/glibc experiment was retired on 2026-09-30. Its probe and loader names are no longer accepted by `NativeExecutableLoader`; test sources and evidence remain in the [archive](../tools/direct-linux/README.md). Android Native/Bionic remains a supported product runtime.
 
 The local Rootless workload profile keeps APK-owned executable verification and inherited Android filters. Its optional ARM64 `futimens` acceleration allows only the exact `utimensat(fd, NULL, times, flags)` form through PRoot's filter; both 32-bit halves of the path pointer must be zero. The kernel still validates the FD, time pointer, flags, permissions and inherited guest/Android filters. Non-null paths and unknown PRoot extensions retain translation. This is a tracing optimization, not a capability grant or a security namespace. Shared ABI v9 permits temporary tracee pins only between exec and the first clone/fork/vfork entry in the same conservative FD lineage, with signals blocked throughout the operation; user-owned descriptors are never guessed and closed. Fork descendants retain that lineage, including different-PID CLONE_FILES sharers, while an independently executed task has a kernel-unshared table. Unknown lineages remain conservative. Disabled dispatch remembers only explicit denial or revoked eligibility, never a cached positive grant or transient syscall error. See the [workload design and validation](ROOTLESS_AGENT_PERFORMANCE.md) and [FD lineage checks](../tools/rootless/faststat/FALLBACK_COST.md).

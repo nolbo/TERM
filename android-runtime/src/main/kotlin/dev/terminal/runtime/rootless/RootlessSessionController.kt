@@ -117,6 +117,7 @@ class RootlessSessionController(
                 add(GraphicsMediaResolver.Mapping("/dev/shm", graphicsShm))
                 storage?.let { add(GraphicsMediaResolver.Mapping("/sdcard", it)) }
             }, setOf("/tmp", "/dev/shm"), "/dev/shm",
+            linkStore = Ue2LinkStore.storeFor(layout.rootfs).takeIf { engine is RootlessEngine.Ue2 },
         )
         val transport = KittyGraphicsTransport(media)
         val usbEnvironment = usbBroker?.register(id, layout.distribution.displayName).orEmpty()
@@ -318,6 +319,8 @@ internal fun buildRootlessLaunchSpec(
     shares: List<dev.terminal.runtime.storage.SharedFolderBinding> = emptyList(),
     /** A finite maintenance command. The caller inserts --kill-on-exit; ue2 then omits --supervise. */
     maintenance: Boolean = false,
+    /** Whether the debug-only `--emulate-links` marker is honoured; release builds ignore it. */
+    debugBuild: Boolean = dev.terminal.runtime.BuildConfig.DEBUG,
 ): RootlessLaunchSpec {
     check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) {
         "중단된 가속 형식 이전이 있습니다. 설정에서 해당 배포판의 이전을 다시 실행해 복구하세요"
@@ -363,6 +366,10 @@ internal fun buildRootlessLaunchSpec(
     }
     return when (engine) {
         is RootlessEngine.Proot -> {
+            // PRoot cannot read ue2's link stubs; such an Environment is never reopened with PRoot.
+            require(format != RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) {
+                "이 실행환경은 ue2 링크 저장소 형식이라 PRoot로 열 수 없습니다"
+            }
             val nativeLinks = format == RootlessStorageFormat.LaunchFormat.NATIVE
             accelerationLibrary?.let {
                 require(it.isFile && it.canRead()) { "Packaged Rootless acceleration library is missing" }
@@ -394,16 +401,27 @@ internal fun buildRootlessLaunchSpec(
             )
         }
         is RootlessEngine.Ue2 -> {
-            require(format == RootlessStorageFormat.LaunchFormat.NATIVE) {
-                "ue2는 이 저장 형식(${format.name})을 열지 않습니다. 하드링크를 쓰는 새 실행환경에서만 사용할 수 있습니다"
+            require(format == RootlessStorageFormat.LaunchFormat.NATIVE || format == RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) {
+                "ue2는 이 저장 형식(${format.name})을 열지 않습니다. ue2로 만든 새 실행환경에서만 사용할 수 있습니다"
             }
             require(accelerationLibrary == null && nssBindings.isEmpty()) { "PRoot 가속과 NSS 캐시는 ue2에서 사용할 수 없습니다" }
             val rootfs = ue2CleanPath(layout.rootfs.absolutePath, "rootfs")
             val bindOptions = ue2BindOptions(binds)
+            // A link-store Environment always names its store; without it ue2 would neither read
+            // nor create stubs. Native-hardlinks Environments launch without one, as before.
+            val linkStore = if (format == RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) {
+                val store = Ue2LinkStore.directory(layout.root.absoluteFile)
+                require(java.nio.file.Files.isDirectory(store.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    "ue2 링크 저장소(${store.name})가 없어 이 실행환경을 열 수 없습니다"
+                }
+                listOf("--link-store", ue2CleanPath(store.absolutePath, "링크 저장소")) +
+                    if (Ue2LinkStore.forcedEmulation(store, debugBuild)) listOf("--emulate-links") else emptyList()
+            } else emptyList()
             val arguments = buildList {
                 add(engine.executable.absolutePath)
                 addAll(listOf("--rootfs", rootfs))
                 addAll(bindOptions)
+                addAll(linkStore)
                 addAll(listOf("--cwd", guestCwd))
                 // Like PRoot, an interactive session lasts until its last process exits.
                 if (!maintenance) add("--supervise")
@@ -439,7 +457,7 @@ internal fun ue2BindOptions(binds: List<RootlessBind>): List<String> {
 }
 
 /** ue2 compares paths byte for byte and refuses unclean ones; refuse them here with a reason. */
-private fun ue2CleanPath(path: String, role: String): String {
+internal fun ue2CleanPath(path: String, role: String): String {
     // java.io.File already drops repeated and trailing separators; '.' and '..' must not remain.
     val normalized = File(path).path
     require(normalized.startsWith('/') && '\u0000' !in normalized &&

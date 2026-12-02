@@ -14,7 +14,15 @@ internal object RootlessStorageFormat {
 
     private const val EMULATED_LINKS = "emulated-hardlinks-1\n"
 
-    enum class LaunchFormat { NATIVE, EMULATED, LEGACY_EMULATED }
+    /** ue2's link store (`<environment root>/ue2-links`) holds the data of emulated hard links.
+     * PRoot cannot read its stubs, and app versions without this value refuse it at launch. */
+    private const val UE2_LINK_STORE_VALUE = "ue2-link-store-1\n"
+
+    enum class LaunchFormat {
+        NATIVE, EMULATED, LEGACY_EMULATED,
+        /** Only ue2 opens it, always with `--link-store` (docs/RUNTIMES.md, Userspace engine v2). */
+        UE2_LINK_STORE,
+    }
 
     /** Compatibility migration is a launch decision, not a rewrite of guest data.
      * Old link2symlink installations must never be upgraded by probing today's
@@ -29,7 +37,7 @@ internal object RootlessStorageFormat {
         }
         val value = Files.newInputStream(marker, NOFOLLOW_LINKS).use { input ->
             val bytes = ArrayList<Byte>()
-            repeat(maxOf(NATIVE_LINKS.length, EMULATED_LINKS.length) + 1) {
+            repeat(maxOf(NATIVE_LINKS.length, EMULATED_LINKS.length, UE2_LINK_STORE_VALUE.length) + 1) {
                 val next = input.read()
                 if (next == -1) return@use bytes.toByteArray().toString(Charsets.UTF_8)
                 bytes.add(next.toByte())
@@ -39,6 +47,7 @@ internal object RootlessStorageFormat {
         return when (value) {
             NATIVE_LINKS -> LaunchFormat.NATIVE
             EMULATED_LINKS -> LaunchFormat.EMULATED
+            UE2_LINK_STORE_VALUE -> LaunchFormat.UE2_LINK_STORE
             else -> throw IllegalArgumentException(
                 "지원하지 않거나 손상된 Rootless 저장 형식입니다. 기존 설치를 보존했습니다")
         }
@@ -46,6 +55,7 @@ internal object RootlessStorageFormat {
 
     fun usesNativeLinks(root: Path): Boolean = hasFormat(root, NATIVE_LINKS)
     fun usesEmulatedLinks(root: Path): Boolean = hasFormat(root, EMULATED_LINKS)
+    fun usesUe2LinkStore(root: Path): Boolean = hasFormat(root, UE2_LINK_STORE_VALUE)
 
     private fun hasFormat(root: Path, format: String): Boolean {
         val marker = root.resolve(MARKER)
@@ -62,6 +72,7 @@ internal object RootlessStorageFormat {
         prepareNewInstallation(root, null, createHardLink)
 
     fun prepareNewInstallation(root: Path, preferred: LaunchFormat?, createHardLink: (Path, Path) -> Path = Files::createLink) {
+        require(preferred != LaunchFormat.UE2_LINK_STORE) { "The ue2 link store is published by prepareUe2LinkStoreInstallation" }
         val permissions = Files.getPosixFilePermissions(root, NOFOLLOW_LINKS)
         try {
             Files.setPosixFilePermissions(root, permissions + OWNER_WRITE)
@@ -104,6 +115,20 @@ internal object RootlessStorageFormat {
         }
     }
 
+    /**
+     * Publishes the ue2 link-store marker in unpublished staging. No probe: the engine emulates
+     * every hard link the host refuses, and [RootlessBootstrapper] has already created the store.
+     */
+    fun prepareUe2LinkStoreInstallation(root: Path) {
+        val permissions = Files.getPosixFilePermissions(root, NOFOLLOW_LINKS)
+        try {
+            Files.setPosixFilePermissions(root, permissions + OWNER_WRITE)
+            Files.write(root.resolve(MARKER), UE2_LINK_STORE_VALUE.toByteArray(Charsets.UTF_8), CREATE_NEW)
+        } finally {
+            Files.setPosixFilePermissions(root, permissions)
+        }
+    }
+
     /** App-written metadata from a verified DATA restore; guest archives cannot select this path. */
     fun restoredDataFormat(storageRoot: Path): LaunchFormat? {
         val marker = storageRoot.resolve(".terminal-data-storage-format")
@@ -118,6 +143,8 @@ internal object RootlessStorageFormat {
             "native-hardlinks-1" -> LaunchFormat.NATIVE
             "emulated-hardlinks-1" -> LaunchFormat.EMULATED
             "legacy-emulated-hardlinks" -> LaunchFormat.LEGACY_EMULATED
+            // Backups never carry ue2-link-store-1 (ue2 Environments are refused), so a restore
+            // can never pin it; it stays unsupported here like any other unknown value.
             else -> error("Unsupported restored data storage format")
         }
     }

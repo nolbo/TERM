@@ -51,7 +51,11 @@ class RootlessDebianBackend(
                 File(appContext.filesDir, "workspace") else File(it, "workspace")
         })
     private val bootstrapper = RootlessBootstrapper(appContext, layout, progressReporter,
-        checkCancellation = installation::ensureActive, requireNativeLinks = engineKind == RootlessEngine.UE2)
+        checkCancellation = installation::ensureActive,
+        // prepare() resolves the engine before installIfNeeded(); a ue2 Environment never uses PRoot.
+        ue2Engine = if (engineKind == RootlessEngine.UE2) {
+            { engine as? RootlessEngine.Ue2 ?: error(RootlessEngine.UE2_NOT_INCLUDED) }
+        } else null)
     private val dns = RootlessDnsStore(appContext)
     private val prepareMutex = Mutex()
     private var controller: RootlessSessionController? = null
@@ -262,6 +266,8 @@ class RootlessDebianLayout(val root: File, val distribution: RootlessDistributio
     val rootfs = File(root, "rootfs")
     val home = File(root, "home")
     val tmp = File(root, "tmp")
+    /** ue2's link store; used only when the rootfs is in the `ue2-link-store-1` format. */
+    val ue2LinkStore = Ue2LinkStore.directory(root)
     val workspace = workspaceRoot ?: File(requireNotNull(root.parentFile?.parentFile) { "Rootless root must have an application parent" }, "workspace")
 
     /** UUID environments cannot overwrite another instance's download/staging cache. */
@@ -277,8 +283,10 @@ class RootlessDebianLayout(val root: File, val distribution: RootlessDistributio
 
     fun validateInstalledRootfs(): Result<Unit> = runCatching {
         require(rootfs.isDirectory) { "${distribution.displayName} rootfs가 설치되지 않았습니다" }
-        require(File(rootfs, "bin/sh").canExecute()) { "${distribution.displayName} rootfs의 /bin/sh가 없거나 실행할 수 없습니다" }
-        require(distribution.packageExecutables.any { File(rootfs, it).canExecute() }) {
+        // A ue2 link-store rootfs may hold these as stubs; their data in the store is what runs.
+        val linkStore = Ue2LinkStore.storeFor(rootfs)
+        require(Ue2LinkStore.hostFile(linkStore, File(rootfs, "bin/sh")).canExecute()) { "${distribution.displayName} rootfs의 /bin/sh가 없거나 실행할 수 없습니다" }
+        require(distribution.packageExecutables.any { Ue2LinkStore.hostFile(linkStore, File(rootfs, it)).canExecute() }) {
             "${distribution.displayName} 패키지 관리자가 없거나 실행할 수 없습니다"
         }
     }

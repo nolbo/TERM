@@ -110,6 +110,8 @@ class EnvironmentRestore(
             RootlessStorageFormat.LaunchFormat.NATIVE -> "native-hardlinks-1"
             RootlessStorageFormat.LaunchFormat.EMULATED -> "emulated-hardlinks-1"
             RootlessStorageFormat.LaunchFormat.LEGACY_EMULATED -> "legacy-emulated-hardlinks"
+            // No backup carries it, and a restore never creates a link-store rootfs.
+            RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> error("Backups cannot restore a ue2 link-store rootfs")
         }
         require(actual == manifest.storageFormat) { "Rootless storage marker does not match the backup manifest" }
         val distribution = RootlessDistribution.entries.single { it.runtime == manifest.source.sessionRuntime }
