@@ -61,7 +61,7 @@ target/release/ue2 --version
 - bind 원본 경로에는 `:`가 들어갈 수 있다(마지막 `:`가 구분자). 게스트 경로에는 들어갈 수 없다.
 
 외부 Cargo 의존성은 없다. `ue2`는 같은 파일이 launcher이자 loader이며, 호스트 Linux와
-Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 약 243 KiB(249,208바이트)다.
+Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 약 233 KiB(239,088바이트)다.
 
 ## 2. 구현된 것
 
@@ -250,7 +250,8 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I25 | launcher는 `--rootfs`와 모든 bind 원본을 O_PATH로 열어 커널이 붙이는 이름(`/proc/self/fd` link)으로 바꾼 뒤 설정에 기록한다 | 엔진은 커널이 돌려주는 경로(getcwd, procfs link)를 접두사로 게스트 경로에 되돌린다. Android 앱의 data isolation에서는 `/data/user/0/<app>`이 `/data/data/<app>` mount로 보이므로, 제품 경로의 첫 설치에서 dpkg(systemd 설정)가 getcwd·`/etc/machine-id` 실패로 멈췄다(redroid 앱 실행에서 발견) |
 | I26 | supervised 세션(`--supervise`/`--kill-on-exit`)은 모든 신호를 기본 동작·차단 없음으로 시작하고, 앱은 유예 뒤 supervisor의 자손 전체를 죽인 다음 supervisor를 죽인다 | Android 앱은 SIGHUP을 무시하고 일부 신호를 막아 두며 guest가 이를 물려받아 hangup이 배경 작업에 닿지 않았다. PRoot는 tracer가 죽으면 모든 tracee가 끝나 이 차이가 드러나지 않았다(redroid 앱 실행에서 발견) |
 | I27 | 로더는 프로그램으로 들어가기 직전에 slot 작업 메모리를 `MADV_DONTNEED`로 반납한다 | 로더는 별도 stack이 아니라 커널이 준 초기 stack에서 돌고 slot의 작업 메모리만 쓴다. exec마다 채운 그 페이지가 프로세스 수명 내내 남았다. 비용은 exec당 `madvise` 1회 |
-| I28 | 엔진은 위치 독립 실행 파일(static-PIE)로 유지하고 고정 주소 링크는 하지 않는다 | 고정 주소면 재배치되는 `.data.rel.ro` 4쪽(프로세스당 약 16 kB)을 공유할 수 있지만 엔진 코드의 ASLR이 사라지고 APK 검사·적재 방식이 바뀐다. 가속 PRoot와의 프로세스당 차이(약 25 kB)는 PRoot의 실행환경별 NSS 캐시(약 1 MB)로 상쇄된다 |
+| I28 | 엔진은 위치 독립 실행 파일(static-PIE)로 유지하고 고정 주소 링크는 하지 않는다 | 고정 주소 링크는 엔진 코드의 ASLR을 없애고, 주소 충돌 보호와 APK 검사·적재 방식 변경을 요구한다. 같은 메모리 이득은 I29로 얻었다 |
+| I29 | 시스템 호출 표는 번호와 분류만 갖고 이름은 시험 전용 표에 둔다 | 재배치 447개 중 440개가 이름 포인터였고, 자기 재배치가 모든 프로세스에서 그 4쪽을 써서 사본을 만들었다. 표를 읽기 전용 데이터로 옮겨 재배치 130개, 재배치 데이터 2.9 KB(쓰기가 일어나는 `.data`와 같은 쪽)로 줄였다. 프로세스당 약 12 kB |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
@@ -385,12 +386,14 @@ ue2는 프로세스마다 엔진 메모리(엔진 데이터의 재배치 페이�
 | --- | --- | --- |
 | bash + sleep 1개 | 2,800–2,808 kB | 3,103–3,112 kB |
 | bash + sleep 21개 | 6,866–6,870 kB | 6,665–6,687 kB |
+| 위 두 줄 이후: 로더 작업 메모리 반납(I27) 엔진, 1개 / 21개 | 2,656–2,660 / 6,576–6,586 kB | 3,231–3,233 / 6,686–6,699 kB |
+| 재배치 제거(I29) 엔진, 21개(별도 파일로 실행해 코드 공유 없이 약 130 kB 불리함) | 6,453–6,481 kB | 같음 |
 
-가속 PRoot도 프로세스마다 preload 메모리를 가지므로 프로세스당 차이는 약 25 kB다. 가속 PRoot는 이와 별도로 실행환경마다
+현재 엔진(I27·I29)은 프로세스 2개와 22개 모두 가속 PRoot보다 적게 쓴다(NSS 캐시 제외). 첫 두 줄은 그 전 엔진의 값이다.
+가속 PRoot도 프로세스마다 preload 메모리를 가지므로 그 전 엔진의 프로세스당 차이는 약 25 kB였다. 가속 PRoot는 이와 별도로 실행환경마다
 NSS 캐시 PRoot 프로세스(약 1 MB)를 띄우므로, 그것까지 넣으면 같은 실행환경의 프로세스가 약 50개를 넘을 때까지 ue2가 덜 쓴다.
 `sleep` 한 개의 private dirty는 ue2 172 kB, 가속 PRoot 120 kB이며, ue2 쪽은 slot 32 kB, 엔진 데이터 24 kB(재배치되는
-`.data.rel.ro` 4쪽이 대부분), 작은 익명 영역이다. 재배치 페이지를 없애려면 엔진을 고정 주소에 링크해야 하므로 APK 검사·적재
-방식을 바꾸는 설계 결정으로 남긴다.
+`.data.rel.ro` 4쪽이 대부분), 작은 익명 영역이다. 재배치 페이지의 대부분은 시스템 호출 표의 이름 포인터였고, 이를 표에서 빼 위치 독립과 ASLR을 유지한 채 없앴다(I29).
 
 **호환성(앱 터미널 세션 안에서 같은 점검 스크립트, 14항목).** 패키지 관리자로 gcc·make·git·curl·perl·python 설치,
 pthread C 프로그램 빌드·실행(make), git commit, TLS(curl), python(sqlite3·ssl·subprocess), perl, 신원(`id`·
