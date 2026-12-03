@@ -300,8 +300,13 @@ enforcing-device gate (P0) has not passed, so ue2 is offered only through Labs.
   store (`ue2-links/.emulate-links`), and adds `--emulate-links` to every launch of
   that Environment. Release builds never read the property and ignore the record.
   Setting the property does not change an existing Environment.
-- **Backup.** ue2 Environments are refused, because archives drop extended attributes
-  and cannot carry the link store. Restore never creates `ue2-link-store-1`.
+- **Backup.** Data and Full backups of ue2 Environments record the guest view
+  (ownership, mode, device numbers, link stubs resolved to their data, hard-link groups)
+  in manifest version 2, which older app versions reject. A restore always creates a new
+  ue2 Environment (never PRoot, regardless of the Labs switch), picks native hard links or
+  a new link store like a fresh installation, and applies ownership, modes, devices and
+  hard links with one engine command. A Data backup is refused when home needs any of
+  them. See [BACKUP_RESTORE.md](BACKUP_RESTORE.md#userspace-engine-v2-ue2-environments).
 - **Diagnostics.** The Userspace Linux diagnostics show whether the build includes ue2,
   whether `libue2.so` is executable, and its pinned SHA-256. The engine is never run to
   produce them.

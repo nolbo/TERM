@@ -20,6 +20,8 @@ class EnvironmentRestore(
     private val progress: (BackupProgress) -> Unit = {},
     private val checkpoint: (String) -> Unit = {},
     private val archive: TermBackupArchive = TermBackupArchive(checkCancellation, progress),
+    /** Present only in builds that include ue2; a ue2 backup is never restored without it. */
+    private val ue2: Ue2RestoreSupport? = null,
 ) {
     private val stagingRoot = File(files, ".environment-restores").toPath()
     fun restore(operationId: String, input: InputStream, password: CharArray, architecture: String,
@@ -31,12 +33,19 @@ class EnvironmentRestore(
         Files.setAttribute(staging, "unix:mode", 448) // 0700; backup data never leaves app-private storage.
         var environment: Environment? = null
         try {
-            val manifest = archive.extract(input, password, staging, architecture)
+            val extracted = archive.extractDetailed(input, password, staging, architecture)
+            val manifest = extracted.manifest
+            // A ue2 backup becomes a new ue2 Environment or nothing; it is never opened with PRoot.
+            val ue2Support = if (manifest.engine == RootlessEngine.UE2) requireNotNull(ue2) { UE2_RESTORE_UNAVAILABLE } else null
             validateContents(staging, manifest)
+            if (ue2Support != null && manifest.kind == BackupKind.FULL) {
+                progress(BackupProgress("VERIFYING", manifest.bytes, manifest.bytes, manifest.entries))
+                ue2Support.prepare(staging, requireNotNull(extracted.ue2), checkCancellation)
+            }
             environment = Environment.create(manifest.source.sessionRuntime,
-                requestedName?.takeIf(String::isNotBlank) ?: manifest.source.name)
+                requestedName?.takeIf(String::isNotBlank) ?: manifest.source.name, rootlessEngine = manifest.engine)
             val restored = environment
-            rebaseEmulatedLinks(staging, SessionStorage.root(files, restored.sessionRuntime, restored.storage.id).toPath())
+            if (ue2Support == null) rebaseEmulatedLinks(staging, SessionStorage.root(files, restored.sessionRuntime, restored.storage.id).toPath())
             val profiles = if (importProfiles) manifest.profiles.map { profile ->
                 profile.copy(id = UUID.randomUUID().toString(), environmentId = restored.id,
                     storageId = restored.storage.id, runtime = restored.sessionRuntime,
@@ -100,20 +109,27 @@ class EnvironmentRestore(
 
     private fun validateContents(staging: Path, manifest: BackupManifest) {
         require(Files.isDirectory(staging.resolve("home"), NOFOLLOW_LINKS)) { "Backup home is missing" }
-        if (manifest.source.runtime == EnvironmentRuntime.ROOTLESS) {
+        val ue2 = manifest.engine == RootlessEngine.UE2
+        if (manifest.source.runtime == EnvironmentRuntime.ROOTLESS && !ue2) {
             // Pin link semantics when the user later consents to installing the base distribution.
+            // A ue2 restore pins nothing: a later installation chooses its format like a fresh one.
             Files.write(staging.resolve(".terminal-data-storage-format"), (manifest.storageFormat + "\n").toByteArray(Charsets.UTF_8))
         }
         if (manifest.kind != BackupKind.FULL) return
         val root = staging.resolve("rootfs")
-        val actual = when (RootlessStorageFormat.resolveForLaunch(root)) {
-            RootlessStorageFormat.LaunchFormat.NATIVE -> "native-hardlinks-1"
-            RootlessStorageFormat.LaunchFormat.EMULATED -> "emulated-hardlinks-1"
-            RootlessStorageFormat.LaunchFormat.LEGACY_EMULATED -> "legacy-emulated-hardlinks"
-            // No backup carries it, and a restore never creates a link-store rootfs.
-            RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> error("Backups cannot restore a ue2 link-store rootfs")
+        if (ue2) {
+            // The archive never carries it; Ue2RestoreSupport writes it after choosing the format.
+            require(Files.notExists(root.resolve(RootlessStorageFormat.MARKER), NOFOLLOW_LINKS)) { "Unexpected storage marker in a ue2 backup" }
+        } else {
+            val actual = when (RootlessStorageFormat.resolveForLaunch(root)) {
+                RootlessStorageFormat.LaunchFormat.NATIVE -> "native-hardlinks-1"
+                RootlessStorageFormat.LaunchFormat.EMULATED -> "emulated-hardlinks-1"
+                RootlessStorageFormat.LaunchFormat.LEGACY_EMULATED -> "legacy-emulated-hardlinks"
+                // A PRoot backup never carries it; ue2 backups carry no marker at all.
+                RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> error("Backups cannot restore a ue2 link-store rootfs")
+            }
+            require(actual == manifest.storageFormat) { "Rootless storage marker does not match the backup manifest" }
         }
-        require(actual == manifest.storageFormat) { "Rootless storage marker does not match the backup manifest" }
         val distribution = RootlessDistribution.entries.single { it.runtime == manifest.source.sessionRuntime }
         RootlessDebianLayout(staging.toFile(), distribution, staging.resolve("workspace").toFile()).validateInstalledRootfs().getOrThrow()
         for (executable in listOf("bin/sh") + distribution.packageExecutables.take(1)) {

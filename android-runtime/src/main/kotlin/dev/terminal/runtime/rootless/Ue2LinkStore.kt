@@ -233,46 +233,9 @@ internal object Ue2LinkStore {
         val list = rootfs.resolve(HARD_LINK_LIST)
         Files.write(list, hardLinkList(rootfs, links).toByteArray(Charsets.UTF_8), CREATE_NEW)
         try {
-            val process = ProcessBuilder(hardLinkCommand(engine, rootfs, store, forceEmulation))
-                .directory(rootfs.toFile()).redirectErrorStream(true).apply {
-                    environment().clear()
-                    environment()["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
-                    environment()["LC_ALL"] = "C"
-                }.start()
-            process.outputStream.close()
-            val tail = StringBuilder()
-            val reader = Thread {
-                runCatching {
-                    process.inputStream.reader().use { input ->
-                        val buffer = CharArray(1024)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            synchronized(tail) {
-                                tail.append(buffer, 0, count)
-                                if (tail.length > 2000) tail.delete(0, tail.length - 2000)
-                            }
-                        }
-                    }
-                }
-            }.apply { isDaemon = true; start() }
-            val code = try {
-                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-                while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
-                    checkCancellation()
-                    check(System.nanoTime() < deadline) { "하드링크 에뮬레이션 단계가 제한 시간 안에 끝나지 않았습니다" }
-                }
-                process.exitValue()
-            } finally {
-                if (process.isAlive) {
-                    process.destroy() // --kill-on-exit forwards SIGTERM to the whole command.
-                    if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
-                }
-                reader.join(2_000)
-                process.inputStream.close()
-            }
-            check(code == 0) {
-                "ue2로 하드링크 ${links.size}개를 만들지 못했습니다(종료 코드 $code)\n" + synchronized(tail) { tail.toString().trim() }
+            runEngineCommand(hardLinkCommand(engine, rootfs, store, forceEmulation), rootfs, checkCancellation, timeoutMs,
+                "하드링크 에뮬레이션 단계가 제한 시간 안에 끝나지 않았습니다") { code, tail ->
+                "ue2로 하드링크 ${links.size}개를 만들지 못했습니다(종료 코드 $code)\n$tail"
             }
         } finally {
             Files.deleteIfExists(list)
@@ -280,6 +243,53 @@ internal object Ue2LinkStore {
         links.forEach { link ->
             check(Files.isRegularFile(link.link, NOFOLLOW_LINKS)) { "ue2가 하드링크를 만들지 않았습니다: ${guestPath(rootfs, link.link)}" }
         }
+    }
+
+    /**
+     * Runs one finite ue2 maintenance [command] with an empty host environment in [directory] and
+     * fails, with the tail of its output, unless it exits 0 before [timeoutMs]. Cancellation and the
+     * timeout end the whole command (`--kill-on-exit` forwards SIGTERM to it).
+     */
+    fun runEngineCommand(command: List<String>, directory: Path, checkCancellation: () -> Unit, timeoutMs: Long,
+        timeoutMessage: String, failure: (Int, String) -> String) {
+        val process = ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).apply {
+            environment().clear()
+            environment()["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+            environment()["LC_ALL"] = "C"
+        }.start()
+        process.outputStream.close()
+        val tail = StringBuilder()
+        val reader = Thread {
+            runCatching {
+                process.inputStream.reader().use { input ->
+                    val buffer = CharArray(1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        synchronized(tail) {
+                            tail.append(buffer, 0, count)
+                            if (tail.length > 2000) tail.delete(0, tail.length - 2000)
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val code = try {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
+                checkCancellation()
+                check(System.nanoTime() < deadline) { timeoutMessage }
+            }
+            process.exitValue()
+        } finally {
+            if (process.isAlive) {
+                process.destroy() // --kill-on-exit forwards SIGTERM to the whole command.
+                if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
+            }
+            reader.join(2_000)
+            process.inputStream.close()
+        }
+        check(code == 0) { failure(code, synchronized(tail) { tail.toString().trim() }) }
     }
 
     const val HARD_LINK_TIMEOUT_MS = 10 * 60 * 1000L

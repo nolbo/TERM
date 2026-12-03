@@ -3,7 +3,11 @@ package dev.terminal.runtime.backup
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.system.Os
+import dev.terminal.runtime.native.ApkNativeExecutableLoader
+import dev.terminal.runtime.rootless.RootlessEngine
 import dev.terminal.runtime.rootless.RootlessStorageFormat
+import dev.terminal.runtime.rootless.Ue2LinkStore
 import dev.terminal.runtime.session.*
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -95,7 +99,7 @@ internal class EnvironmentBackupJobs(
                             }
                             "RESTORE" -> {
                                 val restored = withResource(context.contentResolver.openInputStream(uri)) { input ->
-                                    EnvironmentRestore(files, registry, defaults(), check, update, archive = archive)
+                                    EnvironmentRestore(files, registry, defaults(), check, update, archive = archive, ue2 = ue2RestoreSupport())
                                         .restore(id, input, secret, architecture(), request.optBoolean("profiles", false), request.optString("name"))
                                 }
                                 synchronized(monitor) { record.put("resultEnvironmentId", restored.id.value) }
@@ -159,25 +163,33 @@ internal class EnvironmentBackupJobs(
         val workspace = BackupWorkspace.valueOf(request.getString("workspace"))
         val legacyStorage = environment.storage.id == "legacy" || SessionStorage.isMigratedLegacy(files, environment.sessionRuntime, environment.storage.id)
         val legacy = environment.runtime == EnvironmentRuntime.ROOTLESS && legacyStorage
+        val ue2 = environment.runtimeMetadata.engine == RootlessEngine.UE2
+        require(!ue2 || workspace == BackupWorkspace.NONE) { UE2_WORKSPACE_REFUSED }
         require(workspace == BackupWorkspace.NONE || (workspace == BackupWorkspace.LEGACY_SHARED) == legacy) { "Workspace selection does not match this environment" }
         withLease(environment, workspace) { verifyWriters ->
             check(); verifyWriters()
             val root = SessionStorage.root(files, environment.sessionRuntime, environment.storage.id).toPath()
+            // ue2: archive the guest view. Stubs (home included) resolve through the store when there is one.
+            val view = if (ue2) Ue2GuestView(ue2BackupStore(root), Os.getuid().toLong() and Ue2GuestMeta.ID_MASK,
+                Os.getgid().toLong() and Ue2GuestMeta.ID_MASK, Ue2Xattrs.ANDROID) else null
             val source = TermBackupArchive.Source(mapOf("home" to root.resolve("home"), "rootfs" to root.resolve("rootfs"),
                 "workspace" to if (legacy) File(files, "workspace").toPath() else root.resolve("workspace")),
                 buildSet { add("home"); if (kind == BackupKind.FULL) add("rootfs"); if (workspace != BackupWorkspace.NONE) add("workspace") },
-                environment.runtime == EnvironmentRuntime.ROOTLESS)
-            val format = if (environment.runtime == EnvironmentRuntime.NATIVE) "native-data-1" else {
+                environment.runtime == EnvironmentRuntime.ROOTLESS, ue2 = view)
+            val format = if (environment.runtime == EnvironmentRuntime.NATIVE) "native-data-1"
+            else if (ue2) BackupManifest.UE2_GUEST_VIEW else {
                 val restored = if (Files.notExists(root.resolve("rootfs"), NOFOLLOW_LINKS)) RootlessStorageFormat.restoredDataFormat(root) else null
                 when (restored ?: RootlessStorageFormat.resolveForLaunch(root.resolve("rootfs"))) {
                     RootlessStorageFormat.LaunchFormat.NATIVE -> "native-hardlinks-1"
                     RootlessStorageFormat.LaunchFormat.EMULATED -> "emulated-hardlinks-1"
                     RootlessStorageFormat.LaunchFormat.LEGACY_EMULATED -> "legacy-emulated-hardlinks"
-                    // Archives cannot carry stubs or the store; requireBackupSupported already refuses ue2.
-                    RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> throw IllegalArgumentException(UE2_BACKUP_REFUSED)
+                    // Only a ue2 Environment has a link store; a PRoot record never points at one.
+                    RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> throw IllegalArgumentException("PRoot 실행환경에 ue2 링크 저장소 형식이 있어 백업할 수 없습니다")
                 }
             }
             val inventory = archive.inventory(source)
+            // Refused before the document is written: a Data restore has no rootfs to apply these in.
+            require(!ue2 || kind == BackupKind.FULL || inventory.ue2Commands == 0) { UE2_DATA_NEEDS_FULL }
             // The host UI resolves dynamic built-in defaults (including the Native shell choice).
             // Saved overrides remain authoritative inside the shared manifest transaction.
             val builtIns = request.optJSONArray("defaultProfiles")?.let { encoded ->
@@ -241,17 +253,38 @@ internal class EnvironmentBackupJobs(
     }
     private fun deletePartialDocument(uri: Uri) { runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) } }
     private fun architecture() = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+    /** Only builds that include ue2 restore its backups; the engine is resolved when a command runs. */
+    private fun ue2RestoreSupport(): Ue2RestoreSupport? = if (!dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2) null else
+        Ue2RestoreSupport({
+            RootlessEngine.Ue2(ApkNativeExecutableLoader(context).resolvePackagedExecutable(RootlessEngine.UE2_EXECUTABLE).getOrElse {
+                throw IllegalStateException("APK의 Userspace 엔진 v2(libue2.so)를 실행할 수 없습니다: ${it.message}", it)
+            })
+        }, Os.getuid().toLong() and Ue2GuestMeta.ID_MASK, Os.getgid().toLong() and Ue2GuestMeta.ID_MASK, Ue2Xattrs.ANDROID)
     private fun summary(manifest: BackupManifest): JSONObject = manifest.toJson().apply {
         remove("profiles"); put("profileCount", manifest.profiles.size)
     }
     private class BackupCancelledException : java.io.IOException("Backup operation cancelled")
 }
 
-/** Archives keep mode bits but drop xattrs, so a ue2 Environment's ownership records would be lost. */
-internal fun requireBackupSupported(environment: dev.terminal.runtime.session.Environment) {
-    require(environment.runtime != EnvironmentRuntime.AVF) { "AVF backups are not supported" }
-    require(environment.runtimeMetadata.engine == null) { UE2_BACKUP_REFUSED }
+/**
+ * The link store a backup of the ue2 Environment at [root] resolves stubs through, decided by the
+ * rootfs storage format as the engine's launch is (`--link-store` only for `ue2-link-store-1`), never
+ * by whether the directory happens to exist. A link-store Environment without its store, or a store
+ * left without a rootfs (home stubs could not be told from files), fails the backup.
+ */
+internal fun ue2BackupStore(root: java.nio.file.Path): java.nio.file.Path? {
+    val rootfs = root.resolve("rootfs")
+    val store = Ue2LinkStore.directory(root)
+    if (RootlessStorageFormat.usesUe2LinkStore(rootfs)) {
+        require(Files.isDirectory(store, NOFOLLOW_LINKS)) { UE2_STORE_MISSING }
+        return store
+    }
+    require(Files.exists(rootfs, NOFOLLOW_LINKS) || Files.notExists(store, NOFOLLOW_LINKS)) { UE2_STORE_AMBIGUOUS }
+    return null
 }
 
-private const val UE2_BACKUP_REFUSED =
-    "Userspace 엔진 v2(ue2) 실행환경은 아직 백업할 수 없습니다. 백업 형식이 ue2의 소유권·mode 기록과 링크 저장소를 보존하지 못합니다"
+/** ue2 Environments are archived as their guest sees them (manifest version 2); AVF is not archived. */
+internal fun requireBackupSupported(environment: dev.terminal.runtime.session.Environment) {
+    require(environment.runtime != EnvironmentRuntime.AVF) { "AVF backups are not supported" }
+    require(RootlessEngine.isKnown(environment.runtimeMetadata.engine)) { "Unknown Rootless engine" }
+}

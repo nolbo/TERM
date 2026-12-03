@@ -281,7 +281,7 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 ## 7. 다음 단계
 
 1. 제품 연결 나머지(M5 2단계): 실기기에서 실험실 ue2 검증(P0와 함께, link store 형식 포함),
-   `native-hardlinks-1` ue2 Environment를 구 앱이 열지 않게 하는 별도 표지, 백업 레코드, 기본
+   `native-hardlinks-1` ue2 Environment를 구 앱이 열지 않게 하는 별도 표지, 기본
    Environment(legacy 저장소)의 ue2 선택. 연결 현황은 §9.
 2. P0: enforcing 실기기에서 `tools/rootless/ue2-device-check.sh`를 ue2 세션과 PRoot 세션에서 한 번씩 실행해 보고서를
    비교한다(ADB 없이 앱 터미널에서 실행). 기기 정보(SELinux 도메인, 상속 seccomp 필터 수, page 크기, 주소 폭, CPU
@@ -316,7 +316,7 @@ link store·host 판독·설치·수명주기 행).
 | --- | --- | --- |
 | 빌드 | 저장소에 커밋한 검토된 payload(`android-runtime/src/main/rootless/ue2/ue2`, `ue2-runtime.json`)를 항상 `lib/arm64-v8a/libue2.so`로 넣는다. `rootlessEngineV2Payload`(절대 경로)는 다른 디렉터리로 바꿀 때만 쓴다. 어느 쪽이든 저장소에 고정한 SHA-256(`android-runtime/rootless-engine-v2.sha256`)과 ARM64 ET_DYN, `PT_INTERP` 없음, LOAD 16 KiB 정렬을 검사한다. `keepDebugSymbols`로 바이트를 보존하고 `.gitattributes`에서 binary로 지정한다 | `android-runtime/build.gradle`, `android-app/build.gradle`, `.gitattributes` |
 | BuildConfig | `ROOTLESS_ENGINE_V2`(항상 true), `ROOTLESS_ENGINE_V2_SHA256`. 빌드 기본 엔진 속성(`rootlessEngineV2Default`)과 `ROOTLESS_ENGINE_V2_DEFAULT`, `RootlessEngine.forNewEnvironment`는 제거했다 | 같은 곳 |
-| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱은 실험실의 "ue2 엔진 사용"(앱 설정 `labs-ue2-engine`, 기본 꺼짐)을 켜고 빌드에 엔진이 있을 때 새 Environment의 실행 방식에 "Userspace Linux (ue2)"를 "Userspace Linux" 바로 뒤에 보이고, 이를 고른 프로필 편집의 "새 실행환경"만 `ue2`로 기록한다. 실험실을 끄면 선택지가 사라지지만 이미 고른 저장 전 초안은 사용자가 바꿀 때까지 유지한다. 이전·복원·legacy 저장소와 첫 실행의 기본 `env-Debian`/`env-Ubuntu`/`env-Arch`는 PRoot다 | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `NewEnvironmentRuntime`, `LabsSettings`, `ProfileEditActivity` |
+| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱은 실험실의 "ue2 엔진 사용"(앱 설정 `labs-ue2-engine`, 기본 꺼짐)을 켜고 빌드에 엔진이 있을 때 새 Environment의 실행 방식에 "Userspace Linux (ue2)"를 "Userspace Linux" 바로 뒤에 보이고, 이를 고른 프로필 편집의 "새 실행환경"만 `ue2`로 기록한다. 실험실을 끄면 선택지가 사라지지만 이미 고른 저장 전 초안은 사용자가 바꿀 때까지 유지한다. 이전·PRoot 백업의 복원·legacy 저장소와 첫 실행의 기본 `env-Debian`/`env-Ubuntu`/`env-Arch`는 PRoot다. ue2 백업의 복원은 실험실 스위치와 관계없이 ue2다 | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `NewEnvironmentRuntime`, `LabsSettings`, `ProfileEditActivity` |
 | 표시 | ue2 Environment의 실행 방식은 실행환경 목록·상세, 프로필 편집, 새 세션 프로필 목록에서 "Userspace Linux (ue2)"로 표시한다 | `ui/RuntimeLabels.kt` |
 | 엔진 모델 | `RootlessEngine { Proot(proot, loader), Ue2(executable) }`를 backend·설치 명령·세션 controller·launch spec에 전달한다. ue2가 없는 빌드의 ue2 Environment는 설치 불가·설정 필요로 보고하며 PRoot로 대체하지 않는다. legacy backend는 engine이 없는 Environment만 받는다 | `RootlessDebianBackend`, `RootlessEnvironmentSetup`, `RootlessSessionController`, `VmRuntimeService` |
 | launch | 공통 계획(bind 순서, 게스트 cwd, `env -i` 꼬리)을 엔진별로 렌더링한다. PRoot 출력은 바이트 단위로 같다. ue2: `--rootfs`, `--bind`/`--share`(공유 폴더·`/sdcard`), `--cwd`, `--supervise`, `--`. 유지보수 명령은 index 1의 `--kill-on-exit`. PRoot 가속·NSS cache·`nscd`·`PROOT_*` 없음 | `buildRootlessLaunchSpec`, `ue2BindOptions` |
@@ -326,7 +326,7 @@ link store·host 판독·설치·수명주기 행).
 | 수명 | 종료 요청은 SIGHUP·SIGTERM(supervisor가 세션에 전달) → 최대 2초 → SIGKILL | `RootlessSessionController.terminate/close` |
 | 설치 | 내려받기 전에 하드링크를 시험해 유지되면 `NATIVE`(압축 해제 뒤 기존 preferred `NATIVE` 경로로 다시 확인), 거부되면 `UE2_LINK_STORE`를 고른다. 복원 데이터 표지가 있으면 그것이 우선이며 ue2가 열 수 없는 값은 내려받기 전에 거부한다. link store 설치에서는 압축 해제 전에 저장소를 만들고, 추출기가 tar hardlink를 직접 만들지 않고 검증·정렬만 한 뒤 디렉터리 mode 복원 전에 엔진 명령 하나(`ue2 --rootfs <staging> --link-store <store> --kill-on-exit -- /bin/sh -c '…ln -- target link…'`, 게스트 경로 쌍 목록 `/.terminal-hardlinks`, 끝나면 삭제)로 만든다. 실패하면 설치가 실패하고, 게시되지 않은 시도의 저장소는 지운다 | `RootlessBootstrapper`, `RootlessArchiveExtractor`, `Ue2LinkStore.applyHardLinks` |
 | 수명주기 | 이미지 제거는 저장소도 지운다. 홈을 남기는 제거와 손상된 rootfs의 재설치(저장소 삭제)는 먼저 홈의 stub을 저장소의 데이터를 담은 일반 파일로 되돌린다(옆에 쓰고 이름을 바꿔 덮음, 같은 객체의 이름들은 별도 사본이 됨). git처럼 link(2)로 파일을 저장하는 프로그램이 홈에 stub을 만들기 때문이다(redroid 앱 검증에서 발견). stub의 데이터가 없을 때만 아무것도 지우기 전에 거부한다. 홈 밖에서 stub이 생길 수 있는 유일한 비공유 bind인 `tmp/graphics-shm`(`/dev/shm`)은 저장소와 함께 지운다. 저장소는 홈·`graphics-shm` 다음에 마지막으로 지워 중단된 제거가 저장소를 남기게 한다. 객체 번호는 재사용되는 host inode 번호이므로, 새 link store 설치는 내려받기 전에 홈에 이전 저장소의 stub이 남아 있으면 거부하고 `graphics-shm`은 비운다. 저장소만 남은 경우는 재설치 정리에서 지운다. 네이티브 하드링크 이전은 이 형식을 거부한다 | `removeRootlessImage`, `cleanupIncompleteRootlessInstall`, `RootlessNativeMigration` |
-| 백업 | ue2 Environment 거부. 형식 분기의 `UE2_LINK_STORE`도 거부하고, 복원은 이 형식을 만들지 않는다(복원 표지로도 받지 않음) | `requireBackupSupported`, `EnvironmentBackupJobs`, `EnvironmentRestore` |
+| 백업 | 게스트 관점으로 기록한다: manifest `version` 2, `engine` `"ue2"`, `storageFormat` `ue2-guest-view-1`(구 앱은 버전에서 거부). 기록(`user.ue2.m`, 표식이 있을 때만 `getxattr`, `ENODATA` 외 오류는 백업 실패)이나 엔진 `meta::view`와 같은 기본 관점, stub은 객체 데이터로 읽고, 객체·inode 하나의 이름들은 본문 하나와 hardlink 레코드로 쓴다. 기본 관점과 다른 항목만 앞에 guest 레코드(type 5)를 둔다. rootfs 저장 형식 표지는 넣지 않는다. 데이터 백업은 홈에 기록·하드링크가 있으면 거부한다. 복원은 항상 새 ue2 Environment를 만들고(ue2 없는 빌드는 거부, PRoot로 복원하지 않음) Kotlin은 일반 파일만 풀며, 새 설치처럼 형식을 고른 뒤 홈을 `/root`에 bind한 엔진 명령 하나(`/.terminal-ue2-restore` 목록: `ln`, `mknod`, `chown -h`, `chmod` 순)로 적용하고 게스트 관점을 다시 읽어 확인한다. 실패하면 게시되지 않은 staging을 지운다. 자세한 형식은 [BACKUP_RESTORE.md](BACKUP_RESTORE.md#userspace-engine-v2-ue2-environments) | `Ue2GuestMetadata.kt`(`Ue2GuestView`, `Ue2RestorePlan`, `Ue2RestoreSupport`), `TermBackupArchive`, `BackupManifest`, `EnvironmentRestore`, `EnvironmentBackupJobs` |
 | 진단 | 엔진 상세에 "Userspace 엔진 v2(ue2)" 행: 포함 여부, 실행 가능 여부, 고정 SHA-256 | `RootlessEngineInfo`, `DiagnosticsScreens` |
 
 엔진을 갱신하고 APK를 확인하기:
@@ -451,6 +451,12 @@ APK(가속 PRoot + ue2)를 설치해 Ubuntu 24.04 실행환경 두 개(PRoot, ue
 실기기에서 ue2는 네트워크를 뺀 설치가 2.4배, 패키지 단계가 3배, 경로 호출이 약 15배, fork+exec가 2.9배 빠르고,
 호환성 항목이 2개 더 많다. 세션 메모리는 1차 실행에서 ue2가 1–2% 많았고 2차에서는 8–17% 적어, 같거나 적다고 본다.
 이 PRoot 실행환경에는 세션 밖 보조 프로세스(NSS 캐시)가 없었다.
+
+**백업·복원 왕복(redroid 앱, 2026-12-03).** ue2 Debian 실행환경에 다른 사용자 소유 파일(rootfs와 홈), setuid, mode 0
+디렉터리·파일, 이름 3개의 hardlink 묶음, 절대·비정규 symlink 대상, 문자 장치(1:3)를 만들고 앱 화면에서 전체 백업(148 MB)
+→ 새 실행환경으로 복원했다. 게스트에서 본 `stat`·`readlink`·내용 해시 목록(24줄)이 원본과 같았다. 이 과정에서 백업
+이름의 역슬래시를 거부하던 기존 검사(systemd의 `system-systemd\x2dcryptsetup.slice` 같은 이름이 있는 전체 백업은
+PRoot도 복원 실패)를 고쳤다.
 
 **기본 엔진 결정(2026-12-02, 사용자).** 실기기 결과를 보고 ue2는 실험실 옵션으로 유지한다. 기본 전환 전에 ue2 실행환경의
 백업·복원(소유권 기록과 링크 저장소 포함)과 다른 기기(특히 16 KiB page 기기)에서의 같은 점검을 마친다.

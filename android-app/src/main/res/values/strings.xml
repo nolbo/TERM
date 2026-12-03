@@ -501,7 +501,7 @@
     <string name="settings_labs_summary">개발 중인 기능을 미리 사용합니다.</string>
     <string name="settings_labs_description">실험 중인 기능입니다. 예고 없이 바뀌거나 제거될 수 있습니다.</string>
     <string name="labs_ue2_engine">ue2 엔진 사용</string>
-    <string name="labs_ue2_engine_support">실행환경을 만들 때 실행 방식에 Userspace Linux (ue2)를 추가합니다. 백업은 지원하지 않습니다.</string>
+    <string name="labs_ue2_engine_support">실행환경을 만들 때 실행 방식에 Userspace Linux (ue2)를 추가합니다. 이 실행환경의 백업은 이전 앱 버전에서 복원할 수 없습니다.</string>
     <string name="labs_ue2_engine_not_included">이 앱 빌드에는 ue2 엔진이 없어 Userspace Linux (ue2)를 선택할 수 없습니다.</string>
     <string name="debug_ui_section">화면 테스트</string>
     <string name="debug_recreate_activity">디버그 화면 재생성</string>

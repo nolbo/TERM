@@ -106,12 +106,16 @@ class EnvironmentBackupTest {
     @Test fun fullRoundTripsRetainEveryDistributionPackageDatabaseAndReadOnlyModes() {
         for (runtime in listOf(SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH)) {
             val fixture = fixture(runtime, full = true)
+            // systemd ships unit names with escaped dashes; they are ordinary Linux names.
+            val unit = "usr/lib/systemd/system/system-systemd\\x2dcryptsetup.slice"
+            write(fixture.source.roots.getValue("rootfs"), unit, "[Unit]\n")
             Files.setAttribute(fixture.source.roots.getValue("rootfs"), "unix:mode", 365) // 0555
             val restored = restore(fixture, backup(fixture), profiles = false)
             val root = fixture.registry.storage.root(restored.storageKey).toPath()
             val database = if (runtime == SessionRuntime.ROOTLESS_ARCH) "var/lib/pacman/local/base-1/desc" else "var/lib/dpkg/status"
             assertEquals(Files.readString(fixture.source.roots.getValue("rootfs").resolve(database)), Files.readString(root.resolve("rootfs/$database")))
             assertEquals("native-hardlinks-1\n", Files.readString(root.resolve("rootfs/.terminal-storage-format")))
+            assertEquals("[Unit]\n", Files.readString(root.resolve("rootfs/$unit")))
             assertEquals(365, (Files.getAttribute(root.resolve("rootfs"), "unix:mode") as Int) and 4095)
             assertFalse(Files.exists(root.resolve("rootfs/var/cache/packages")))
             assertFalse(Files.exists(root.resolve("rootfs/tmp/discard")))

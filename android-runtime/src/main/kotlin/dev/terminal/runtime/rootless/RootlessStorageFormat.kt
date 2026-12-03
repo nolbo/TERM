@@ -9,7 +9,7 @@ import java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
 
 /** Probe unpublished installations; retain emulation when host hardlinks are unavailable. */
 internal object RootlessStorageFormat {
-    private const val MARKER = ".terminal-storage-format"
+    const val MARKER = ".terminal-storage-format"
     private const val NATIVE_LINKS = "native-hardlinks-1\n"
 
     private const val EMULATED_LINKS = "emulated-hardlinks-1\n"
@@ -143,8 +143,8 @@ internal object RootlessStorageFormat {
             "native-hardlinks-1" -> LaunchFormat.NATIVE
             "emulated-hardlinks-1" -> LaunchFormat.EMULATED
             "legacy-emulated-hardlinks" -> LaunchFormat.LEGACY_EMULATED
-            // Backups never carry ue2-link-store-1 (ue2 Environments are refused), so a restore
-            // can never pin it; it stays unsupported here like any other unknown value.
+            // ue2 backups carry the guest view, never ue2-link-store-1, and their restores write no
+            // pin; the value stays unsupported here like any other unknown one.
             else -> error("Unsupported restored data storage format")
         }
     }

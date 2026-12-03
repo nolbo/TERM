@@ -486,8 +486,9 @@ link 그룹)로 기록하는 새 레코드를 추가하고, 이를 모르는 rea
 - `RootlessDebianBackend` / `RootlessEnvironmentSetup`: 설치·복구 명령도 선택된 엔진으로 실행.
   유지보수 명령은 `--kill-on-exit`.
 - `RootlessEngineInfo`: 빌드 포함 여부, `libue2.so` 실행 가능 여부, 고정 SHA-256 보고.
-- DNS·USB·공유 폴더·백업: 기존 host-selected binding 계약 유지. 백업은 xattr를 잃으므로
-  v2 Environment를 거부한다.
+- DNS·USB·공유 폴더·백업: 기존 host-selected binding 계약 유지. 백업은 xattr·stub을 그대로
+  옮기지 않고 게스트 관점(소유권, mode, 장치 번호, link 그룹)을 manifest 버전 2로 기록하며,
+  복원은 엔진 명령 하나로 다시 적용한다([BACKUP_RESTORE.md](BACKUP_RESTORE.md#userspace-engine-v2-ue2-environments)).
 
 hardlink 표현은 위 형식 호환 문단의 xattr 대신 stub과 link store(I17)다. 엔진 종류는
 `runtimeMetadata.engine`에 기록한다. v2 Environment는 저장소가 하드링크를 유지하면 `NATIVE`

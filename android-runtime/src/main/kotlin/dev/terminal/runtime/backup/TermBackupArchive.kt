@@ -1,5 +1,7 @@
 package dev.terminal.runtime.backup
 
+import dev.terminal.runtime.rootless.RootlessEngine
+import dev.terminal.runtime.rootless.RootlessStorageFormat
 import dev.terminal.runtime.session.EnvironmentRuntime
 import java.io.*
 import java.nio.file.*
@@ -25,25 +27,50 @@ class TermBackupArchive(
 ) {
     data class Source(val roots: Map<String, Path>, val included: Set<String>, val rootless: Boolean,
         /** Only old-format fixtures/sources had a special guest /workspace mount. */
-        val legacyWorkspaceBinding: Boolean = false) {
+        val legacyWorkspaceBinding: Boolean = false,
+        /** Set for a ue2 Environment: entries are archived as its guest sees them. */
+        val ue2: Ue2GuestView? = null) {
         init {
             require(roots.keys == setOf("home", "rootfs", "workspace"))
             require("home" in included && included.all { it in roots })
+            require(ue2 == null || rootless && "workspace" !in included) { UE2_WORKSPACE_REFUSED }
         }
     }
-    data class Inventory(val bytes: Long, val entries: Int)
+    /** [ue2Commands]: entries a ue2 restore must give guest metadata, plus extra hard-link names. */
+    data class Inventory(val bytes: Long, val entries: Int, val ue2Commands: Int = 0)
 
     fun inventory(source: Source): Inventory {
         var bytes = 0L
         var entries = 0
-        val inodes = hashSetOf<Any>()
-        walk(source) { path, _, attrs ->
+        var commands = 0
+        val inodes = hashMapOf<Any, String>()
+        walk(source) { path, name, attrs ->
             require(++entries <= BackupLimits.MAX_ENTRIES) { "Too many backup entries" }
-            if (attrs.isRegularFile && inodes.add(identity(path, attrs))) bytes = Math.addExact(bytes, attrs.size())
+            val guest = source.ue2?.takeIf { attrs.isDirectory || attrs.isRegularFile }?.entry(path, attrs)
+            val existing = if (attrs.isRegularFile) inodes.putIfAbsent(guest?.identity ?: identity(path, attrs), name) else null
+            if (attrs.isRegularFile && existing == null) bytes = Math.addExact(bytes, (guest?.attributes ?: attrs).size())
+            if (guest != null) commands += checkUe2(source, name, guest, existing)
             require(bytes <= BackupLimits.MAX_BYTES) { "Backup exceeds the size limit" }
             progress(BackupProgress("SCANNING", bytes, entries = entries))
         }
-        return Inventory(bytes, entries)
+        return Inventory(bytes, entries, commands)
+    }
+
+    /**
+     * Refuses what a ue2 restore cannot reproduce and counts what its engine command must do:
+     * metadata that needs a record, and every name after the first of a hard-link group.
+     */
+    private fun checkUe2(source: Source, name: String, guest: Ue2GuestView.Entry, linkedTo: String?): Int {
+        if (guest.meta.isDevice) require(guest.attributes.size() == 0L) { "A ue2 device node unexpectedly holds data: $name" }
+        val record = guest.needsRecord && linkedTo == null
+        if (!record && linkedTo == null) return 0
+        // A Data restore has no rootfs to run the engine in.
+        require("rootfs" in source.included) { UE2_DATA_NEEDS_FULL }
+        if (linkedTo != null) {
+            require(!guest.meta.isDevice) { UE2_DEVICE_LINK }
+            Ue2RestorePlan.checkLink(linkedTo, name)
+        } else Ue2RestorePlan.guestPath(name)
+        return 1
     }
 
     fun write(output: OutputStream, password: CharArray, manifest: BackupManifest, source: Source,
@@ -62,43 +89,61 @@ class TermBackupArchive(
             val budget = MetadataBudget(metadataLimit)
             var completed = 0L
             var entries = 0
+            require((manifest.engine == RootlessEngine.UE2) == (source.ue2 != null)) { "Backup source does not match its engine" }
             walk(source) { path, name, attrs ->
                 checkCancellation()
                 require(++entries <= manifest.entries) { "Environment changed during backup" }
                 budget.entry(name)
-                val mode = (Files.getAttribute(path, "unix:mode", NOFOLLOW_LINKS) as Int) and 4095
-                val existing = if (attrs.isRegularFile) inodes.putIfAbsent(identity(path, attrs), name) else null
+                // ue2: the guest's view; a link stub stands for its object's data, times and record.
+                val guest = source.ue2?.takeIf { attrs.isDirectory || attrs.isRegularFile }?.entry(path, attrs)
+                val content = guest?.attributes ?: attrs
+                val contentPath = guest?.content ?: path
+                val mode = guest?.meta?.permissions ?: ((Files.getAttribute(path, "unix:mode", NOFOLLOW_LINKS) as Int) and 4095)
+                val existing = if (attrs.isRegularFile) inodes.putIfAbsent(guest?.identity ?: identity(path, attrs), name) else null
                 val type = when {
                     attrs.isDirectory -> DIRECTORY
                     attrs.isSymbolicLink -> SYMLINK
                     attrs.isRegularFile -> if (existing == null) FILE else HARDLINK
                     else -> error("Unsupported special file in backup: $name")
                 }
+                if (guest != null) {
+                    checkUe2(source, name, guest, existing)
+                    // Only what differs from the default view; it precedes the entry it describes.
+                    if (type != HARDLINK && guest.needsRecord) {
+                        val meta = guest.meta
+                        data.writeByte(GUEST); data.writeInt(meta.uid.toInt()); data.writeInt(meta.gid.toInt())
+                        data.writeInt(meta.mode); data.writeLong(if (meta.isDevice) meta.rdev else 0L)
+                    }
+                }
                 data.writeByte(type); writeText(data, name)
-                data.writeInt(mode); data.writeLong(attrs.lastModifiedTime().toMillis())
+                data.writeInt(mode); data.writeLong(content.lastModifiedTime().toMillis())
                 when (type) {
                     SYMLINK -> {
-                        val target = relocateLink(source, path)
+                        // ue2 stores the guest's target verbatim and shows it as is (readlink is not
+                        // translated), so its archives keep that literal target; PRoot targets are relocated.
+                        val target = if (source.ue2 != null) ue2LinkTarget(path, name) else relocateLink(source, path)
                         budget.text(target)
-                        symbolic[name] = target
+                        if (source.ue2 == null) symbolic[name] = target
                         writeText(data, target)
                     }
                     HARDLINK -> { emittedFiles += name; budget.text(requireNotNull(existing)); writeText(data, existing) }
                     FILE -> {
                         emittedFiles += name
-                        val size = attrs.size()
+                        val size = content.size()
                         require(size >= 0 && size <= manifest.bytes - completed) { "Environment grew during backup" }
                         data.writeLong(size)
-                        if (size > 0) Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
-                            copyExactly(input, data, size) { amount ->
-                                completed += amount
-                                progress(BackupProgress("WRITING", completed, manifest.bytes, entries))
+                        if (size > 0) readable(contentPath, source.ue2 != null) {
+                            Files.newInputStream(contentPath, NOFOLLOW_LINKS).use { input ->
+                                copyExactly(input, data, size) { amount ->
+                                    completed += amount
+                                    progress(BackupProgress("WRITING", completed, manifest.bytes, entries))
+                                }
+                                require(input.read() == -1) { "File grew during backup: $name" }
                             }
-                            require(input.read() == -1) { "File grew during backup: $name" }
                         }
-                        val after = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-                        require(after.isRegularFile && after.fileKey() == attrs.fileKey() && after.size() == size &&
-                            after.lastModifiedTime() == attrs.lastModifiedTime()) { "File changed during backup: $name" }
+                        val after = Files.readAttributes(contentPath, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                        require(after.isRegularFile && after.fileKey() == content.fileKey() && after.size() == size &&
+                            after.lastModifiedTime() == content.lastModifiedTime()) { "File changed during backup: $name" }
                     }
                 }
             }
@@ -118,7 +163,14 @@ class TermBackupArchive(
             gzip(transport).use { compressed -> readManifest(DataInputStream(compressed)) }
         }
 
-    fun extract(input: InputStream, password: CharArray, destination: Path, hostArchitecture: String): BackupManifest {
+    fun extract(input: InputStream, password: CharArray, destination: Path, hostArchitecture: String): BackupManifest =
+        extractDetailed(input, password, destination, hostArchitecture).manifest
+
+    /** [ue2] is set for a ue2 archive: the guest metadata and hard links its engine command applies. */
+    internal data class Extracted(val manifest: BackupManifest, val ue2: Ue2RestorePlan?)
+
+    /** A ue2 archive is extracted as ordinary files only: no host hard links, records or markers. */
+    internal fun extractDetailed(input: InputStream, password: CharArray, destination: Path, hostArchitecture: String): Extracted {
         require(Files.isDirectory(destination, NOFOLLOW_LINKS) && destination.toRealPath() == destination.toAbsolutePath().normalize())
         require(Files.newDirectoryStream(destination).use { !it.iterator().hasNext() }) { "Restore staging must be empty" }
         val root = destination.toAbsolutePath().normalize()
@@ -136,17 +188,31 @@ class TermBackupArchive(
                 val symbolic = hashMapOf<String, String>()
                 val metadata = mutableListOf<Metadata>()
                 val budget = MetadataBudget(metadataLimit)
+                val plan = if (manifest.engine == RootlessEngine.UE2) Ue2RestorePlan() else null
+                var guest: Ue2GuestMeta? = null
                 var completed = 0L
                 var count = 0
                 while (true) {
                     checkCancellation()
                     val type = data.readUnsignedByte()
-                    if (type == END) break
+                    if (type == END) { require(guest == null) { "Dangling ue2 metadata record" }; break }
+                    if (type == GUEST) {
+                        // Only in ue2 archives, and at most one before the directory/file it describes.
+                        require(plan != null && guest == null) { "Invalid or excessive backup entries" }
+                        budget.entry("")
+                        guest = Ue2GuestMeta(data.readInt().toLong() and Ue2GuestMeta.ID_MASK,
+                            data.readInt().toLong() and Ue2GuestMeta.ID_MASK, data.readInt(), data.readLong())
+                        continue
+                    }
                     require(type in DIRECTORY..HARDLINK && ++count <= manifest.entries) { "Invalid or excessive backup entries" }
+                    val described = guest.also { guest = null }
+                    require(described == null || type == DIRECTORY || type == FILE) { "ue2 metadata must precede a directory or file" }
                     val name = readText(data)
                     budget.entry(name)
                     val target = target(root, name, manifest)
                     require(paths.add(name)) { "Duplicate archive path" }
+                    // The app writes a ue2 Environment's storage marker itself after choosing the format.
+                    require(plan == null || name != "rootfs/${RootlessStorageFormat.MARKER}") { "Unexpected storage marker in a ue2 backup" }
                     val mode = data.readInt().also { require(it in 0..4095) { "Invalid file permissions" } }
                     val time = data.readLong().also { require(it >= 0) { "Invalid file timestamp" } }
                     noSymlinkParents(root, target.parent)
@@ -155,34 +221,52 @@ class TermBackupArchive(
                         DIRECTORY -> {
                             require(Files.notExists(target, NOFOLLOW_LINKS) || Files.isDirectory(target, NOFOLLOW_LINKS))
                             Files.createDirectories(target)
-                            metadata += Metadata(target, mode, time)
+                            metadata += Metadata(target, plan?.directory(name, mode, described) ?: mode, time)
+                            plan?.directories?.add(target to time)
                         }
                         FILE -> {
                             val size = data.readLong()
                             require(size >= 0 && size <= manifest.bytes - completed) { "Expanded backup exceeds its declared size" }
                             require(size <= availableBytes(root) - BackupLimits.RESERVE) { "Not enough storage for restore" }
-                            FileOutputStream(Files.createFile(target).toFile()).use { output ->
-                                copyExactly(data, output, size) { amount ->
-                                    completed += amount
-                                    progress(BackupProgress("EXTRACTING", completed, manifest.bytes, count))
+                            // ue2 creates device nodes itself; everything else is an ordinary file here.
+                            val hostMode = if (plan == null) mode else plan.file(name, mode, size, described)
+                            if (hostMode != null) {
+                                FileOutputStream(Files.createFile(target).toFile()).use { output ->
+                                    copyExactly(data, output, size) { amount ->
+                                        completed += amount
+                                        progress(BackupProgress("EXTRACTING", completed, manifest.bytes, count))
+                                    }
+                                    output.fd.sync()
                                 }
-                                output.fd.sync()
-                            }
-                            regular += name
-                            metadata += Metadata(target, mode, time)
+                                regular += name
+                                metadata += Metadata(target, hostMode, time)
+                            } else plan?.deviceTimes?.put(name, time)
                         }
                         SYMLINK, HARDLINK -> {
                             require(Files.notExists(target, NOFOLLOW_LINKS)) { "Link collides with an archive directory" }
                             val sourceName = readText(data)
                             budget.text(sourceName)
+                            if (type == SYMLINK && plan != null) {
+                                // ue2: the guest's literal target, created as is and never resolved on the host.
+                                require(sourceName.isNotEmpty() && '\u0000' !in sourceName) { "Invalid symbolic link target" }
+                                links += Link(target, target, false, mode, time, literal = sourceName)
+                                progress(BackupProgress("EXTRACTING", completed, manifest.bytes, count))
+                                continue
+                            }
                             val source = linkTarget(root, sourceName)
-                            if (type == HARDLINK) require(sourceName in regular) { "Hardlink must reference a preceding regular file" }
-                            else symbolic[name] = sourceName
+                            if (type == HARDLINK) {
+                                require(sourceName in regular || plan?.records?.get(sourceName)?.isDevice == true) {
+                                    "Hardlink must reference a preceding regular file"
+                                }
+                                plan?.link(sourceName, name)
+                            } else symbolic[name] = sourceName
                             links += Link(target, source, type == HARDLINK, mode, time)
                         }
                     }
                     progress(BackupProgress("EXTRACTING", completed, manifest.bytes, count))
                 }
+                // A Data restore has no rootfs in which the engine could apply anything.
+                require(plan == null || manifest.kind == BackupKind.FULL || plan.isEmpty) { UE2_DATA_NEEDS_FULL }
                 require(count == manifest.entries && completed == manifest.bytes && "home" in paths &&
                     (manifest.kind != BackupKind.FULL || "rootfs" in paths) &&
                     (manifest.workspace == BackupWorkspace.NONE || "workspace" in paths)) { "Incomplete backup contents" }
@@ -198,12 +282,18 @@ class TermBackupArchive(
                     checkCancellation()
                     noSymlinkParents(root, link.target.parent)
                     require(Files.notExists(link.target, NOFOLLOW_LINKS)) { "Link path collides with extracted data" }
-                    if (link.hard) {
+                    if (link.literal != null) {
+                        createLiteralSymbolicLink(link.target, link.literal)
+                        setSymbolicLinkTime(link.target, FileTime.fromMillis(link.time))
+                    } else if (link.hard) {
                         noSymlinkParents(root, link.source.parent)
                         require(Files.isRegularFile(link.source, NOFOLLOW_LINKS))
                         val original = metadataByPath.getValue(link.source)
-                        require(link.mode == original.mode && link.time == original.time) { "Conflicting hardlink metadata" }
-                        Files.createLink(link.target, link.source)
+                        // A ue2 record's host mode is a placeholder; compare the archived guest permissions.
+                        val originalMode = plan?.records?.get(root.relativize(link.source).joinToString("/"))?.permissions ?: original.mode
+                        require(link.mode == originalMode && link.time == original.time) { "Conflicting hardlink metadata" }
+                        // ue2 creates the extra names itself, as stubs where the host refuses links.
+                        if (plan == null) Files.createLink(link.target, link.source)
                     } else {
                         val from = root.relativize(link.target).first().toString()
                         val to = root.relativize(link.source).first().toString()
@@ -216,7 +306,7 @@ class TermBackupArchive(
                     }
                 }
                 // No following of symlinks when verifying emulated-link chains or later rootfs identity.
-                links.filter { !it.hard && specialLink(it.source) }.forEach {
+                links.filter { !it.hard && it.literal == null && specialLink(it.source) }.forEach {
                     require(it.source.startsWith(root) && Files.exists(it.source, NOFOLLOW_LINKS)) { "Missing emulated hardlink data" }
                 }
                 metadata.sortedByDescending { it.path.nameCount }.forEach {
@@ -225,7 +315,7 @@ class TermBackupArchive(
                     Files.setAttribute(it.path, "unix:mode", it.mode)
                 }
                 checkCancellation()
-                return manifest
+                return Extracted(manifest, plan)
             }
         }
     }
@@ -244,7 +334,9 @@ class TermBackupArchive(
                 override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                     checkCancellation()
                     val name = "$component/${base.relativize(file)}"
-                    if (!excluded(name)) visit(file, name, attrs)
+                    // A ue2 restore chooses its storage format afresh and writes this marker itself.
+                    val marker = source.ue2 != null && name == "rootfs/${RootlessStorageFormat.MARKER}"
+                    if (!excluded(name) && !marker) visit(file, name, attrs)
                     return FileVisitResult.CONTINUE
                 }
             })
@@ -267,6 +359,29 @@ class TermBackupArchive(
         val aliases = members.values.flatten().toSet()
         symbolic.filterValues { specialLink(Paths.get(it)) }.keys.forEach {
             require(it in aliases || it in members) { "Missing or invalid emulated hardlink chain" }
+        }
+    }
+
+    /** The target text exactly as readlink(2) returns it, which is what the ue2 guest reads. */
+    private fun ue2LinkTarget(path: Path, name: String): String =
+        Files.readSymbolicLink(path).toString().also { require(it.isNotEmpty()) { "Empty symbolic link target: $name" } }
+
+    /**
+     * Opens [path] for reading even when its host mode lacks owner read (a ue2 guest file of mode
+     * 0000, 0200, ...): owner read is added for the copy and the exact mode is put back afterwards.
+     * The app owns every file of its Environments and the backup lease excludes their writers.
+     */
+    private fun <T> readable(path: Path, ue2: Boolean, block: () -> T): T {
+        val mode = if (ue2) (Files.getAttribute(path, "unix:mode", NOFOLLOW_LINKS) as Int) and 4095 else OWNER_READ
+        if (mode and OWNER_READ != 0) return block()
+        // NIO's no-follow chmod opens the file first, which owner read is missing for; chmod(2) by
+        // name is used on this regular file (just read without following; the lease stops writers).
+        require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "File changed during backup: ${path.fileName}" }
+        Files.setAttribute(path, "unix:mode", mode or OWNER_READ)
+        try {
+            return block()
+        } finally {
+            Files.setAttribute(path, "unix:mode", mode)
         }
     }
 
@@ -311,7 +426,9 @@ class TermBackupArchive(
     }
     private fun linkTarget(root: Path, name: String): Path {
         require(name.isNotEmpty() && name.length <= BackupLimits.MAX_TEXT && !name.startsWith('/') && '\u0000' !in name &&
-            '\\' !in name && name.split('/').size <= 128 && name.split('/').all { it.isNotEmpty() && it != "." && it != ".." }) { "Unsafe backup path" }
+            // A backslash is an ordinary character in a Linux name (systemd units such as
+            // system-systemd\x2dcryptsetup.slice); names are length-prefixed, never escaped.
+            name.split('/').size <= 128 && name.split('/').all { it.isNotEmpty() && it != "." && it != ".." }) { "Unsafe backup path" }
         require(name.substringBefore('/') in setOf("home", "rootfs", "workspace")) { "Unsafe link component" }
         return root.resolve(name).normalize().also { require(it.startsWith(root)) }
     }
@@ -354,7 +471,9 @@ class TermBackupArchive(
         catch (failure: IOException) { throw IOException("This device cannot preserve native hardlinks", failure) }
         finally { Files.deleteIfExists(linked); Files.deleteIfExists(original) }
     }
-    private data class Link(val target: Path, val source: Path, val hard: Boolean, val mode: Int, val time: Long)
+    /** [literal]: a ue2 symbolic link's target text, created verbatim (then [source] is unused). */
+    private data class Link(val target: Path, val source: Path, val hard: Boolean, val mode: Int, val time: Long,
+        val literal: String? = null)
     private data class Metadata(val path: Path, val mode: Int, val time: Long)
     /** Bound attacker-controlled identity/link maps as well as file expansion. The fixed charge
      * accounts for per-entry objects; four bytes per UTF-16 unit accounts for retained path copies.
@@ -373,6 +492,19 @@ class TermBackupArchive(
         private const val FILE = 2
         private const val SYMLINK = 3
         private const val HARDLINK = 4
+        /** ue2 archives only: uid, gid, full st_mode and rdev of the following directory/file record. */
+        private const val GUEST = 5
+        private const val OWNER_READ = 256 // 0400
+
+        /**
+         * NIO collapses repeated slashes and drops a trailing one when it parses a path, so a target
+         * it would change is created with symlink(2) directly (Android only; unit tests use NIO).
+         */
+        private fun createLiteralSymbolicLink(link: Path, target: String) {
+            val parsed = Paths.get(target)
+            if (parsed.toString() == target) Files.createSymbolicLink(link, parsed)
+            else android.system.Os.symlink(target, link.toString())
+        }
         private fun specialLink(path: Path) = path.fileName?.toString().orEmpty().let { it.startsWith(".l2s.") || it.startsWith(".proot.l2s.") }
         private fun excluded(name: String): Boolean {
             val volatile = listOf("rootfs/tmp", "rootfs/var/tmp", "rootfs/run", "rootfs/proc", "rootfs/sys", "rootfs/dev",

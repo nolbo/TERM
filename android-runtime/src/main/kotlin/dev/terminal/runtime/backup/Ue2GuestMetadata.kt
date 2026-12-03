@@ -1,0 +1,383 @@
+package dev.terminal.runtime.backup
+
+import dev.terminal.runtime.rootless.RootlessBind
+import dev.terminal.runtime.rootless.RootlessEngine
+import dev.terminal.runtime.rootless.RootlessStorageFormat
+import dev.terminal.runtime.rootless.Ue2LinkStore
+import dev.terminal.runtime.rootless.rootlessStorageKeepsHardLinks
+import dev.terminal.runtime.rootless.ue2BindOptions
+import dev.terminal.runtime.rootless.ue2CleanPath
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.BasicFileAttributeView
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
+
+/**
+ * The guest's view of one inode of a ue2 Environment (`ue2_core::meta::Meta`): owner, group, the
+ * full `st_mode` (type and permission bits) and the device number. Backups of ue2 Environments
+ * carry this view, never ue2's host representation (sticky marker, `user.ue2.m`, link stubs).
+ */
+internal data class Ue2GuestMeta(val uid: Long, val gid: Long, val mode: Int, val rdev: Long) {
+    init {
+        require(uid in 0..ID_MASK && gid in 0..ID_MASK) { "Invalid ue2 owner" }
+    }
+    val kind: Int get() = mode and S_IFMT
+    val permissions: Int get() = mode and PERMISSIONS
+    val isDevice: Boolean get() = kind == S_IFCHR || kind == S_IFBLK
+
+    /** `ue2_core::meta::host_form`'s decision: whether a host inode of [hostKind] needs a record. */
+    fun needsRecord(hostKind: Int): Boolean = when (hostKind) {
+        S_IFDIR -> uid != 0L || gid != 0L || permissions and OWNER_DIRECTORY != OWNER_DIRECTORY
+        // A regular file whose permissions are the sticky bit alone would read as a link stub.
+        S_IFREG -> uid != 0L || gid != 0L || isDevice || permissions == MARK
+        else -> false
+    }
+
+    /** `Meta::encode`: "UE2M", then uid, gid, mode (u32) and rdev (u64), little-endian. */
+    fun encode(): ByteArray = ByteBuffer.allocate(RECORD_LEN).order(ByteOrder.LITTLE_ENDIAN)
+        .put(MAGIC).putInt(uid.toInt()).putInt(gid.toInt()).putInt(mode).putLong(rdev).array()
+
+    /** The kernel's dev_t split, as ue2's `decode_dev`: what `mknod NAME TYPE MAJOR MINOR` takes. */
+    val major: Long get() = (rdev and 0xfff00L) shr 8
+    val minor: Long get() = (rdev and 0xffL) or ((rdev shr 12) and 0xfff00L)
+
+    companion object {
+        const val NAME = "user.ue2.m"
+        const val RECORD_LEN = 24
+        const val MARK = 512 // 01000, the marker and link-stub sticky bit
+        const val S_IFMT = 61440 // 0170000
+        const val S_IFDIR = 16384 // 0040000
+        const val S_IFREG = 32768 // 0100000
+        const val S_IFCHR = 8192 // 0020000
+        const val S_IFBLK = 24576 // 0060000
+        const val PERMISSIONS = 4095 // 07777
+        private const val OWNER_DIRECTORY = 448 // 0700
+        const val ID_MASK = 0xffffffffL
+        private val MAGIC = "UE2M".toByteArray(Charsets.US_ASCII)
+
+        /** `Meta::decode`: null for anything but exactly 24 bytes that start with the magic. */
+        fun decode(bytes: ByteArray?): Ue2GuestMeta? {
+            if (bytes == null || bytes.size != RECORD_LEN || !bytes.copyOfRange(0, 4).contentEquals(MAGIC)) return null
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            buffer.position(4)
+            return Ue2GuestMeta(buffer.int.toLong() and ID_MASK, buffer.int.toLong() and ID_MASK, buffer.int, buffer.long)
+        }
+
+        /** `meta::marked`: the sticky bit on a directory or regular file that is not a link stub. */
+        fun marked(hostMode: Int): Boolean = hostMode and MARK != 0 &&
+            (hostMode and S_IFMT == S_IFDIR || hostMode and S_IFMT == S_IFREG) &&
+            !(hostMode and S_IFMT == S_IFREG && hostMode and PERMISSIONS == Ue2LinkStore.STUB_MODE)
+
+        /** `meta::recorded_mode`: the type from the record for a device, else from the host. */
+        fun recordedMode(hostMode: Int, record: Ue2GuestMeta): Int =
+            (if (record.isDevice) record.kind else hostMode and S_IFMT) or record.permissions
+    }
+}
+
+/** Reads ue2's record attribute. Callers never pass a symbolic link (they cannot carry one). */
+internal fun interface Ue2Xattrs {
+    /** The value of [Ue2GuestMeta.NAME] on [path]; null when it has none. Any other failure throws. */
+    fun read(path: Path): ByteArray?
+
+    companion object {
+        /** `getxattr(2)` through Android's libcore; ENODATA is the only answer that means "no record". */
+        val ANDROID = Ue2Xattrs { path ->
+            try {
+                android.system.Os.getxattr(path.toString(), Ue2GuestMeta.NAME)
+            } catch (failure: android.system.ErrnoException) {
+                if (failure.errno == android.system.OsConstants.ENODATA) null
+                else throw IOException("ue2 소유권·권한 기록을 읽을 수 없어 백업을 중단했습니다: ${path.fileName} (${failure.message})", failure)
+            }
+        }
+    }
+}
+
+/**
+ * What the guest of one ue2 Environment sees for a host file, computed like ue2's `meta::view`:
+ * from the record when the host mode carries the marker and the record exists, otherwise owned by
+ * root (the app's own uid/gid read as 0) with the host mode. With a [store], a link stub stands
+ * for its object's data, which carries the content, times and record of every name.
+ */
+class Ue2GuestView internal constructor(val store: Path?, private val realUid: Long, private val realGid: Long,
+    private val xattrs: Ue2Xattrs) {
+    /** [content] holds the data; [identity] groups the names of one file (object or inode). */
+    internal data class Entry(val content: Path, val identity: Any, val attributes: BasicFileAttributes, val meta: Ue2GuestMeta,
+        val hostKind: Int) {
+        val needsRecord: Boolean get() = meta.needsRecord(hostKind)
+    }
+
+    internal fun entry(path: Path, attributes: BasicFileAttributes): Entry {
+        require(attributes.isDirectory || attributes.isRegularFile)
+        if (attributes.isRegularFile && store != null) Ue2LinkStore.stubOf(path)?.let { stub ->
+            val data = Ue2LinkStore.dataPath(store, stub)
+            val dataAttributes = try {
+                Files.readAttributes(data, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            } catch (_: IOException) { null }
+            require(dataAttributes?.isRegularFile == true) {
+                "ue2 링크 저장소에서 하드링크 데이터를 찾을 수 없어 백업할 수 없습니다: ${path.fileName}"
+            }
+            return Entry(data, "ue2-object:${stub.objectNumber}", dataAttributes!!, view(data), Ue2GuestMeta.S_IFREG)
+        }
+        val kind = if (attributes.isDirectory) Ue2GuestMeta.S_IFDIR else Ue2GuestMeta.S_IFREG
+        return Entry(path, attributes.fileKey() ?: path, attributes, view(path), kind)
+    }
+
+    internal fun view(path: Path): Ue2GuestMeta {
+        val unix = Files.readAttributes(path, "unix:mode,uid,gid,rdev", NOFOLLOW_LINKS)
+        val mode = unix["mode"] as Int
+        // Without owner read, the engine's own getxattr fails with EACCES and it shows the default
+        // view (host_form always gives a recorded inode owner read), so the attribute is not read.
+        if (Ue2GuestMeta.marked(mode) && mode and OWNER_READ != 0) Ue2GuestMeta.decode(xattrs.read(path))?.let { record ->
+            return record.copy(mode = Ue2GuestMeta.recordedMode(mode, record))
+        }
+        val uid = (unix["uid"] as Int).toLong() and Ue2GuestMeta.ID_MASK
+        val gid = (unix["gid"] as Int).toLong() and Ue2GuestMeta.ID_MASK
+        return Ue2GuestMeta(if (uid == realUid) 0 else uid, if (gid == realGid) 0 else gid, mode, unix["rdev"] as Long)
+    }
+
+    private companion object {
+        const val OWNER_READ = 256 // 0400
+    }
+}
+
+/**
+ * The guest metadata and hard links a ue2 restore applies with one engine command, after Kotlin
+ * has extracted every entry as an ordinary file. Names are archive names (`home/...`, `rootfs/...`).
+ * Only entries whose guest view differs from the default (those that need a record) and the extra
+ * names of hard-link groups appear here.
+ */
+internal class Ue2RestorePlan {
+    /** existing name to new name, in archive order. */
+    val links = mutableListOf<Pair<String, String>>()
+    /** Entries that need a record, with the guest view to give them. */
+    val records = linkedMapOf<String, Ue2GuestMeta>()
+    /** Every extracted directory and its time, set again after the command changed their entries. */
+    val directories = mutableListOf<Pair<Path, Long>>()
+    /** Device nodes, which ue2 creates during the command, and their archived times. */
+    val deviceTimes = linkedMapOf<String, Long>()
+    val isEmpty: Boolean get() = links.isEmpty() && records.isEmpty()
+
+    /** The host mode Kotlin gives a directory record; 0700 when ue2 still has to apply [guest]. */
+    fun directory(name: String, permissions: Int, guest: Ue2GuestMeta?): Int {
+        if (guest == null) {
+            require(permissions and 448 == 448) { "Non-canonical ue2 directory permissions: $name" }
+            return permissions
+        }
+        require(guest.kind == Ue2GuestMeta.S_IFDIR && guest.permissions == permissions && guest.rdev == 0L &&
+            guest.needsRecord(Ue2GuestMeta.S_IFDIR)) { "Invalid ue2 directory metadata: $name" }
+        guestPath(name)
+        records[name] = guest
+        return 448
+    }
+
+    /** The host mode for a file record, or null for a device node, which ue2 creates instead. */
+    fun file(name: String, permissions: Int, size: Long, guest: Ue2GuestMeta?): Int? {
+        if (guest == null) {
+            require(permissions != Ue2GuestMeta.MARK) { "Non-canonical ue2 file permissions: $name" }
+            return permissions
+        }
+        require((guest.kind == Ue2GuestMeta.S_IFREG || guest.isDevice) && guest.permissions == permissions &&
+            (guest.isDevice || guest.rdev == 0L) && guest.needsRecord(Ue2GuestMeta.S_IFREG)) { "Invalid ue2 file metadata: $name" }
+        require(!guest.isDevice || size == 0L) { "A ue2 device node cannot carry data: $name" }
+        guestPath(name)
+        records[name] = guest
+        return if (guest.isDevice) null else 384
+    }
+
+    fun link(existing: String, name: String) {
+        require(records[existing]?.isDevice != true) { UE2_DEVICE_LINK }
+        checkLink(existing, name)
+        links += existing to name
+    }
+
+    /** The list the restore command reads, as one string (tests); [writeList] streams it. */
+    fun list(): String = buildString { writeList(this) }
+
+    /**
+     * Writes the list the restore command reads: ln, then mknod, then chown, then chmod. It is
+     * streamed to [output] (the list file), so its repeated names are never held in memory at once.
+     */
+    fun writeList(output: Appendable) {
+        links.forEach { (existing, name) -> output.append("ln\n").append(guestPath(existing)).append('\n').append(guestPath(name)).append('\n') }
+        records.forEach { (name, meta) ->
+            if (meta.isDevice) output.append("mknod\n").append(if (meta.kind == Ue2GuestMeta.S_IFCHR) "c" else "b").append('\n')
+                .append(meta.major.toString()).append('\n').append(meta.minor.toString()).append('\n').append(guestPath(name)).append('\n')
+        }
+        // chown clears set-user-ID (and group-executable set-group-ID), so every chmod comes after it.
+        records.forEach { (name, meta) ->
+            if (meta.uid != 0L || meta.gid != 0L) output.append("chown\n+").append(meta.uid.toString()).append(":+")
+                .append(meta.gid.toString()).append('\n').append(guestPath(name)).append('\n')
+        }
+        records.forEach { (name, meta) -> output.append("chmod\n").append("%05o".format(meta.permissions)).append('\n').append(guestPath(name)).append('\n') }
+    }
+
+    companion object {
+        /** The list file, written in the restored rootfs and removed after the command. */
+        const val LIST = ".terminal-ue2-restore"
+
+        /**
+         * Reads one operation name, then its arguments, one per line with `read -r`, so blanks and
+         * backslashes stay literal. Names are never followed: lists hold no symbolic links, ue2's
+         * chown gets -h, and an unknown or truncated record stops the command with an error.
+         */
+        const val SCRIPT = "while IFS= read -r op; do case \"\$op\" in " +
+            "ln) IFS= read -r a && IFS= read -r b && ln -- \"\$a\" \"\$b\" ;; " +
+            "mknod) IFS= read -r t && IFS= read -r x && IFS= read -r y && IFS= read -r p && mknod -- \"\$p\" \"\$t\" \"\$x\" \"\$y\" ;; " +
+            "chown) IFS= read -r o && IFS= read -r p && chown -h -- \"\$o\" \"\$p\" ;; " +
+            "chmod) IFS= read -r m && IFS= read -r p && chmod -- \"\$m\" \"\$p\" ;; " +
+            "*) false ;; esac || exit 1; done < \"\$1\""
+
+        /** The guest path of an archive name: home is bound at /root, rootfs is /. */
+        fun guestPath(name: String): String {
+            require('\n' !in name && '\u0000' !in name) { "ue2로 복원할 이름에 줄바꿈을 쓸 수 없습니다: ${name.replace("\n", "\\n")}" }
+            return when {
+                name == "home" -> "/root"
+                name.startsWith("home/") -> "/root/" + name.removePrefix("home/")
+                name == "rootfs/root" || name.startsWith("rootfs/root/") -> throw IllegalArgumentException(
+                    "rootfs의 /root는 홈에 가려져 ue2가 소유권·권한과 하드링크를 적용할 수 없습니다: ${name.removePrefix("rootfs")}")
+                name == "rootfs" -> "/"
+                name.startsWith("rootfs/") -> "/" + name.removePrefix("rootfs/")
+                else -> throw IllegalArgumentException("ue2 백업에는 홈과 rootfs만 들어갈 수 있습니다: $name")
+            }
+        }
+
+        /** A hard link joins two names of one component; ue2 refuses links across its binds. */
+        fun checkLink(existing: String, name: String) {
+            require(existing.substringBefore('/') == name.substringBefore('/')) { UE2_CROSS_LINK }
+            guestPath(existing)
+            guestPath(name)
+        }
+
+        /** One finite ue2 command in the restored [rootfs], with [home] at /root and the store when used. */
+        fun command(engine: RootlessEngine.Ue2, rootfs: Path, home: Path, store: Path?, forceEmulation: Boolean): List<String> = buildList {
+            add(engine.executable.absolutePath)
+            addAll(listOf("--rootfs", ue2CleanPath(rootfs.toString(), "rootfs")))
+            addAll(ue2BindOptions(listOf(RootlessBind(home.toString(), "/root"))))
+            if (store != null) addAll(listOf("--link-store", ue2CleanPath(store.toString(), "링크 저장소")))
+            if (forceEmulation) add("--emulate-links")
+            addAll(listOf("--kill-on-exit", "--cwd", "/", "--", "/bin/sh", "-c", SCRIPT, "terminal-ue2-restore", "/$LIST"))
+        }
+    }
+}
+
+/**
+ * What a ue2 restore needs from this app build: the engine, the device's hard-link behaviour and
+ * the identities its guest view is computed with. Absent (null) in builds without ue2.
+ */
+class Ue2RestoreSupport internal constructor(
+    private val engine: () -> RootlessEngine.Ue2,
+    private val realUid: Long,
+    private val realGid: Long,
+    private val xattrs: Ue2Xattrs,
+    private val forceEmulation: () -> Boolean = { Ue2LinkStore.debugOverrideRequested() },
+    private val keepsHardLinks: (Path) -> Boolean = { rootlessStorageKeepsHardLinks(it) },
+    private val run: (List<String>, Path, () -> Unit) -> Unit = { command, rootfs, checkCancellation ->
+        Ue2LinkStore.runEngineCommand(command, rootfs, checkCancellation, Ue2LinkStore.HARD_LINK_TIMEOUT_MS,
+            "ue2 복원 단계가 제한 시간 안에 끝나지 않았습니다") { code, tail -> "ue2로 소유권·권한과 하드링크를 복원하지 못했습니다(종료 코드 $code)\n$tail" }
+    },
+) {
+    /**
+     * Gives the extracted, verified, unpublished Environment at [root] the storage format of a fresh
+     * ue2 installation (native hard links when the device keeps them, otherwise the link store),
+     * then applies [plan] with one engine command and checks the result through the guest view.
+     */
+    internal fun prepare(root: Path, plan: Ue2RestorePlan, checkCancellation: () -> Unit) {
+        val rootfs = root.resolve("rootfs")
+        val home = root.resolve("home")
+        val requested = forceEmulation()
+        val format = Ue2LinkStore.selectFormat(null, requested) { keepsHardLinks(root) }
+        val linkStore = format == RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE
+        val forced = requested && linkStore
+        val store = Ue2LinkStore.directory(root)
+        val rootfsMode = Files.getAttribute(rootfs, "unix:mode", NOFOLLOW_LINKS) as Int and Ue2GuestMeta.PERMISSIONS
+        try {
+            if (linkStore) {
+                Ue2LinkStore.create(store, forced)
+                RootlessStorageFormat.prepareUe2LinkStoreInstallation(rootfs)
+            } else try {
+                RootlessStorageFormat.prepareNewInstallation(rootfs, RootlessStorageFormat.LaunchFormat.NATIVE)
+            } catch (refused: IllegalArgumentException) {
+                throw IllegalStateException(Ue2LinkStore.UE2_RESTORED_NATIVE_REFUSED, refused)
+            }
+        } finally {
+            // Those helpers restore only the rwx bits; keep any special bits of the rootfs.
+            Files.setAttribute(rootfs, "unix:mode", rootfsMode)
+        }
+        checkCancellation()
+        if (!plan.isEmpty) {
+            val list = rootfs.resolve(Ue2RestorePlan.LIST)
+            try {
+                Files.newBufferedWriter(list, Charsets.UTF_8, CREATE_NEW, WRITE).use(plan::writeList)
+                run(Ue2RestorePlan.command(engine(), rootfs, home, store.takeIf { linkStore }, forced), rootfs, checkCancellation)
+            } finally {
+                Files.deleteIfExists(list)
+            }
+            // The archive's own /bin/sh has just run here: from now on the tree is untrusted, so no
+            // name is resolved through a symbolic link and no time is set through one.
+            plan.links.forEach { (_, name) ->
+                check(untrusted(root, root.resolve(name))?.isRegularFile == true) { "ue2가 하드링크를 만들지 않았습니다: ${Ue2RestorePlan.guestPath(name)}" }
+            }
+            val view = Ue2GuestView(store.takeIf { linkStore }, realUid, realGid, xattrs)
+            plan.records.forEach { (name, expected) ->
+                checkCancellation()
+                val path = root.resolve(name)
+                val attributes = untrusted(root, path)?.takeIf { it.isDirectory || it.isRegularFile }
+                val actual = attributes?.let { view.entry(path, it).meta }
+                check(actual != null && actual.uid == expected.uid && actual.gid == expected.gid && actual.mode == expected.mode &&
+                    (!expected.isDevice || actual.rdev == expected.rdev)) {
+                    "ue2가 소유권·권한을 복원하지 못했습니다: ${Ue2RestorePlan.guestPath(name)}"
+                }
+            }
+        }
+        // A device node is never a stub (devices are never hard-linked), so its time can be set here.
+        plan.deviceTimes.forEach { (name, time) -> setTime(root, root.resolve(name), time, directory = false) }
+        // The marker, the list and new names changed directory times; ue2 never stubs a directory.
+        plan.directories.asReversed().forEach { (directory, time) -> setTime(root, directory, time, directory = true) }
+    }
+
+    private companion object {
+        /**
+         * The attributes of [path] below [root], read without following it, or null when it is
+         * missing. Fails when any directory on the way is not a real directory (a symbolic link).
+         */
+        fun untrusted(root: Path, path: Path): BasicFileAttributes? {
+            check(path.normalize() == path && path.startsWith(root)) { UE2_RESTORE_TREE_CHANGED }
+            var part = root
+            root.relativize(path).toList().dropLast(1).forEach { component ->
+                part = part.resolve(component)
+                check(Files.isDirectory(part, NOFOLLOW_LINKS)) { UE2_RESTORE_TREE_CHANGED }
+            }
+            return try {
+                Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) {
+                null
+            }
+        }
+
+        /** Sets the time of a directory (or a device's regular host file) without following links. */
+        fun setTime(root: Path, path: Path, time: Long, directory: Boolean) {
+            val attributes = if (path == root) Files.readAttributes(root, BasicFileAttributes::class.java, NOFOLLOW_LINKS) else untrusted(root, path)
+            check(attributes != null && if (directory) attributes.isDirectory else attributes.isRegularFile) { UE2_RESTORE_TREE_CHANGED }
+            Files.getFileAttributeView(path, BasicFileAttributeView::class.java, NOFOLLOW_LINKS).setTimes(FileTime.fromMillis(time), null, null)
+        }
+    }
+}
+
+internal const val UE2_DATA_NEEDS_FULL = "홈에 소유권·권한 기록, 장치 파일 또는 하드링크가 있어 Userspace 엔진 v2(ue2) 실행환경의 " +
+    "데이터 백업으로는 보존할 수 없습니다. 전체 백업을 사용하세요"
+internal const val UE2_RESTORE_TREE_CHANGED = "ue2 복원 명령이 복원 중인 실행환경의 디렉터리를 예상과 다르게 바꿨습니다. 복원을 취소했습니다"
+internal const val UE2_STORE_MISSING = "ue2 링크 저장소가 없어 하드링크의 데이터를 읽을 수 없으므로 백업할 수 없습니다"
+internal const val UE2_STORE_AMBIGUOUS = "rootfs 없이 ue2 링크 저장소가 남아 있어 홈의 하드링크를 판단할 수 없으므로 백업할 수 없습니다"
+internal const val UE2_CROSS_LINK = "홈과 rootfs에 걸친 하드링크는 ue2 실행환경에서 복원할 수 없어 백업할 수 없습니다"
+internal const val UE2_DEVICE_LINK = "하드링크로 연결된 장치 파일은 ue2 실행환경 백업에서 지원하지 않습니다"
+internal const val UE2_WORKSPACE_REFUSED = "Userspace 엔진 v2(ue2) 실행환경 백업에는 워크스페이스를 포함할 수 없습니다"
+internal const val UE2_RESTORE_UNAVAILABLE = "이 백업은 Userspace 엔진 v2(ue2) 실행환경의 백업입니다. ue2가 포함된 앱 빌드에서만 " +
+    "ue2 실행환경으로 복원할 수 있으며 PRoot 실행환경으로는 복원하지 않습니다"

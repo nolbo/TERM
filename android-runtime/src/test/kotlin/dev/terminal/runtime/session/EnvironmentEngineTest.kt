@@ -83,12 +83,11 @@ class EnvironmentEngineTest {
         assertEquals(payload.length(), manifest.getLong("size"))
     }
 
-    @Test fun ue2EnvironmentsAreRefusedForBackupWhilePRootStaysAllowed() {
+    @Test fun ue2EnvironmentsAreBackedUpLikePRootWhileAvfStaysRefused() {
         requireBackupSupported(Environment.create(SessionRuntime.ROOTLESS, "PRoot"))
         requireBackupSupported(Environment.create(SessionRuntime.NATIVE, "Native"))
-        val refused = runCatching { requireBackupSupported(Environment.create(SessionRuntime.ROOTLESS, "ue2", rootlessEngine = RootlessEngine.UE2)) }
-        assertTrue(refused.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(refused.exceptionOrNull()?.message.orEmpty().contains("ue2"))
+        // Their archives carry the guest view (manifest version 2, docs/BACKUP_RESTORE.md).
+        requireBackupSupported(Environment.create(SessionRuntime.ROOTLESS, "ue2", rootlessEngine = RootlessEngine.UE2))
         assertTrue(runCatching { requireBackupSupported(Environment.create(SessionRuntime.AVF, "AVF")) }.isFailure)
     }
 }
