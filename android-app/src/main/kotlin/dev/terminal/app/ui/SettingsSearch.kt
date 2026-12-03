@@ -5,10 +5,13 @@ import dev.terminal.app.R
 /** A search result opens a screen, never executes a setting's action. */
 internal data class SettingsSearchTarget(val screen: String, val sectionIndex: Int = 0)
 
-internal fun visibleSettingsSearchEntries(hasAvfPrivileges: Boolean, isDebug: Boolean = false): List<SettingsSearchEntry> =
+/** [labsVisible]: false hides the Labs category and its rows (LabsSettings.visible: no Labs row on this device). */
+internal fun visibleSettingsSearchEntries(hasAvfPrivileges: Boolean, isDebug: Boolean = false,
+    labsVisible: Boolean = true): List<SettingsSearchEntry> =
     (settingsSearchEntries + if (isDebug) debugSettingsSearchEntries else emptyList())
         .filter { hasAvfPrivileges || it.target.screen != "avf" &&
         it.title !in setOf(R.string.avf_check_updates, R.string.avf_rollback_image) }
+        .filter { labsVisible || it.target.screen != "labs" }
 
 internal data class SettingsSearchEntry(
     val title: Int,

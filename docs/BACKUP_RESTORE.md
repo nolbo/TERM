@@ -34,7 +34,7 @@ Extraction rejects absolute/traversing/empty/duplicate paths, symbolic-link pare
 
 ## Userspace engine v2 (ue2) Environments
 
-Environments created for the opt-in Userspace engine v2 (`engine = "ue2"`) keep guest ownership, mode and device numbers in a `user.ue2.m` extended attribute marked by the host sticky bit, and, in the `ue2-link-store-1` storage format, hard links as link stubs whose data lives in `<environment root>/ue2-links` (docs/RUNTIMES.md). Their archives record the **guest view**, never this host representation, so a restore can choose its storage format afresh.
+Environments created for the Userspace engine v2 (`engine = "ue2"`) keep guest ownership, mode and device numbers in a `user.ue2.m` extended attribute marked by the host sticky bit, and, in the `ue2-link-store-1` storage format, hard links as link stubs whose data lives in `<environment root>/ue2-links` (docs/RUNTIMES.md). Their archives record the **guest view**, never this host representation, so a restore can choose its storage format afresh.
 
 **Manifest.** `version` is `2`, `engine` is `"ue2"` and `storageFormat` is `ue2-guest-view-1`. Readers before this format accept only version 1 and the four earlier storage formats, so they reject these archives at inspection. Version 2 requires `engine = "ue2"`, a ue2 source Environment and no Workspace; version 1 must have none of these. PRoot and Native archives are unchanged (version 1, no `engine`). The transport header stays version 1.
 

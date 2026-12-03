@@ -1,5 +1,6 @@
 package dev.terminal.runtime.session
 
+import dev.terminal.runtime.rootless.RootlessEnginePolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -9,7 +10,11 @@ import java.util.UUID
  * Keeping one transaction boundary prevents migration/profile saves racing filesystem deletion.
  * StorageRegistry still owns path adoption, tombstones, enumeration and safe filesystem walks.
  */
-class EnvironmentRegistry(val storage: StorageRegistry) {
+class EnvironmentRegistry(
+    val storage: StorageRegistry,
+    /** Engine for built-in Userspace Linux Environments of a fresh install (RootlessEnginePolicy); null is PRoot legacy storage. */
+    private val freshRootlessEngine: () -> String? = { RootlessEnginePolicy.deviceDefaultEngine },
+) {
     constructor(files: File, migrateProfiles: () -> Map<String, String> = { emptyMap() }) :
         this(StorageRegistry(files, migrateProfiles))
 
@@ -30,6 +35,7 @@ class EnvironmentRegistry(val storage: StorageRegistry) {
         /** Idempotent metadata-only migration. Exact backend selector includes Rootless distribution. */
         internal fun migrate() {
             val before = state.toString()
+            connectFreshBuiltInRootless()
             // Also handles adoption performed by older code, without changing environment identity.
             all().forEach { environment ->
                 val key = persistence.canonicalKey(environment.storageKey)
@@ -68,6 +74,35 @@ class EnvironmentRegistry(val storage: StorageRegistry) {
             state.put("storages", JSONArray((persistence.keys() + byStorage.keys).map { it.json() }))
             state.put("environmentModelVersion", 1)
             if (state.toString() != before) persistence.persist()
+        }
+
+        /**
+         * Decided once, by the first transaction that carries the built-in Userspace Linux profiles.
+         * Only a fresh install (no Environment, profile, storage, tombstone, legacy adoption or pending
+         * restore at all) whose device defaults to ue2 gets new ue2 Environments on independent storage
+         * for those profiles. Every other install keeps legacy PRoot storage; nothing existing changes.
+         */
+        private fun connectFreshBuiltInRootless() {
+            val builtIns = defaults.filter {
+                it.builtIn && it.runtime in ROOTLESS_RUNTIMES && it.storageId == "legacy" && it.environmentId == null
+            }
+            if (builtIns.isEmpty() || state.optBoolean(BUILT_IN_ROOTLESS_DECIDED, false)) return
+            state.put(BUILT_IN_ROOTLESS_DECIDED, true)
+            val fresh = records.length() == 0 && persistence.overrides().isEmpty() && persistence.keys().isEmpty() &&
+                state.getJSONArray("deleted").length() == 0 && (state.optJSONArray("deletedEnvironments")?.length() ?: 0) == 0 &&
+                !state.has("legacyStorageIds") && persistence.pendingRestores().isEmpty()
+            val engine = if (fresh) freshRootlessEngine() else null
+            if (engine == null) return
+            val names = mutableListOf<String>()
+            builtIns.forEach { profile ->
+                // Same name and internal-storage access as the legacy default Environment it replaces.
+                val environment = Environment.create(profile.runtime, defaultEnvironmentName(profile.name, names),
+                    internalStorageAccess = true, rootlessEngine = engine)
+                persistence.validateConnection(environment.storageKey)
+                put(environment)
+                persistence.connectBuiltIn(profile.id, environment)
+                names += environment.name
+            }
         }
 
         private fun environmentFor(profile: SessionProfile): Environment = profile.environmentId?.let(::requireEnvironment)
@@ -245,6 +280,10 @@ class EnvironmentRegistry(val storage: StorageRegistry) {
         }
     }
     companion object {
+        /** Manifest flag: the built-in Userspace Linux Environments were decided (ue2 on fresh storage or legacy PRoot). */
+        internal const val BUILT_IN_ROOTLESS_DECIDED = "builtInRootlessEnvironmentsDecided"
+        private val ROOTLESS_RUNTIMES = setOf(SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH)
+
         fun defaultEnvironmentName(profileName: String, existingNames: Collection<String> = emptyList()): String =
             defaultName("env-${profileName.trim()}", existingNames)
 

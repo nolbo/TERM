@@ -2,6 +2,7 @@ package dev.terminal.app
 
 import dev.terminal.runtime.rootless.RootlessEngine
 import dev.terminal.runtime.session.Environment
+import dev.terminal.runtime.session.EnvironmentDistribution
 import dev.terminal.runtime.session.EnvironmentRuntime
 import dev.terminal.runtime.session.SessionRuntime
 import org.junit.Assert.*
@@ -54,5 +55,56 @@ class NewEnvironmentRuntimeTest {
         // A stale draft flag never gives a non-Rootless Environment an engine.
         assertNull(NewEnvironmentRuntime.engine(SessionRuntime.NATIVE, ue2Selected = true))
         assertNull(NewEnvironmentRuntime.engine(SessionRuntime.AVF, ue2Selected = true))
+    }
+
+    // 4 KiB-page devices: ue2 is the default engine (RootlessEnginePolicy).
+    private val ue2Default: String? = RootlessEngine.UE2
+    private val proot = NewEnvironmentRuntime.PROOT
+
+    @Test fun onUe2DefaultDevicesUserspaceLinuxIsUe2AndPRootIsAlwaysOfferedRightAfterIt() {
+        for (labs in listOf(false, true)) {
+            assertEquals(listOf("NATIVE", "ROOTLESS", proot),
+                NewEnvironmentRuntime.choices(false, ue2Available = labs, defaultEngine = ue2Default))
+            assertEquals(listOf("NATIVE", "ROOTLESS", proot, "AVF"),
+                NewEnvironmentRuntime.choices(true, ue2Available = labs, ue2Selected = true, defaultEngine = ue2Default))
+        }
+        assertEquals(R.string.runtime_rootless_proot_title, NewEnvironmentRuntime.titleResource(proot))
+        assertEquals(R.string.runtime_rootless_title, NewEnvironmentRuntime.titleResource("ROOTLESS"))
+    }
+
+    @Test fun aNewDraftStartsOnTheDeviceDefaultEngine() {
+        assertTrue(NewEnvironmentRuntime.initialUe2(ue2Default))
+        assertFalse(NewEnvironmentRuntime.initialUe2(null))
+        assertEquals("ROOTLESS", NewEnvironmentRuntime.selected(SessionRuntime.ROOTLESS, NewEnvironmentRuntime.initialUe2(ue2Default), ue2Default))
+        assertEquals("ROOTLESS", NewEnvironmentRuntime.selected(SessionRuntime.ROOTLESS, NewEnvironmentRuntime.initialUe2(null), null))
+    }
+
+    @Test fun onUe2DefaultDevicesEachChoiceCreatesItsEngine() {
+        fun created(choice: String, current: SessionRuntime = SessionRuntime.NATIVE): Environment {
+            val runtime = NewEnvironmentRuntime.runtimeFor(choice, current)
+            val ue2Selected = NewEnvironmentRuntime.ue2After(choice, ue2Default)
+            assertEquals(choice, NewEnvironmentRuntime.selected(runtime, ue2Selected, ue2Default))
+            return Environment.create(runtime, "env", rootlessEngine = NewEnvironmentRuntime.engine(runtime, ue2Selected))
+        }
+        assertEquals(RootlessEngine.UE2, created("ROOTLESS").runtimeMetadata.engine)
+        assertNull(created(proot).runtimeMetadata.engine)
+        assertEquals(EnvironmentRuntime.ROOTLESS, created(proot).runtime)
+        // The distribution is kept when switching engines.
+        assertEquals(SessionRuntime.ROOTLESS_ARCH, NewEnvironmentRuntime.runtimeFor(proot, SessionRuntime.ROOTLESS_ARCH))
+        assertEquals(EnvironmentDistribution.ARCH, created(proot, SessionRuntime.ROOTLESS_ARCH).distribution)
+        assertEquals(EnvironmentRuntime.NATIVE, created("NATIVE").runtime)
+        assertNull(created("NATIVE").runtimeMetadata.engine)
+    }
+
+    @Test fun elsewhereEachChoiceCreatesItsEngineAsBefore() {
+        assertTrue(NewEnvironmentRuntime.ue2After(ue2, null))
+        assertFalse(NewEnvironmentRuntime.ue2After("ROOTLESS", null))
+        assertFalse(NewEnvironmentRuntime.ue2After("NATIVE", null))
+        assertNull(NewEnvironmentRuntime.engine(SessionRuntime.ROOTLESS, NewEnvironmentRuntime.ue2After("ROOTLESS", null)))
+        assertEquals(RootlessEngine.UE2, NewEnvironmentRuntime.engine(SessionRuntime.ROOTLESS_UBUNTU, NewEnvironmentRuntime.ue2After(ue2, null)))
+        // Choosing Native and coming back returns "Userspace Linux" to the device default.
+        assertTrue(NewEnvironmentRuntime.ue2After("NATIVE", ue2Default))
+        assertTrue(NewEnvironmentRuntime.ue2After("ROOTLESS", ue2Default))
+        assertFalse(NewEnvironmentRuntime.ue2After(proot, ue2Default))
     }
 }

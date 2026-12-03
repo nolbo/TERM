@@ -114,6 +114,16 @@ class SettingsSearchTest {
         assertEquals(labs, visibleSettingsSearchEntries(false).filter { it.target.screen == "labs" })
     }
 
+    @Test fun labsHasNoHomeOrSearchEntryWhenItHasNoRowsOnTheDevice() {
+        for (hasAvf in listOf(false, true)) for (debug in listOf(false, true)) {
+            val shown = visibleSettingsSearchEntries(hasAvf, debug, labsVisible = true)
+            val hidden = visibleSettingsSearchEntries(hasAvf, debug, labsVisible = false)
+            assertTrue(shown.any { it.target.screen == "labs" })
+            assertFalse(hidden.any { it.target.screen == "labs" })
+            assertEquals(shown.filter { it.target.screen != "labs" }, hidden)
+        }
+    }
+
     @Test fun backupsAreNestedUnderEnvironmentsAndImportOpensASeparateFileFlow() {
         val backups = settingsSearchEntries.filter { it.title in listOf(R.string.backup_title, R.string.backup_import, R.string.backup_create) }
         assertTrue(backups.all { it.path.first() == R.string.storage_title })

@@ -1,6 +1,7 @@
 package dev.terminal.app
 
 import android.content.SharedPreferences
+import dev.terminal.runtime.rootless.RootlessEngine
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -41,5 +42,14 @@ class LabsSettingsTest {
         assertEquals(true, preferences.values[LabsSettings.KEY_UE2_ENGINE])
         LabsSettings.setUe2Enabled(preferences, false)
         assertFalse(LabsSettings.ue2Enabled(preferences))
+    }
+
+    @Test fun labsIsHiddenWhereUe2IsAlreadyTheDefaultEngine() {
+        // 4 KiB-page devices: ue2 is the default, so the switch and the whole (otherwise empty) category are hidden.
+        assertFalse(LabsSettings.ue2SwitchVisible(RootlessEngine.UE2))
+        assertFalse(LabsSettings.visible(RootlessEngine.UE2))
+        // Other page sizes keep today's Labs switch.
+        assertTrue(LabsSettings.ue2SwitchVisible(null))
+        assertTrue(LabsSettings.visible(null))
     }
 }

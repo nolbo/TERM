@@ -126,8 +126,29 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
             val overrides = overrides()
             return (defaults.map { it.id } + overrides.keys.sorted()).distinct().mapNotNull { id ->
                 if (id in overrides) overrides.getValue(id).takeIf { it.isNotEmpty() }?.let { SessionLaunchSpec.fromJson(it).toProfile() }
-                else defaults.firstOrNull { it.id == id }
+                else defaults.firstOrNull { it.id == id }?.let(::withBuiltInEnvironment)
             }.map(::resolveProfile)
+        }
+
+        /**
+         * A fresh install may connect an unedited built-in profile to a new Environment instead of
+         * legacy storage (EnvironmentRegistry decides once). Only the connection is stored: the
+         * profile's shell, arguments and other defaults stay dynamic, exactly as for legacy built-ins.
+         * A missing Environment record falls back to the legacy default.
+         */
+        private fun withBuiltInEnvironment(profile: SessionProfile): SessionProfile {
+            if (profile.environmentId != null || profile.storageId != "legacy") return profile
+            val link = state.optJSONObject(BUILT_IN_ENVIRONMENTS)?.optJSONObject(profile.id) ?: return profile
+            val environmentId = link.optString("environmentId")
+            if (link.optString("runtime") != profile.runtime.wireName ||
+                state.optJSONObject("environments")?.has(environmentId) != true) return profile
+            return profile.copy(environmentId = EnvironmentId(environmentId), storageId = link.getString("storageId"))
+        }
+
+        internal fun connectBuiltIn(profileId: String, environment: Environment) {
+            val links = state.optJSONObject(BUILT_IN_ENVIRONMENTS) ?: JSONObject().also { state.put(BUILT_IN_ENVIRONMENTS, it) }
+            links.put(profileId, JSONObject().put("runtime", environment.sessionRuntime.wireName)
+                .put("environmentId", environment.id.value).put("storageId", environment.storage.id))
         }
         fun keys(): Set<Key> = buildSet {
             addAll(decodeKeys(state.getJSONArray("storages")))
@@ -269,6 +290,8 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
     }
     companion object {
         const val MAX_NAME_LENGTH = 120
+        /** Manifest key: built-in profile id -> {runtime, environmentId, storageId} of its fresh-install Environment. */
+        internal const val BUILT_IN_ENVIRONMENTS = "builtInEnvironments"
         fun defaultName(profileName: String, existingNames: Collection<String> = emptyList()): String =
             uniqueName(boundedName("Storage for " + profileName.trim().filterNot { it.isISOControl() }, MAX_NAME_LENGTH).trimEnd(), existingNames)
 

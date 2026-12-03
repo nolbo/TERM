@@ -138,6 +138,11 @@ class SettingsDetailActivity : TerminalActivity() {
             finish()
             return
         }
+        // Labs has no rows where ue2 is already the default engine (4 KiB-page devices).
+        if (category == LABS && !LabsSettings.visible(dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine)) {
+            finish()
+            return
+        }
         wakePolicy = runtimePreferences.getString(KEY_WAKE_POLICY, DEFAULT_WAKE_POLICY) ?: DEFAULT_WAKE_POLICY
         customFonts = customTerminalFonts(terminalPreferences)
         compose {
@@ -295,6 +300,7 @@ class SettingsDetailActivity : TerminalActivity() {
 
     /** Search indices: Userspace Linux is section 1 (the description is item 0). */
     private fun androidx.compose.foundation.lazy.LazyListScope.labsItems() {
+        if (!LabsSettings.ue2SwitchVisible(dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine)) return
         item {
             SettingsSection(R.string.settings_userspace_title) {
                 // Without the engine in this build the choice can never appear; say so instead.

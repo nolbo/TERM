@@ -142,10 +142,15 @@ committed in `android-runtime/src/main/rootless/ue2` (or the directory named by
 `rootlessEngineV2Payload`), and Gradle refuses a payload whose SHA-256 differs from
 the committed pin `android-runtime/rootless-engine-v2.sha256` or that is not an
 ARM64 position-independent ELF without an interpreter and with 16 KiB LOAD
-alignment. ue2 runs only for Environments recorded with `engine = "ue2"`, which the
-app writes only for a new Environment whose user chose **Userspace Linux (ue2)**
-(offered after enabling it in Labs); a build without the engine reports such an
-Environment as needing setup and never substitutes PRoot.
+alignment. ue2 runs only for Environments recorded with `engine = "ue2"`. The app
+records that once, when the Environment is created: (a) a new Userspace Linux
+Environment on a device whose default engine from `RootlessEnginePolicy` is ue2 (page
+size exactly 4096 and the build includes ue2), unless the user picks
+**Userspace Linux (PRoot)**; (b) on other devices, only when the user picks
+**Userspace Linux (ue2)** after enabling it in Labs; (c) the built-in Userspace Linux
+profiles of a truly fresh install on a ue2-default device; (d) the restore of a ue2
+backup. Existing Environments are never converted, and a build without the engine
+reports such an Environment as needing setup and never substitutes PRoot.
 Like PRoot, **ue2 is not a security sandbox**: it runs every guest process under the
 app UID with the app's Android filters, and its path translation, fake root and
 bind table are compatibility features. It stores guest ownership, mode and device

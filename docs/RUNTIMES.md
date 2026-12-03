@@ -7,7 +7,7 @@ The [Direct Linux experiment](DIRECT_LINUX_EXPERIMENT.md) was retired on 2026-09
 | Runtime | Availability | Userspace | Kernel | Package system |
 | --- | --- | --- | --- | --- |
 | Android Native | stock APK, immediate | Android/Bionic | Android | native recipe/cache (bounded set) |
-| Userspace Linux | stock ARM64 APK, automatic on-demand bootstrap | Debian, Ubuntu or Arch Linux ARM through PRoot (opt-in per Environment through Labs: Userspace Linux (ue2), Userspace engine v2) | Android | distribution `apt`/`dpkg` or `pacman` |
+| Userspace Linux | stock ARM64 APK, automatic on-demand bootstrap | Debian, Ubuntu or Arch Linux ARM through PRoot or the Userspace engine v2 (`ue2`), recorded per Environment: ue2 by default on 4 KiB-page devices, otherwise PRoot with ue2 through Labs | Android | distribution `apt`/`dpkg` or `pacman` |
 | AVF Debian | privileged product build only | Debian/glibc | guest Linux kernel | official `apt`/`dpkg` |
 
 The zero-special-permission product is Native plus Rootless Debian. AVF is an
@@ -189,14 +189,17 @@ The old phase-one numbers are not stock-device measurements. Current comparison
 results and remaining device restrictions are in
 [emulated acceleration](ROOTLESS_EMULATED_ACCELERATION.md).
 
-### Userspace engine v2 (opt-in)
+### Userspace engine v2
 
 The [Userspace engine v2](USERSPACE_ENGINE_V2_DESIGN.md) (`ue2`) is a separately
 implemented in-process engine without ptrace. Its measurements and known gaps are in
 [implementation status](USERSPACE_ENGINE_V2_IMPLEMENTATION.md). It is wired in as an
-alternative engine of the same Rootless backend, opt-in per Environment. PRoot stays the
-default; the rest of this document describes PRoot unless it names ue2. The
-enforcing-device gate (P0) has not passed, so ue2 is offered only through Labs.
+alternative engine of the same Rootless backend, chosen per Environment when the
+Environment is created. Which engine a new Environment gets by default depends on the
+device's page size (`RootlessEnginePolicy`): ue2 on 4 KiB-page devices, where it has been
+checked on a real phone, and PRoot on every other page size (16 KiB, ...), where ue2 is
+still offered only through Labs. The rest of this document describes PRoot unless it
+names ue2.
 
 - **Build.** Every build packages the reviewed payload committed in
   `android-runtime/src/main/rootless/ue2` (`ue2` and its `ue2-runtime.json`, written by
@@ -212,18 +215,42 @@ enforcing-device gate (P0) has not passed, so ue2 is offered only through Labs.
   android-runtime/src/main/rootless/ue2` and write the new `sha256` from its
   `ue2-runtime.json` to the pin file.
 - **Selection.** The engine is stored in `runtimeMetadata.engine` (`"ue2"`; absent
-  means PRoot) when the Environment is created and never changes. The only way to
-  create one is **Settings → Labs → Use the ue2 engine** (off by default), which adds
-  **Userspace Linux (ue2)** after **Userspace Linux** to the runtime choices of a new
-  Environment in the profile editor. It behaves like Userspace Linux (same distributions,
-  shell defaults and permissions) and records `engine = "ue2"`. Turning Labs off hides the
-  choice again but changes no Environment, and an unsaved draft that already chose it keeps
-  it until the user changes it. Environments recorded for ue2 are labelled **Userspace
-  Linux (ue2)** wherever their runtime is shown. Migrated, legacy and restored storages,
-  the default `env-Debian`/`env-Ubuntu`/`env-Arch` and existing Environments chosen with
-  "Use an existing environment" stay on their engine. Unknown values fail closed. A ue2
+  means PRoot) when the Environment is created and never changes. The default engine is
+  `RootlessEnginePolicy.defaultEngine(pageSize, ue2Included)`: ue2 exactly when the
+  kernel page size (`sysconf(_SC_PAGESIZE)`) is 4096 and the build includes ue2, PRoot
+  otherwise (including when the page size cannot be read).
+  - *4 KiB-page devices.* In the profile editor, **Userspace Linux** creates a ue2
+    Environment and **Userspace Linux (PRoot)**, always listed right after it, creates a
+    PRoot Environment. The Labs switch is hidden, and so is the Labs category, which has no
+    other row. On a fresh install the built-in Debian, Ubuntu and Arch profiles get new ue2
+    Environments (`env-Debian`/`env-Ubuntu`/`env-Arch`) on independent storage instead of
+    legacy PRoot storage (below).
+  - *Other page sizes.* **Userspace Linux** creates a PRoot Environment. **Settings → Labs
+    → Use the ue2 engine** (off by default) adds **Userspace Linux (ue2)** after it, with
+    the same distributions, shell defaults and permissions, recording `engine = "ue2"`.
+    Turning Labs off hides the choice again but changes no Environment, and an unsaved
+    draft that already chose it keeps it until the user changes it.
+
+  Runtime names come from one mapping (`RuntimeLabels.kt`): Environments on the device's
+  default engine are **Userspace Linux**, the other engine is marked: **Userspace Linux
+  (PRoot)** on 4 KiB-page devices, **Userspace Linux (ue2)** elsewhere. Existing
+  Environments never change engine: migrated, legacy and restored storages, default
+  Environments created by an earlier install and Environments chosen with "Use an
+  existing environment" stay on their engine. Unknown values fail closed. A ue2
   Environment in a build without ue2 reports that setup is required and is not
   installable. It is never opened with PRoot.
+- **Built-in defaults on a fresh install.** The built-in Userspace Linux profiles normally
+  use the legacy per-distribution storage served by the per-distribution PRoot backends,
+  which cannot run ue2. `EnvironmentRegistry` decides once, in the first manifest
+  transaction that carries those built-in profiles, and records the decision
+  (`builtInRootlessEnvironmentsDecided`). Only if the manifest then has no Environment,
+  profile, storage (including legacy directories on disk), tombstone, legacy adoption or
+  pending restore at all, and the device defaults to ue2, it creates one ue2 Environment
+  per built-in profile on UUID storage (internal-storage access on, as for the legacy
+  defaults) and stores only the connection (`builtInEnvironments`: profile id →
+  runtime, Environment and storage id). The built-in profiles themselves stay unsaved and
+  dynamic. Every other install, including every existing one, keeps legacy PRoot storage;
+  if a connected Environment record disappears the built-in falls back to legacy storage.
 - **Launch.** Interactive sessions run
   `libue2.so --rootfs R --bind …|--share … --cwd DIR --supervise -- /usr/bin/env -i …`,
   using the same bindings in the same order and the same guest environment as PRoot.

@@ -12,11 +12,12 @@ import dev.terminal.app.ui.TerminalActivity
 /** Settings overview: categories keep infrequent controls out of the main list. */
 class SettingsActivity : TerminalActivity() {
     private var hasAvfPrivileges by mutableStateOf(false)
+    private val labsVisible = LabsSettings.visible(dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hasAvfPrivileges = SessionProfiles(this).hasAvfPrivileges()
-        compose { SettingsOverview({ finish() }, ::open, hasAvfPrivileges) }
+        compose { SettingsOverview({ finish() }, ::open, hasAvfPrivileges, labsVisible) }
     }
 
     override fun onResume() {
@@ -33,6 +34,7 @@ class SettingsActivity : TerminalActivity() {
             return
         }
         if (target.screen == SettingsDetailActivity.AVF && !SessionProfiles(this).hasAvfPrivileges()) return
+        if (target.screen == SettingsDetailActivity.LABS && !labsVisible) return
         val activity = when (target.screen) {
             "environments", "storage" -> EnvironmentActivity::class.java
             "profiles" -> ProfilesActivity::class.java

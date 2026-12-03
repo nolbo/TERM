@@ -666,8 +666,9 @@ internal fun sessionStateLabel(state: String): String = stringResource(
 )
 
 @Composable
-internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget) -> Unit, hasAvfPrivileges: Boolean) {
-    val rows = visibleSettingsSearchEntries(hasAvfPrivileges, dev.terminal.app.BuildConfig.DEBUG).map { entry ->
+internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget) -> Unit, hasAvfPrivileges: Boolean,
+    labsVisible: Boolean) {
+    val rows = visibleSettingsSearchEntries(hasAvfPrivileges, dev.terminal.app.BuildConfig.DEBUG, labsVisible).map { entry ->
         LocalizedSettingsEntry(entry, stringResource(entry.title),
             entry.summary?.let { stringResource(it) }.orEmpty(),
             entry.path.map { stringResource(it) }.joinToString(" › "))

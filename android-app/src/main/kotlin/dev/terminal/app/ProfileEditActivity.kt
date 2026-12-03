@@ -48,6 +48,8 @@ class ProfileEditActivity : TerminalActivity() {
     private var storagePermissionGranted by mutableStateOf(false)
     /** Labs may change while this editor is in the back stack; re-read on every resume. */
     private var ue2Available by mutableStateOf(false)
+    /** The device's default engine for a new Userspace Linux Environment (ue2 on 4 KiB-page devices). */
+    private val defaultEngine = dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine
     private fun refreshUe2Available() {
         ue2Available = NewEnvironmentRuntime.ue2Available(LabsSettings.ue2Enabled(LabsSettings.preferences(this)),
             dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2)
@@ -80,8 +82,8 @@ class ProfileEditActivity : TerminalActivity() {
             val id = rememberSaveable { initial.id }
             val otherProfiles = remember { store.all().filter { it.id != id } }
             var runtime by rememberSaveable { mutableStateOf(initial.runtime.wireName) }
-            // Draft engine of a new Rootless Environment; kept if Labs is turned off meanwhile.
-            var ue2 by rememberSaveable { mutableStateOf(false) }
+            // Draft engine of a new Rootless Environment, starting on the device default; kept if Labs is turned off meanwhile.
+            var ue2 by rememberSaveable { mutableStateOf(NewEnvironmentRuntime.initialUe2(defaultEngine)) }
             var avfDistribution by rememberSaveable { mutableStateOf((source?.environmentId ?: initial.environmentId)?.let {
                 store.environments().firstOrNull { environment -> environment.id == it }?.distribution?.name
             } ?: "DEBIAN") }
@@ -236,11 +238,11 @@ class ProfileEditActivity : TerminalActivity() {
                         }
                         if (storageChoice == "fresh") {
                             SettingsChoiceRow(stringResource(R.string.profile_runtime), null,
-                                NewEnvironmentRuntime.choices(hasAvfPrivileges, ue2Available, ue2 && rootless).map {
+                                NewEnvironmentRuntime.choices(hasAvfPrivileges, ue2Available, ue2 && rootless, defaultEngine).map {
                                     SettingsChoice(stringResource(NewEnvironmentRuntime.titleResource(it)), it)
-                                }, NewEnvironmentRuntime.selected(SessionRuntime.valueOf(runtime), ue2),
+                                }, NewEnvironmentRuntime.selected(SessionRuntime.valueOf(runtime), ue2, defaultEngine),
                                 selectedLabel = stringResource(runtimeTitleResource(runtime))) {
-                                ue2 = it == NewEnvironmentRuntime.UE2
+                                ue2 = NewEnvironmentRuntime.ue2After(it, defaultEngine)
                                 selectRuntime(NewEnvironmentRuntime.runtimeFor(it, SessionRuntime.valueOf(runtime)))
                             }
                             if (rootless) SettingsChoiceRow(stringResource(R.string.profile_distribution), null,

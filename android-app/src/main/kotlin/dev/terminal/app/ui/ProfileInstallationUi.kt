@@ -125,7 +125,10 @@ fun ProfileSupportingContent(
     environments: Map<EnvironmentId, Environment>,
 ) {
     val environment = profile.environmentId?.let { environments[it] }
-    val runtimeLabel = stringResource(profileRuntimeTitleResource(profile.runtime, environment?.runtimeMetadata?.engine))
+    // Until its Environment is known, a profile shows the plain (device default) name.
+    val defaultEngine = dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine
+    val runtimeLabel = stringResource(profileRuntimeTitleResource(profile.runtime,
+        if (environment == null) defaultEngine else environment.runtimeMetadata.engine, defaultEngine))
     val environmentName = environment?.name ?: stringResource(runtimeTitleResource(profile.runtime.wireName))
     Text(if (environmentName == runtimeLabel) runtimeLabel else "$environmentName · $runtimeLabel")
 }

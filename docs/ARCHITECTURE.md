@@ -172,17 +172,20 @@ remain authoritative until those gates pass.
 
 The separately implemented [Userspace engine v2](USERSPACE_ENGINE_V2_DESIGN.md)
 (`ue2`, [implementation status](USERSPACE_ENGINE_V2_IMPLEMENTATION.md)) is wired in
-as an opt-in engine of the same Rootless backend. PRoot stays the default and
-authoritative engine. Every build packages the reviewed, pinned engine. ue2 is
-selected per Environment, only when the Environment was created with
-`runtimeMetadata.engine = "ue2"`; the app records that only when the user picks
-**Userspace Linux (ue2)** as the runtime of a new Environment, a choice revealed by
-the **Labs** switch. The choice is immutable and never falls back to PRoot.
+as a second engine of the same Rootless backend. Every build packages the reviewed,
+pinned engine. The engine is selected per Environment and recorded once, at creation,
+as `runtimeMetadata.engine = "ue2"` (absent is PRoot); the choice is immutable and never
+falls back to PRoot. Which engine a new Userspace Linux Environment gets by default is a
+device policy (`RootlessEnginePolicy`): ue2 on 4 KiB-page devices, PRoot on every other
+page size, where ue2 stays a Labs choice. On a fresh 4 KiB install the built-in
+Userspace Linux profiles are connected to new ue2 Environments instead of legacy PRoot
+storage; existing installs and Environments are never converted.
 `RootlessEngine` (Proot or Ue2) is threaded through
 `RootlessDebianBackend`, `RootlessEnvironmentSetup` and `RootlessSessionController`;
 PTY, attach/detach and service ownership are unchanged and do not know the
-engine; the UI only names it ("Userspace Linux (ue2)"). Until the enforcing-device gate (P0) passes it stays a Labs experiment;
-see [RUNTIMES.md](RUNTIMES.md#userspace-engine-v2-opt-in).
+engine; the UI only names the engine that is not the device default
+("Userspace Linux (PRoot)" or "Userspace Linux (ue2)");
+see [RUNTIMES.md](RUNTIMES.md#userspace-engine-v2).
 
 AVF Linux is a separate, optional real-kernel environment. It requires device
 support and privileged/product deployment. Normal APK permission declarations
@@ -374,7 +377,7 @@ android-app (UI process / renderer)
 android-runtime :vmhost (session owner)
         │ UnifiedSessionRegistry
         ├── NativeSessionController ── Bionic PTY
-        ├── RootlessSessionController ── packaged PRoot (or opt-in ue2) + selected distribution rootfs
+        ├── RootlessSessionController ── packaged PRoot or ue2 (per Environment) + selected distribution rootfs
         └── ProtocolSessionClient ── vsock ── droid-sessiond (AVF PTY owner)
 ```
 

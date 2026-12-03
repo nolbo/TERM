@@ -1,18 +1,18 @@
 # Userspace Linux 엔진 v2 구현 현황
 
 2026-12-01. [설계](USERSPACE_ENGINE_V2_DESIGN.md)의 실제 구현·검증·측정을 기록한다.
-제품의 현재 엔진과 설치된 Environment는 바뀌지 않았다. 이 작업은
+설치된 Environment의 엔진은 바뀌지 않는다(새 Environment의 기본 엔진은 §9). 이 작업은
 `work/userspace-engine`과 별개이며 그쪽 코드는 재사용하지 않았다.
 
 **현재 위치:** 엔진 단독으로 제품의 세 배포판 설치 스크립트를 끝까지 실행하며, 같은
 기기에서 측정한 실제 작업에서 가속 PRoot보다 빠르고 CPU·메모리를 덜 쓴다(§4).
 hardlink가 거부되는 저장소용 에뮬레이션과 소유권·mode·장치 노드 저장(M3)도 있다. 제품
 연결에 필요한 엔진 쪽 기능(공유 폴더, 세션 감독, mount point 생성, APK payload 도구)은
-갖췄다. 제품 Kotlin/Gradle 연결(M5 1단계)은 Environment별 opt-in으로 들어갔고, redroid에서
+갖췄다. 제품 Kotlin/Gradle 연결(M5 1단계)은 Environment별 선택으로 들어갔고, redroid에서
 플래그 APK의 실제 앱 화면으로 Debian 설치·세션·패키지 설치·종료까지 확인했다(§9.1). 남은 것은
 enforcing 실기기 확인(P0), 코드 연결(P 경로, 추가 성능)이다. link store는 제품에 연결해 하드링크를 거부하는
-일반(루팅하지 않은) 휴대폰에서도 ue2 Environment를 만든다(§9). 제품의
-기본 엔진은 PRoot 그대로다.
+일반(루팅하지 않은) 휴대폰에서도 ue2 Environment를 만든다(§9). 새 Userspace Linux
+Environment의 기본 엔진은 4 KiB page 기기에서 ue2, 그 밖의 page 크기에서 PRoot다(§9).
 
 ## 1. 코드와 실행
 
@@ -260,9 +260,10 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 - **P0 미수행.** enforcing SELinux, zygote 상속 필터, 앱 UID, 16 KiB page, 실제 휴대폰에서
   확인한 것이 없다. 상속 필터가 엔진 호출을 막으면 그 호출은 `ENOSYS`가 된다(재귀 방지).
-- **제품 연결은 opt-in이다.** `engine = "ue2"`로 만든 Environment만 ue2로 실행한다(§9). 모든 APK에
-  엔진이 들어가지만, 새 Environment는 사용자가 실험실에서 켠 뒤 "Userspace Linux (ue2)"를 고를 때만
-  ue2로 만들어진다. 기존 Environment는 PRoot 그대로다. 기기 검증은 redroid(SELinux 비활성)에서만 했다.
+- **제품 연결은 Environment별이다.** `engine = "ue2"`로 만든 Environment만 ue2로 실행한다(§9). 모든
+  APK에 엔진이 들어가며, 새 Userspace Linux Environment의 기본 엔진은 4 KiB page 기기에서 ue2(새로
+  설치한 앱의 기본 Debian·Ubuntu·Arch 포함), 그 밖의 기기에서 PRoot다. 그 밖의 기기에서는 실험실을 켠
+  뒤 "Userspace Linux (ue2)"를 고를 때만 ue2로 만들어진다. 기존 Environment는 바뀌지 않는다. 기기 검증은 redroid(SELinux 비활성)에서만 했다.
 - **`ps`의 기본 선택이 비어 보인다.** `/proc/<pid>/status`의 Uid는 실제 앱 UID인데 guest는 자신을
   root로 보므로, euid로 거르는 `ps`·`ps -u root`는 아무것도 보이지 않는다(`ps -e`, `ps -t`는 정상).
   같은 rootfs에서 제품 PRoot도 같은 값(실제 UID)을 보여 PRoot와 같은 동작이다.
@@ -280,9 +281,9 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 
 ## 7. 다음 단계
 
-1. 제품 연결 나머지(M5 2단계): 실기기에서 실험실 ue2 검증(P0와 함께, link store 형식 포함),
-   `native-hardlinks-1` ue2 Environment를 구 앱이 열지 않게 하는 별도 표지, 기본
-   Environment(legacy 저장소)의 ue2 선택. 연결 현황은 §9.
+1. 제품 연결 나머지(M5 2단계): 16 KiB page 실기기에서 ue2 검증(P0와 함께, link store 형식 포함),
+   `native-hardlinks-1` ue2 Environment를 구 앱이 열지 않게 하는 별도 표지. 4 KiB 기기의 기본 ue2와
+   새 설치의 기본 Environment는 연결했다. 연결 현황은 §9.
 2. P0: enforcing 실기기에서 `tools/rootless/ue2-device-check.sh`를 ue2 세션과 PRoot 세션에서 한 번씩 실행해 보고서를
    비교한다(ADB 없이 앱 터미널에서 실행). 기기 정보(SELinux 도메인, 상속 seccomp 필터 수, page 크기, 주소 폭, CPU
    기능), P0 목록의 시스템 호출·xattr·sticky·exec 매핑·`/proc/<pid>/fd`·BTI/PAC·SIGSYS 차단, 호출 비용, 세션 메모리,
@@ -306,9 +307,10 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 ## 9. 제품 연결 현황
 
 2026-12-01, M5 1단계. 기존 Environment의 동작은 바뀌지 않는다. 모든 빌드가 검토된 엔진을 포함하고,
-ue2는 Environment별 opt-in이며 P0 전까지는 실험실(설정 → 실험실 → ue2 엔진 사용, 기본 꺼짐)에서
-켠 사용자만 새 Environment에 고를 수 있다. 사용자용 문서는
-[RUNTIMES.md](RUNTIMES.md#userspace-engine-v2-opt-in)에 있다. 2026-12-02에 link store(I17)를 연결해,
+엔진은 Environment를 만들 때 한 번 기록한다. 2026-12-03부터 새 Environment의 기본 엔진은 기기
+page 크기로 정한다: 4 KiB page 기기는 ue2(PRoot는 "Userspace Linux (PRoot)"로 고름), 그 밖의 page
+크기는 지금처럼 PRoot이고 실험실(설정 → 실험실 → ue2 엔진 사용, 기본 꺼짐)을 켠 사용자만 ue2를 고른다.
+사용자용 문서는 [RUNTIMES.md](RUNTIMES.md#userspace-engine-v2)에 있다. 2026-12-02에 link store(I17)를 연결해,
 하드링크를 거부하는 저장소에서도 ue2 Environment를 `ue2-link-store-1` 형식으로 설치한다(아래 표의
 link store·host 판독·설치·수명주기 행).
 
@@ -316,8 +318,10 @@ link store·host 판독·설치·수명주기 행).
 | --- | --- | --- |
 | 빌드 | 저장소에 커밋한 검토된 payload(`android-runtime/src/main/rootless/ue2/ue2`, `ue2-runtime.json`)를 항상 `lib/arm64-v8a/libue2.so`로 넣는다. `rootlessEngineV2Payload`(절대 경로)는 다른 디렉터리로 바꿀 때만 쓴다. 어느 쪽이든 저장소에 고정한 SHA-256(`android-runtime/rootless-engine-v2.sha256`)과 ARM64 ET_DYN, `PT_INTERP` 없음, LOAD 16 KiB 정렬을 검사한다. `keepDebugSymbols`로 바이트를 보존하고 `.gitattributes`에서 binary로 지정한다 | `android-runtime/build.gradle`, `android-app/build.gradle`, `.gitattributes` |
 | BuildConfig | `ROOTLESS_ENGINE_V2`(항상 true), `ROOTLESS_ENGINE_V2_SHA256`. 빌드 기본 엔진 속성(`rootlessEngineV2Default`)과 `ROOTLESS_ENGINE_V2_DEFAULT`, `RootlessEngine.forNewEnvironment`는 제거했다 | 같은 곳 |
-| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 앱은 실험실의 "ue2 엔진 사용"(앱 설정 `labs-ue2-engine`, 기본 꺼짐)을 켜고 빌드에 엔진이 있을 때 새 Environment의 실행 방식에 "Userspace Linux (ue2)"를 "Userspace Linux" 바로 뒤에 보이고, 이를 고른 프로필 편집의 "새 실행환경"만 `ue2`로 기록한다. 실험실을 끄면 선택지가 사라지지만 이미 고른 저장 전 초안은 사용자가 바꿀 때까지 유지한다. 이전·PRoot 백업의 복원·legacy 저장소와 첫 실행의 기본 `env-Debian`/`env-Ubuntu`/`env-Arch`는 PRoot다. ue2 백업의 복원은 실험실 스위치와 관계없이 ue2다 | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `NewEnvironmentRuntime`, `LabsSettings`, `ProfileEditActivity` |
-| 표시 | ue2 Environment의 실행 방식은 실행환경 목록·상세, 프로필 편집, 새 세션 프로필 목록에서 "Userspace Linux (ue2)"로 표시한다 | `ui/RuntimeLabels.kt` |
+| 정책 | 새 Userspace Linux Environment의 기본 엔진은 `RootlessEnginePolicy.defaultEngine(pageSize, ue2Included)`: `sysconf(_SC_PAGESIZE)`가 정확히 4096이고 빌드에 ue2가 있으면 `ue2`, 아니면 PRoot(null). page 크기를 읽지 못하면(JVM 시험) PRoot. 기기 값은 `deviceDefaultEngine`으로 한 번 읽는다. 이미 있는 Environment에는 쓰지 않는다 | `rootless/RootlessEnginePolicy.kt` |
+| 선택 | `EnvironmentRuntimeMetadata.engine`(`"ue2"` 또는 없음). 값이 있을 때만 JSON에 쓴다. ROOTLESS만 가질 수 있고 모르는 값은 거부한다. 프로필 편집의 "새 실행환경"에서 "Userspace Linux"는 기기 기본 엔진으로 만든다. 4 KiB 기기는 "Userspace Linux (PRoot)"를 바로 뒤에 항상 보이고(PRoot로 기록), 실험실의 ue2 행과 행이 없는 실험실 카테고리(설정 홈·검색)를 숨긴다. 그 밖의 기기는 실험실의 "ue2 엔진 사용"(앱 설정 `labs-ue2-engine`, 기본 꺼짐)을 켜고 빌드에 엔진이 있을 때 "Userspace Linux (ue2)"를 바로 뒤에 보인다. 실험실을 끄면 선택지가 사라지지만 이미 고른 저장 전 초안은 사용자가 바꿀 때까지 유지한다. 초안은 기기 기본 엔진에서 시작하고 화면 재생성 뒤에도 유지한다. 이전·PRoot 백업의 복원, legacy 저장소, 기존 설치의 기본 `env-Debian`/`env-Ubuntu`/`env-Arch`는 PRoot다. ue2 백업의 복원은 실험실 스위치와 관계없이 ue2다 | `session/Environment.kt`, `rootless/RootlessEngine.kt`, `NewEnvironmentRuntime`, `LabsSettings`, `ProfileEditActivity`, `SettingsSearch`, `SettingsActivity`, `SettingsDetailActivity` |
+| 첫 실행 기본 | 내장 Debian/Ubuntu/Arch 프로필은 원래 legacy 저장소(배포판별 PRoot backend, ue2 불가)를 쓴다. `EnvironmentRegistry`는 내장 Userspace Linux 프로필을 가진 첫 manifest transaction에서 한 번 결정하고 `builtInRootlessEnvironmentsDecided`를 기록한다. 그때 Environment·프로필 override·저장소(디스크의 legacy 디렉터리 포함)·삭제 기록·legacy 이전·진행 중 복원이 하나도 없고 기기 기본이 ue2일 때만, 프로필마다 UUID 저장소의 ue2 Environment(`env-Debian` 등, 내부 저장소 접근 켬: legacy 기본값과 같음)를 만들고 연결만(`builtInEnvironments`: 프로필 id → runtime·Environment·저장소 id) 기록한다. 내장 프로필 자체는 저장하지 않아 셸 등 기본값은 계속 동적이다. 연결된 Environment 기록이 없으면 legacy 기본으로 돌아간다. 기존 설치는 바뀌지 않는다 | `session/EnvironmentRegistry.kt`, `session/StorageRegistry.kt` |
+| 표시 | 런타임 이름은 공통 매핑이 기기 기본 엔진과 비교해 정한다: 기본 엔진은 "Userspace Linux", 다른 엔진은 표시를 붙인다(4 KiB 기기의 PRoot는 "Userspace Linux (PRoot)", 그 밖의 기기의 ue2는 "Userspace Linux (ue2)"). 실행환경 목록·상세, 프로필 편집, 새 세션 프로필 목록에 쓴다 | `ui/RuntimeLabels.kt` |
 | 엔진 모델 | `RootlessEngine { Proot(proot, loader), Ue2(executable) }`를 backend·설치 명령·세션 controller·launch spec에 전달한다. ue2가 없는 빌드의 ue2 Environment는 설치 불가·설정 필요로 보고하며 PRoot로 대체하지 않는다. legacy backend는 engine이 없는 Environment만 받는다 | `RootlessDebianBackend`, `RootlessEnvironmentSetup`, `RootlessSessionController`, `VmRuntimeService` |
 | launch | 공통 계획(bind 순서, 게스트 cwd, `env -i` 꼬리)을 엔진별로 렌더링한다. PRoot 출력은 바이트 단위로 같다. ue2: `--rootfs`, `--bind`/`--share`(공유 폴더·`/sdcard`), `--cwd`, `--supervise`, `--`. 유지보수 명령은 index 1의 `--kill-on-exit`. PRoot 가속·NSS cache·`nscd`·`PROOT_*` 없음 | `buildRootlessLaunchSpec`, `ue2BindOptions` |
 | link store | 저장 형식 `ue2-link-store-1`(`LaunchFormat.UE2_LINK_STORE`)의 Environment는 모든 ue2 실행(설치 단계·세션)에 `--link-store <environment root>/ue2-links`를 준다. 저장소는 0700, rootfs의 형제이며 어떤 bind에도 들어가지 않는다. `native-hardlinks-1`은 저장소 없이 실행한다. PRoot는 이 형식을 거부하고 이 값을 모르는 구 앱은 알 수 없는 표지로 거부한다. 디버그 빌드에서만 시스템 속성 `debug.term.ue2.emulate_links=1`이면 새 ue2 Environment를 이 형식으로 설치하고 저장소에 `.emulate-links`를 남겨 모든 실행에 `--emulate-links`를 더한다(에뮬레이터 시험용, 릴리스 빌드는 읽지 않음) | `RootlessStorageFormat`, `Ue2LinkStore`, `buildRootlessLaunchSpec` |
@@ -339,8 +343,8 @@ python3 tools/rootless/prepare-engine-v2.py --verify-apk android-app/build/outpu
     --description android-runtime/src/main/rootless/ue2/ue2-runtime.json
 ```
 
-다른 payload로 시험할 때만 `-ProotlessEngineV2Payload=/abs/dir`를 준다. 엔진이 APK에 들어가도 새
-Environment는 실험실에서 고른 경우가 아니면 PRoot로 만든다.
+다른 payload로 시험할 때만 `-ProotlessEngineV2Payload=/abs/dir`를 준다. 새 Environment의 기본 엔진은
+빌드가 아니라 기기 page 크기로 정한다(위 정책 행).
 
 검증(1단계 당시, 속성으로 넣던 시기): `:android-runtime:testDebugUnitTest`를 속성 없이·있게 각각 통과했다(`RootlessUe2LaunchSpecTest`,
 `EnvironmentEngineTest`, ue2 설치 명령, 허용 목록, 진단 JSON 포함). `:android-app:assembleDebug`도
@@ -477,8 +481,29 @@ PRoot도 복원 실패)를 고쳤다.
 4 KiB와 16 KiB 모두 프로세스 약 30–35개다(가속 PRoot의 실행환경별 NSS 캐시는 제외). 실제 16 KiB 커널은 매핑 배치가 달라
 값은 추정이며, 동작 여부는 이 방법으로 확인할 수 없다.
 
+**4 KiB 기본 전환 검증(redroid 앱, 2026-12-03).** 앱 데이터를 지운 새 설치(page 4096)에서 첫 실행의 기본 `env-Debian`·
+`env-Ubuntu`·`env-Arch`가 UUID 저장소의 ue2 Environment로 만들어졌고, 새 세션 목록에는 표시 없는 "Userspace Linux"로
+보였다. 설정 홈에 실험실이 없었고, 런타임 선택지는 Android Native·Userspace Linux·Userspace Linux (PRoot)였다. 기본
+Debian 프로필을 설치(앱 기록 79.1 s)하자 세션이 `libue2.so`로 실행됐다.
+
 **기본 엔진 결정(2026-12-02, 사용자).** 실기기 결과를 보고 ue2는 실험실 옵션으로 유지한다. 기본 전환 전에 ue2 실행환경의
 백업·복원(소유권 기록과 링크 저장소 포함)과 다른 기기(특히 16 KiB page 기기)에서의 같은 점검을 마친다.
+
+**기본 엔진 결정(2026-12-03, 사용자): 4 KiB page 기기에서 ue2 기본.**
+
+- 문제와 상태: 4 KiB page 실기기에서 ue2가 설치·경로 호출·fork+exec가 더 빠르고 호환성 항목이 더 많았으며, 세션 메모리는
+  같거나 적었다(§9.2). 백업·복원 왕복도 확인했다. 16 KiB page 기기는 메모리 추정만 있고 실기기 동작은 확인하지 않았다.
+- 결정: 새 Userspace Linux Environment의 기본 엔진은 4 KiB page 기기에서 ue2, 그 밖의 page 크기에서 PRoot다. 4 KiB
+  기기의 새 설치는 내장 Debian/Ubuntu/Arch 프로필도 ue2 Environment로 시작한다. PRoot는 4 KiB 기기에서도
+  "Userspace Linux (PRoot)"로 계속 고를 수 있고, 16 KiB 기기는 실험실에서 ue2를 고른다.
+- 대안: (1) 모든 기기 ue2 기본: 16 KiB 실기기 미확인이라 보류. (2) 실험실 유지: 측정된 이점을 기본 사용자에게 주지 못한다.
+  (3) 기존 기본 Environment 전환: 설치된 rootfs·홈을 옮기거나 다시 설치해야 하고 엔진 불변 원칙과 어긋나 하지 않는다.
+  (4) 첫 실행 기본 Environment를 legacy 저장소에 ue2로 기록: legacy 경로는 배포판별 PRoot backend·legacy 작업공간·이전
+  로직이 가정하는 곳이라 대신 사용자가 만든 Environment와 같은 UUID 저장소에 만들고 내장 프로필에 연결만 한다.
+- 제한: 결정은 한 번이고 이미 있는 설치(기존 기본 Environment 포함)는 PRoot 그대로다. legacy 호환 진입점(`createSession`
+  runtime 직접 요청)은 여전히 legacy 저장소를 쓴다. 16 KiB page 실기기 확인은 남았다.
+- 호환성: 구 앱은 `builtInEnvironments`를 몰라 내장 프로필을 legacy 저장소로 보고 새 legacy Environment를 만든다. ue2
+  Environment는 그대로 남지만 `native-hardlinks-1` 형식이면 구 앱이 PRoot로 열 수 있다(아래 구 앱 downgrade).
 
 - 1차 실행 메모리는 세션만 보면 ue2가 1–2% 많았다. 가속 PRoot는 실행환경마다 세션 밖에 NSS 캐시(PRoot 프로세스와 `nscd`)를
   띄우며, redroid 앱 세션에서 2개 프로세스 2,594 kB였다. 점검 스크립트는 이제 같은 rootfs를 쓰는 세션 밖 엔진 프로세스와

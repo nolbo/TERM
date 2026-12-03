@@ -73,7 +73,8 @@ internal data class EnvironmentItem(val environment: Environment, val bytes: Lon
 }
 
 @Composable private fun environmentRuntimeTitle(environment: Environment): String =
-    stringResource(dev.terminal.app.ui.environmentRuntimeTitleResource(environment.runtime, environment.runtimeMetadata.engine))
+    stringResource(dev.terminal.app.ui.environmentRuntimeTitleResource(environment.runtime, environment.runtimeMetadata.engine,
+        dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine))
 
 @Composable internal fun environmentDescription(environment: Environment): String {
     val runtime = environmentRuntimeTitle(environment)
