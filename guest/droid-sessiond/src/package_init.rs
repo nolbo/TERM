@@ -1,7 +1,7 @@
 //! A host-CID-only endpoint for one fixed, bounded guest package initialization.
 use crate::protocol::{encode_error, ErrorCode, Frame, FrameKind, Service};
 use crate::vsock::{VsockConnection, VsockError, VsockListener};
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -11,6 +11,8 @@ pub const PORT: u32 = 40_503;
 const INITIALIZE: u8 = 0x40;
 const MAINTAIN: u8 = 0x41;
 const HEALTH: u8 = 0x42;
+/// Log tail carried in a failure; the whole message must stay under encode_error's 4096-byte limit.
+const DETAIL_BYTES: usize = 1800;
 
 pub fn serve() -> Result<(), VsockError> {
     let listener = VsockListener::bind(PORT)?;
@@ -63,8 +65,7 @@ fn initialize(connection: &mut VsockConnection) -> Result<(), VsockError> {
             let response = match (status.success(), timestamp) {
                 (true, Some(timestamp)) => reply(&request, FrameKind::Response, timestamp.to_be_bytes().to_vec()),
                 _ => {
-                    let log = std::fs::read_to_string("/var/log/term-maintenance.log").unwrap_or_default();
-                    let detail: String = log.chars().rev().take(1800).collect::<String>().chars().rev().collect();
+                    let detail = log_tail(std::path::Path::new("/var/log/term-maintenance.log"), DETAIL_BYTES);
                     reply(&request, FrameKind::Error, encode_error(ErrorCode::GuestError,
                         &format!("Guest maintenance failed; original environment retained. {detail}"))?)
                 },
@@ -79,6 +80,23 @@ fn initialize(connection: &mut VsockConnection) -> Result<(), VsockError> {
         connection.write_frame(&reply(&request, FrameKind::Stream, request.payload.clone()))?;
         thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// Reads only the end of a possibly large, possibly non-UTF-8 log and returns
+/// at most `max_bytes` of UTF-8, cut at a character boundary.
+fn log_tail(path: &std::path::Path, max_bytes: usize) -> String {
+    let Ok(mut file) = std::fs::File::open(path) else { return String::new() };
+    let length = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+    let _ = file.seek(SeekFrom::Start(length.saturating_sub(max_bytes as u64)));
+    let mut bytes = Vec::with_capacity(max_bytes);
+    if file.take(max_bytes as u64).read_to_end(&mut bytes).is_err() { return String::new(); }
+    tail_at_char_boundary(&String::from_utf8_lossy(&bytes), max_bytes).to_owned()
+}
+
+fn tail_at_char_boundary(text: &str, max_bytes: usize) -> &str {
+    let mut start = text.len().saturating_sub(max_bytes);
+    while !text.is_char_boundary(start) { start += 1; }
+    &text[start..]
 }
 
 fn valid_request(frame: &Frame) -> bool {
@@ -111,6 +129,24 @@ impl Drop for Task {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failure_detail_is_a_bounded_utf8_tail() {
+        let path = std::env::temp_dir().join(format!("term-maintenance-log-{}", std::process::id()));
+        let mut content = vec![0xff, 0xfe];
+        content.extend_from_slice("가".repeat(5000).as_bytes());
+        content.extend_from_slice(b"end");
+        std::fs::write(&path, &content).unwrap();
+        let detail = log_tail(&path, DETAIL_BYTES);
+        assert!(detail.len() <= DETAIL_BYTES && detail.ends_with("가end"));
+        let message = format!("Guest maintenance failed; original environment retained. {detail}");
+        assert!(encode_error(ErrorCode::GuestError, &message).is_ok());
+        std::fs::write(&path, [b'a', 0xff, b'b']).unwrap();
+        assert_eq!(log_tail(&path, DETAIL_BYTES), "a\u{fffd}b");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(log_tail(&path, DETAIL_BYTES), "");
+        assert_eq!(tail_at_char_boundary("가나", 4), "나");
+    }
+
     #[test]
     fn accepts_only_the_fixed_maintenance_request() {
         let mut frame = Frame { service: Service::Lifecycle, kind: FrameKind::Request,

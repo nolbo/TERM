@@ -1,9 +1,10 @@
-FROM rust:1.89.0-bookworm AS guest
+# Base images are pinned by digest; bump the tag and digest together.
+FROM rust:1.89.0-bookworm@sha256:948f9b08a66e7fe01b03a98ef1c7568292e07ec2e4fe90d88c07bb14563c84ff AS guest
 WORKDIR /src
 COPY guest /src/guest
 RUN set -eu; mkdir /binaries && \
     for package in droid-sessiond droid-agent droid-port-agent droid-cli; do \
-      cargo build --release --manifest-path guest/$package/Cargo.toml || exit 1; \
+      cargo build --release --locked --manifest-path guest/$package/Cargo.toml || exit 1; \
     done && \
     cp guest/droid-sessiond/target/release/droid-sessiond \
        guest/droid-agent/target/release/droid-agent \
@@ -13,7 +14,7 @@ RUN set -eu; mkdir /binaries && \
        guest/droid-port-agent/droid-port-agent.service guest/droid-sessiond/droid-apt-init.service \
        guest/droid-agent/droid-file-transfer.service guest/termux-api-compat/termux-* /binaries/
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG AVF_DISTRIBUTION=debian
 ENV AVF_DISTRIBUTION=$AVF_DISTRIBUTION
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

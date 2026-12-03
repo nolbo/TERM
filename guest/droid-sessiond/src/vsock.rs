@@ -155,10 +155,8 @@ impl VsockConnection {
                 if length > MAX_PAYLOAD_BYTES { return Err(VsockError::InvalidFrameLength); }
                 HEADER_SIZE + length
             };
+            // `needed` already includes the validated payload length once a header is buffered.
             if self.incoming.len() == needed && needed >= HEADER_SIZE {
-                let length = u32::from_be_bytes(self.incoming[20..24].try_into().unwrap()) as usize;
-                if length > MAX_PAYLOAD_BYTES { return Err(VsockError::InvalidFrameLength); }
-                if needed == HEADER_SIZE && length != 0 { continue; }
                 let result = Frame::decode(&self.incoming).map_err(VsockError::from);
                 self.incoming.clear();
                 if self.incoming.capacity() > 64 * 1024 { self.incoming = Vec::new(); }

@@ -21,6 +21,12 @@ spec.loader.exec_module(factory)
 
 
 class ImageFactoryTests(unittest.TestCase):
+    def test_upstream_archive_is_pinned_in_repository(self):
+        # The upstream URL is mutable; the reviewed bytes must be pinned, not optional.
+        self.assertRegex(factory.SOURCE_SHA256, r"^[0-9a-f]{64}$")
+        self.assertGreater(factory.SOURCE_BYTES, 0)
+        self.assertTrue(factory.SOURCE_URL.startswith("https://dl.google.com/"))
+
     def archive(self, directory, members):
         path = directory / "source.tar.gz"
         with tarfile.open(path, "w:gz") as archive:

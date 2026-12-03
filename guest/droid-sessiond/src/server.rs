@@ -10,6 +10,9 @@ use crate::session_protocol::SessionRequest;
 use crate::session_response::{SessionDescriptor, SessionResponse};
 use crate::vsock::{VsockConnection, VsockError, VsockListener};
 
+/// Most PTY output read from one session in one event-loop turn.
+const PTY_READ_BURST_BYTES: usize = 64 * 1024;
+
 pub struct SessionServer {
     client: Option<Client>,
     output: crate::output_buffer::OutputBuffer,
@@ -45,7 +48,8 @@ impl SessionServer {
     }
 
     fn turn(&mut self, listener: Option<&VsockListener>, timeout: i32) -> Result<(), VsockError> {
-        self.service_client();
+        // Flush and drain only; socket reads wait for POLLIN below.
+        self.service_client_turn(true, false);
         self.drain_local_input();
         let mut poll = std::mem::take(&mut self.poll);
         let result = (|| {
@@ -110,7 +114,7 @@ impl SessionServer {
                 // POLLIN was omitted only when parser work was already queued.
                 // Reuse that snapshot bit instead of rescanning every idle parser.
                 let buffered = poll.fds[pty_index].events & nix::libc::POLLIN == 0;
-                if buffered { self.service_client_turn(false); }
+                if buffered { self.service_client_turn(false, true); }
                 let exited = poll.readable(pty_index + 1) && self.sessions.exit_fd(id) == Some(poll.fds[pty_index + 1].fd);
                 if exited { self.finish_child(id); }
                 if buffered || exited || poll.readable(pty_index) {
@@ -128,15 +132,16 @@ impl SessionServer {
         result
     }
 
-    fn service_client(&mut self) { self.service_client_turn(true); }
+    fn service_client(&mut self) { self.service_client_turn(true, true); }
 
     // Between media steps only receive control and flush framed replies. Global
     // input/tail drains run once per normal service turn, not once per session.
-    fn service_client_turn(&mut self, drain_queues: bool) {
+    // `receive` is false when the socket was not reported readable.
+    fn service_client_turn(&mut self, drain_queues: bool, receive: bool) {
         let Some(mut client) = self.client.take() else { return; };
         let result = (|| -> Result<(), VsockError> {
             client.connection.flush_output()?;
-            if client.connection.has_capacity() {
+            if receive && client.connection.has_capacity() {
                 if let Some(frame) = client.connection.read_frame_ready()? {
                     let request = Self::decode_request(&frame);
                     match request {
@@ -341,10 +346,8 @@ impl SessionServer {
                 self.sessions.resize(&session_id, rows, cols).map_err(DispatchError::from_pty)?;
                 Ok(SessionResponse::Resized(self.descriptor(&session_id)?))
             }
-            SessionRequest::Write { session_id, bytes } => {
-                let accepted = self.sessions.write_input(&session_id, &bytes).map_err(DispatchError::from_pty)?;
-                Ok(SessionResponse::Written { session_id, accepted_bytes: accepted as i32 })
-            }
+            // WRITE is intercepted by service_client_turn and queued for drain_input.
+            SessionRequest::Write { .. } => Err(DispatchError::invalid("WRITE is not dispatched")),
             SessionRequest::Terminate { session_id, signal } => {
                 let signal = nix::sys::signal::Signal::try_from(signal)
                     .map_err(|_| DispatchError::invalid("invalid POSIX signal"))?;
@@ -401,21 +404,34 @@ impl SessionServer {
             self.write_graphics_output(id, output);
             return Ok(true);
         }
-        let mut buffer = [0_u8; 8192];
         if let Some(bytes) = self.staged_output.remove(id) {
             self.process_output(id, &bytes);
             return Ok(true);
         }
-        match self.sessions.read_output(id, &mut buffer) {
-            Ok(size) if size > 0 => { self.process_output(id, &buffer[..size]); Ok(true) }
-            Ok(_) | Err(PtyError::Nix(nix::errno::Errno::EIO)) => {
-                self.finish_graphics(id);
-                self.sessions.mark_output_eof(id);
-                Ok(false)
+        // Drain a bounded burst per turn: fewer poll round trips for bulk output,
+        // while other sessions and the client still get a turn after each burst.
+        let mut buffer = [0_u8; 8192];
+        let mut total = 0;
+        while total < PTY_READ_BURST_BYTES {
+            match self.sessions.read_output(id, &mut buffer) {
+                Ok(size) if size > 0 => {
+                    self.process_output(id, &buffer[..size]);
+                    total += size;
+                    // Parser work was staged; it is resumed cooperatively next turn.
+                    if self.has_buffered_output(id) { break; }
+                }
+                // EOF, errors and EAGAIN after data are observed again on the next turn.
+                _ if total > 0 => break,
+                Ok(_) | Err(PtyError::Nix(nix::errno::Errno::EIO)) => {
+                    self.finish_graphics(id);
+                    self.sessions.mark_output_eof(id);
+                    return Ok(false);
+                }
+                Err(PtyError::Nix(nix::errno::Errno::EAGAIN | nix::errno::Errno::EINTR)) => return Ok(false),
+                Err(_) => return Err(std::io::Error::other("unable to read PTY output").into()),
             }
-            Err(PtyError::Nix(nix::errno::Errno::EAGAIN | nix::errno::Errno::EINTR)) => Ok(false),
-            Err(_) => Err(std::io::Error::other("unable to read PTY output").into()),
         }
+        Ok(true)
     }
 
     fn finish_graphics(&mut self, id: &str) {

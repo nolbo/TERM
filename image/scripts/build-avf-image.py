@@ -17,11 +17,16 @@ import tempfile
 import urllib.request
 from urllib.parse import urlparse
 
-SOURCE_URL = "https://dl.google.com/android/ferrochrome/latest/aarch64/images.tar.gz"
+REPO = Path(__file__).resolve().parents[2]
+# Google publishes only a mutable "latest" URL. The reviewed bytes are pinned
+# in-repo; an upstream change fails the build until a new pin is reviewed.
+UPSTREAM = json.loads((REPO / "image/upstream/ferrochrome.json").read_text())
+SOURCE_URL = UPSTREAM["uri"]
+SOURCE_SHA256 = UPSTREAM["sha256"]
+SOURCE_BYTES = UPSTREAM["bytes"]
 ARTIFACTS = {"kernel": "vmlinuz", "initrd": "initrd.img", "system": "system.img",
              "home": "home.img", "config": "config.img"}
 MAX_BYTES = 32 * 1024 ** 3
-REPO = Path(__file__).resolve().parents[2]
 KERNEL = runpy.run_path(str(Path(__file__).with_name("avf_kernel.py")))
 
 
@@ -136,7 +141,7 @@ def main():
     parser.add_argument("--release-id", required=True)
     parser.add_argument("--base-uri", required=True, type=validate_base_uri)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--source-sha256", help="Optional reviewed upstream checksum; always recorded in provenance")
+    parser.add_argument("--source-sha256", help="Optional; must equal the reviewed pin in image/upstream/ferrochrome.json")
     parser.add_argument("--kernel-bundle", type=Path, required=True,
                         help="Verified build-avf-kernel.py output; required for every new distribution image")
     args = parser.parse_args()
@@ -144,6 +149,8 @@ def main():
         parser.error("invalid release ID")
     if args.source_sha256 and not re.fullmatch(r"[0-9a-f]{64}", args.source_sha256):
         parser.error("invalid source SHA-256")
+    if args.source_sha256 and args.source_sha256 != SOURCE_SHA256:
+        parser.error("--source-sha256 differs from the reviewed pin in image/upstream/ferrochrome.json")
     kernel_build = KERNEL["validate_bundle"](args.kernel_bundle)
     output = args.output.resolve()
     if output.exists():
@@ -171,12 +178,13 @@ def main():
             total = 0
             while chunk := source.read(1024 * 1024):
                 total += len(chunk)
-                if total > 2 * 1024 ** 3:
-                    raise ValueError("Google archive exceeds 2 GiB download limit")
+                if total > SOURCE_BYTES:
+                    raise ValueError("Google archive exceeds the reviewed pinned size")
                 target.write(chunk)
         source_sha = sha256(archive)
-        if args.source_sha256 and source_sha != args.source_sha256:
-            raise ValueError("Google source archive checksum mismatch")
+        if total != SOURCE_BYTES or source_sha != SOURCE_SHA256:
+            raise ValueError("Google source archive differs from the reviewed pin in image/upstream/ferrochrome.json "
+                             f"(got {total} bytes, sha256 {source_sha})")
         inputs, release = work / "input", work / "release"
         inputs.mkdir()
         release.mkdir()

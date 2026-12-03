@@ -3,10 +3,10 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::mem::size_of;
+use std::mem::{size_of, size_of_val};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 mod file_transfer;
@@ -16,6 +16,11 @@ const SOCKET: &str = "/run/droid/droid-agent.sock";
 const MAX: usize = 1_048_576;
 const HOST_CID: u32 = 2;
 const MAGIC: u32 = 0x4450_5459;
+/// Largest local CLI command accepted; arguments are u16-length-prefixed, so
+/// a notify with two maximal fields is the biggest legitimate request.
+const MAX_COMMAND: u64 = 2 * (u16::MAX as u64) + 64;
+const CLI_TIMEOUT: Duration = Duration::from_secs(5);
+const HOST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[repr(C)]
 struct SockaddrVm { family: nix::libc::sa_family_t, reserved: u16, port: u32, cid: u32, zero: [u8; 4] }
@@ -38,9 +43,33 @@ fn main() -> io::Result<()> {
 fn accept_host_connections(host: Arc<Mutex<Option<File>>>) {
     loop {
         match bind_vsock(PORT).and_then(|listener| accept_host(&listener)) {
-            Ok(connection) => *host.lock().expect("host lock") = Some(connection),
+            Ok(connection) => {
+                set_socket_timeouts(&connection, HOST_TIMEOUT);
+                *lock_host(&host) = Some(connection);
+            }
             Err(_) => thread::sleep(Duration::from_secs(2)),
         }
+    }
+}
+
+/// A panic while the lock is held must not wedge the bridge forever; the
+/// connection is in an unknown framing state, so it is dropped on recovery.
+fn lock_host(host: &Mutex<Option<File>>) -> MutexGuard<'_, Option<File>> {
+    match host.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            *guard = None;
+            host.clear_poison();
+            guard
+        }
+    }
+}
+
+fn set_socket_timeouts(socket: &impl AsRawFd, timeout: Duration) {
+    let value = nix::libc::timeval { tv_sec: timeout.as_secs() as _, tv_usec: 0 };
+    for option in [nix::libc::SO_RCVTIMEO, nix::libc::SO_SNDTIMEO] {
+        unsafe { nix::libc::setsockopt(socket.as_raw_fd(), nix::libc::SOL_SOCKET, option, &value as *const _ as _, size_of_val(&value) as _); }
     }
 }
 
@@ -65,10 +94,14 @@ fn accept_host(listener: &OwnedFd) -> io::Result<File> {
 }
 
 fn handle_cli(mut client: UnixStream, host: &Arc<Mutex<Option<File>>>) {
+    // The accept loop is single-threaded: a stalled or oversized client must not block it.
+    let _ = client.set_read_timeout(Some(CLI_TIMEOUT));
+    let _ = client.set_write_timeout(Some(CLI_TIMEOUT));
     let mut command = Vec::new();
-    if client.read_to_end(&mut command).is_err() { return; }
+    if (&mut client).take(MAX_COMMAND + 1).read_to_end(&mut command).is_err() { return; }
+    if command.len() as u64 > MAX_COMMAND { let _ = client.write_all(b"ERR\0command too large"); return; }
     let payload = match command_to_payload(&command) { Ok(value) => value, Err(message) => { let _ = client.write_all(format!("ERR\0{message}").as_bytes()); return; } };
-    let mut guard = host.lock().expect("host lock");
+    let mut guard = lock_host(host);
     let Some(connection) = guard.as_mut() else { let _ = client.write_all(b"ERR\0Android bridge is disconnected"); return; };
     let _ = send_lifecycle(connection, 1); // WORK_ACTIVE
     let result = send_bridge_request(connection, payload);
@@ -103,5 +136,43 @@ fn send_bridge_request(stream: &mut File, payload: Vec<u8>) -> Result<Vec<u8>, S
     let size = u32::from_be_bytes(header[20..24].try_into().unwrap()) as usize; if size > MAX { return Err("oversized host response".into()); } let mut payload = vec![0; size]; stream.read_exact(&mut payload).map_err(|e| e.to_string())?;
     if header[7] == 5 { return Err(String::from_utf8_lossy(&payload).into_owned()); }
     if header[7] != 2 { return Err("unexpected host frame".into()); }
-    Ok(match payload.first() { Some(0x80) => { let len = u16::from_be_bytes([payload[1], payload[2]]) as usize; [b"OK\0".as_slice(), &payload[3..3 + len]].concat() }, Some(0x81) => b"OK\0".to_vec(), _ => return Err("invalid bridge response".into()) })
+    decode_bridge_response(&payload)
+}
+
+fn decode_bridge_response(payload: &[u8]) -> Result<Vec<u8>, String> {
+    match payload.first() {
+        Some(0x80) => {
+            let length = payload.get(1..3).ok_or("truncated bridge response")?;
+            let length = u16::from_be_bytes([length[0], length[1]]) as usize;
+            let value = payload.get(3..3 + length).ok_or("truncated bridge response")?;
+            Ok([b"OK\0".as_slice(), value].concat())
+        }
+        Some(0x81) => Ok(b"OK\0".to_vec()),
+        _ => Err("invalid bridge response".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_response_rejects_truncated_payloads() {
+        assert!(decode_bridge_response(&[0x80]).is_err());
+        assert!(decode_bridge_response(&[0x80, 0]).is_err());
+        assert!(decode_bridge_response(&[0x80, 0, 4, b'a']).is_err());
+        assert!(decode_bridge_response(&[]).is_err());
+        assert_eq!(decode_bridge_response(&[0x80, 0, 2, b'h', b'i', b'x']).unwrap(), b"OK\0hi");
+        assert_eq!(decode_bridge_response(&[0x81]).unwrap(), b"OK\0");
+    }
+
+    #[test]
+    fn poisoned_host_lock_recovers_and_drops_connection() {
+        let host = Arc::new(Mutex::new(Some(File::open("/dev/null").unwrap())));
+        let poison = host.clone();
+        let _ = thread::spawn(move || { let _guard = poison.lock().unwrap(); panic!("poison"); }).join();
+        assert!(host.is_poisoned());
+        assert!(lock_host(&host).is_none());
+        assert!(!host.is_poisoned());
+    }
 }

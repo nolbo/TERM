@@ -117,7 +117,8 @@ class AdbTest(unittest.TestCase):
                 try:
                     state = Path(f"/proc/{child}/stat").read_text().split(")", 1)[1].split()[0]
                     return state != "Z"
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
+                    # The process can be reaped between open() and read().
                     return False
             deadline = time.monotonic() + 3
             while alive() and time.monotonic() < deadline: time.sleep(0.01)

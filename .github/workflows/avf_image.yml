@@ -29,7 +29,7 @@ on:
         type: boolean
         default: false
       source_sha256:
-        description: Optional reviewed SHA-256 of Google's upstream archive
+        description: Optional; must equal the pin in image/upstream/ferrochrome.json
         required: false
       reuse_candidate:
         description: Reuse the exact verified assets in this release ID's unpublished draft
@@ -60,14 +60,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Restore the exact verified kernel recipe
         id: kernel-cache
         if: ${{ !inputs.rebuild_kernel }}
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: image/build/kernel-bundle
-          key: ${{ runner.os }}-${{ runner.arch }}-avf-kernel-dev-v1-${{ hashFiles('image/kernel/**', 'image/scripts/build-avf-kernel.py', 'image/scripts/avf_kernel.py', '.github/workflows/avf_image.yml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-avf-kernel-dev-v1-${{ hashFiles('image/kernel/**', 'image/scripts/build-avf-kernel.py', 'image/scripts/avf_kernel.py') }}
       - name: Sync official Android kernel sources and pinned common commit
         if: steps.kernel-cache.outputs.cache-hit != 'true'
         run: |
@@ -91,11 +93,11 @@ jobs:
       - name: Cache the verified kernel bundle
         if: ${{ !inputs.rebuild_kernel && steps.kernel-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: image/build/kernel-bundle
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: avf-container-kernel-${{ github.sha }}
           compression-level: 0
@@ -116,11 +118,12 @@ jobs:
       manifest_sha256: ${{ steps.metadata.outputs.manifest_sha256 }}
       source_commit: ${{ steps.metadata.outputs.source_commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: ${{ !inputs.reuse_candidate && !inputs.kernel_run_id }}
         with:
           name: avf-container-kernel-${{ github.sha }}
@@ -132,7 +135,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AVF_KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
         run: python3 image/scripts/reuse-avf-kernel.py "$AVF_KERNEL_RUN_ID"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: ${{ !inputs.reuse_candidate && inputs.kernel_run_id }}
         with:
           name: ${{ steps.kernel-source.outputs.artifact }}
@@ -179,7 +182,7 @@ jobs:
           AVF_SOURCE_SHA256: ${{ inputs.source_sha256 }}
         run: |
           sudo modprobe vhost_vsock
-          python3 -m unittest discover -s tests/image -p 'test_*.py'
+          # tests/image runs in android.yml for every dev push and pull request.
           avf_arguments=(--kernel-bundle image/build/kernel-bundle)
           if [ -n "$AVF_SOURCE_SHA256" ]; then
             avf_arguments+=(--source-sha256 "$AVF_SOURCE_SHA256")
@@ -228,7 +231,7 @@ jobs:
             --title "AVF Linux $AVF_RELEASE_ID" --notes-file "docs/release-notes/$AVF_RELEASE_ID.md" \
             image/build/approved/*.gz image/build/approved/*.properties \
             image/build/approved/provenance.json image/build/approved/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
         with:
           name: avf-${{ env.AVF_DISTRIBUTION }}-${{ steps.metadata.outputs.release_id }}
@@ -239,7 +242,7 @@ jobs:
             image/build/approved/*.properties
             image/build/approved/provenance.json
             image/build/approved/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
         with:
           name: avf-catalog-${{ steps.metadata.outputs.release_id }}
@@ -266,11 +269,12 @@ jobs:
       TERMINAL_UPDATE_REVISION: ${{ github.sha }}
       AVF_IMAGE_SOURCE_COMMIT: ${{ needs.image.outputs.source_commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
         with:
           name: avf-catalog-${{ needs.image.outputs.release_id }}
@@ -308,22 +312,22 @@ jobs:
         run: |
           sed -i '/^android.aapt2FromMavenOverride=/d' gradle.properties
           echo "TERMINAL_NDK_VERSION=$(sed -n 's/^ndkVersion=//p' gradle.properties)" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           cache-read-only: ${{ (github.event_name != 'push' && github.event_name != 'workflow_dispatch') || github.ref != 'refs/heads/dev' }}
       - name: Restore pinned Native CLI build
         id: native-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: android-runtime/build/native-cli
           key: ${{ runner.os }}-${{ runner.arch }}-native-cli-v1-rust-1.89.0-ndk-${{ env.TERMINAL_NDK_VERSION }}-${{ hashFiles('tools/native-cli/**', 'tools/iphone/android-clang.sh') }}
       - name: Restore Rust dependencies and compilation cache
         id: rust-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -349,19 +353,21 @@ jobs:
             :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest --build-cache --console=plain
           python3 tools/avf/verify-driver-apk.py android-app/build/outputs/apk/debug/android-app-debug.apk
           python3 tools/rootless/prepare-release-runtime.py --verify-apk android-app/build/outputs/apk/debug/android-app-debug.apk
+          python3 tools/rootless/prepare-engine-v2.py --verify-apk android-app/build/outputs/apk/debug/android-app-debug.apk \
+            --description android-runtime/src/main/rootless/ue2/ue2-runtime.json
           python3 image/scripts/verify-avf-release.py --directory image/build/approved --metadata-only \
             --expected-commit "$AVF_IMAGE_SOURCE_COMMIT" --expected-manifest-sha "$AVF_MANIFEST_SHA256" \
             --apk android-app/build/outputs/apk/debug/android-app-debug.apk \
             --apk-catalog image/build/approved/catalog-merged.properties --require-container-kernel
       - name: Save verified Native CLI build
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev' && steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: android-runtime/build/native-cli
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Save trusted Rust compilation cache
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev' && steps.rust-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -369,7 +375,7 @@ jobs:
             android-runtime/build/iphone-tools/target
             android-runtime/build/device-safety-connector/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         continue-on-error: true
         with:
           name: avf-debug-${{ needs.image.outputs.release_id }}
@@ -392,10 +398,11 @@ jobs:
     env:
       AVF_IMAGE_SOURCE_COMMIT: ${{ needs.image.outputs.source_commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Download the verified factory assets from the unpublished release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -428,7 +435,7 @@ jobs:
           python3 image/scripts/verify-avf-release.py --directory image/build/approved --metadata-only \
             --expected-commit "$AVF_IMAGE_SOURCE_COMMIT" --expected-manifest-sha "$AVF_MANIFEST_SHA256" \
             --approve image/catalog-approved.properties --require-container-kernel
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         continue-on-error: true
         with:
           name: avf-approved-default-${{ needs.image.outputs.release_id }}

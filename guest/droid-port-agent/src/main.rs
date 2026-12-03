@@ -5,15 +5,19 @@ use std::io::{self, Read, Write};
 use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use std::sync::{Arc, atomic::{AtomicU64, AtomicUsize, Ordering}};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const REPORT_PORT: u32 = 40_502;
 const PROXY_PORT: u32 = 40_504;
 const MAGIC: u32 = 0x4450_5459;
 const MAX_ENDPOINTS: usize = 128;
 const MAX_CONNECTIONS: usize = 64;
+/// A proxied stream is closed only when neither direction moved data for this long.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Per-read wake-up used to re-check the shared idle clock.
+const IDLE_POLL: Duration = Duration::from_secs(15);
 #[repr(C)]
 struct SockaddrVm { family: nix::libc::sa_family_t, reserved: u16, port: u32, cid: u32, zero: [u8; 4] }
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -141,12 +145,46 @@ fn send(host: &mut File, payload: &[u8]) -> io::Result<()> {
     host.write_all(&frame)?; host.flush()
 }
 fn socket_timeout(file: &File, seconds: i64) -> io::Result<()> {
+    set_socket_option_timeout(file, nix::libc::SO_RCVTIMEO, seconds)?;
+    set_socket_option_timeout(file, nix::libc::SO_SNDTIMEO, seconds)
+}
+fn set_socket_option_timeout(file: &File, option: nix::libc::c_int, seconds: i64) -> io::Result<()> {
     let value = nix::libc::timeval { tv_sec: seconds, tv_usec: 0 };
-    for option in [nix::libc::SO_RCVTIMEO, nix::libc::SO_SNDTIMEO] {
-        if unsafe { nix::libc::setsockopt(file.as_raw_fd(), nix::libc::SOL_SOCKET, option,
-            &value as *const _ as *const _, size_of::<nix::libc::timeval>() as _) } < 0 { return Err(io::Error::last_os_error()); }
-    }
+    if unsafe { nix::libc::setsockopt(file.as_raw_fd(), nix::libc::SOL_SOCKET, option,
+        &value as *const _ as *const _, size_of::<nix::libc::timeval>() as _) } < 0 { return Err(io::Error::last_os_error()); }
     Ok(())
+}
+/// Last time either direction of one proxied stream moved data.
+struct Activity { start: Instant, last_millis: AtomicU64 }
+impl Activity {
+    fn new() -> Self { Self { start: Instant::now(), last_millis: AtomicU64::new(0) } }
+    fn touch(&self) { self.last_millis.store(self.start.elapsed().as_millis() as u64, Ordering::Release); }
+    fn idle(&self) -> Duration {
+        Duration::from_millis(self.start.elapsed().as_millis() as u64)
+            .saturating_sub(Duration::from_millis(self.last_millis.load(Ordering::Acquire)))
+    }
+}
+/// Copies until EOF. A read timeout ends the copy only when the whole stream,
+/// not just this direction, has been idle, so long one-directional transfers survive.
+fn pump(source: &mut impl Read, sink: &mut impl Write, activity: &Activity, idle_limit: Duration) -> io::Result<u64> {
+    let mut buffer = [0u8; 16 * 1024];
+    let mut total = 0u64;
+    loop {
+        match source.read(&mut buffer) {
+            Ok(0) => return Ok(total),
+            Ok(count) => {
+                activity.touch();
+                sink.write_all(&buffer[..count])?;
+                activity.touch();
+                total += count as u64;
+            }
+            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                if activity.idle() >= idle_limit { return Err(error); }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 fn serve_proxy(listener: OwnedFd) {
     let active = Arc::new(AtomicUsize::new(0));
@@ -186,16 +224,19 @@ fn proxy(mut host: File) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "target is not an observed local listener"));
     }
     let mut tcp = TcpStream::connect_timeout(&local_target(&endpoint), Duration::from_secs(3))?;
-    tcp.set_read_timeout(Some(Duration::from_secs(300)))?;
-    tcp.set_write_timeout(Some(Duration::from_secs(300)))?;
-    socket_timeout(&host, 300)?;
+    tcp.set_read_timeout(Some(IDLE_POLL))?;
+    tcp.set_write_timeout(Some(IDLE_TIMEOUT))?;
+    set_socket_option_timeout(&host, nix::libc::SO_RCVTIMEO, IDLE_POLL.as_secs() as i64)?;
+    set_socket_option_timeout(&host, nix::libc::SO_SNDTIMEO, IDLE_TIMEOUT.as_secs() as i64)?;
+    let activity = Arc::new(Activity::new());
     let mut upload_host = host.try_clone()?;
     let mut upload_tcp = tcp.try_clone()?;
+    let upload_activity = activity.clone();
     let upload = thread::spawn(move || {
-        let result = io::copy(&mut upload_host, &mut upload_tcp);
+        let result = pump(&mut upload_host, &mut upload_tcp, &upload_activity, IDLE_TIMEOUT);
         let _ = upload_tcp.shutdown(if result.is_ok() { Shutdown::Write } else { Shutdown::Both });
     });
-    let result = io::copy(&mut tcp, &mut host);
+    let result = pump(&mut tcp, &mut host, &activity, IDLE_TIMEOUT);
     let _ = tcp.shutdown(Shutdown::Both);
     unsafe { nix::libc::shutdown(host.as_raw_fd(), nix::libc::SHUT_RDWR); }
     let _ = upload.join();
@@ -228,6 +269,30 @@ mod tests {
         assert_eq!(&bytes[0..8], &[0x44, 0x50, 0x54, 0x59, 0, 1, 4, 3]);
         assert_eq!(&bytes[24..], &[3, 0x1f, 0x40, 9, b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1', 0, 0]);
         std::fs::remove_file(temp).unwrap();
+    }
+    #[test] fn one_directional_stream_survives_idle_reverse_direction() {
+        let (mut quiet, quiet_peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (mut busy, mut busy_peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        quiet.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        busy.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        let activity = Arc::new(Activity::new());
+        let limit = Duration::from_millis(200);
+        let writer = thread::spawn(move || {
+            for _ in 0..10 { busy_peer.write_all(b"x").unwrap(); thread::sleep(Duration::from_millis(50)); }
+        });
+        let quiet_activity = activity.clone();
+        let quiet_side = thread::spawn(move || {
+            let begin = Instant::now();
+            let result = pump(&mut quiet, &mut io::sink(), &quiet_activity, limit);
+            (result.is_err(), begin.elapsed())
+        });
+        assert_eq!(pump(&mut busy, &mut io::sink(), &activity, limit).unwrap(), 10);
+        writer.join().unwrap();
+        let (timed_out, elapsed) = quiet_side.join().unwrap();
+        assert!(timed_out);
+        // The quiet direction outlived its own 200 ms idle window while the other side was active.
+        assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
+        drop(quiet_peer);
     }
 }
 
