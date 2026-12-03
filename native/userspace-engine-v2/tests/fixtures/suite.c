@@ -720,6 +720,11 @@ static void hardlinks(void) {
     close(dir);
     struct statx sx;
     CHECK(statx(AT_FDCWD, "c", 0, STATX_BASIC_STATS, &sx) == 0 && sx.stx_nlink == 3 && sx.stx_ino == inode_of("c") && S_ISREG(sx.stx_mode));
+    /* A path descriptor that does not follow links still opens the file. */
+    int handle = open("c", O_PATH | O_NOFOLLOW);
+    CHECK(handle >= 0 && fstat(handle, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600
+          && st.st_size == 1 && st.st_ino == inode_of("c") && st.st_nlink == (getenv("UE2_EMULATED_LINKS") ? 1 : 3));
+    close(handle);
 
     /* Names come and go; the data stays while any name or descriptor does. */
     CHECK(unlink("a") == 0 && links_of("b") == 2 && holds("c", "2"));

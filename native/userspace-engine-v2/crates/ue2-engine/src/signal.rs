@@ -138,6 +138,24 @@ fn unlock_actions() {
     ACTIONS_LOCK.store(false, Ordering::Release);
 }
 
+/// Taken around a clone that makes a new process, which gets a copy of the
+/// engine's memory: no thread may hold one of the engine's locks at that
+/// instant, or the child would inherit it locked for ever; and no thread may
+/// be between placing a cached directory descriptor and recording it, or
+/// the child's table and cache would disagree. Both sides release them,
+/// with `unlock_after_fork`.
+pub fn lock_for_fork() {
+    lock_actions();
+    crate::fs::lock_cache();
+    state::lock();
+}
+
+pub fn unlock_after_fork() {
+    state::unlock();
+    crate::fs::unlock_cache();
+    unlock_actions();
+}
+
 /// Signals whose wrapper the engine needs whatever the guest wants.
 fn always_wrapped(signal: u32) -> bool {
     signal == SIGSEGV || signal == SIGBUS
@@ -231,8 +249,14 @@ pub unsafe fn guest_sigaction(signal: u32, new: Option<SigAction>) -> Result<Sig
             return Ok(old);
         }
         if new.handler > SIG_IGN || always_wrapped(signal) {
+            // The shadow first, so that the wrapper never acts on a stale
+            // one; it is put back if the kernel refuses.
+            let (before, was_wrapped) = (shadow_of(signal), SHADOW.wrapped[signal as usize].load(Ordering::Acquire));
             set_shadow(signal, &new, true);
-            sys::sigaction(signal, Some(&wrapper_action(&new)), None)?;
+            if let Err(errno) = sys::sigaction(signal, Some(&wrapper_action(&new)), None) {
+                set_shadow(signal, &before, was_wrapped);
+                return Err(errno);
+            }
         } else {
             sys::sigaction(signal, Some(&new), None)?;
             SHADOW.wrapped[signal as usize].store(false, Ordering::Release);
@@ -362,6 +386,9 @@ pub unsafe fn frame_len(info: *const u8, uc: *const u8) -> usize {
 pub const CHILD_REINSTALL: usize = 1;
 /// The child is a vfork child running in its parent's memory.
 pub const CHILD_VFORK: usize = 2;
+/// The child is a new process with a copy of the parent's memory, made
+/// under `lock_for_fork`.
+pub const CHILD_FORK: usize = 4;
 
 /// Writes, below `frame_top`, a signal frame from which `rt_sigreturn`
 /// resumes the guest in a clone child: same registers and signal mask as
@@ -406,6 +433,11 @@ pub unsafe fn build_child_frame(uc: Uc, frame_top: usize, resume_sp: usize, thre
 /// the child's new stack, just below that frame.
 pub unsafe extern "C" fn child_hook(frame: usize) {
     let flags = *(frame as *const usize);
+    if flags & CHILD_FORK != 0 {
+        unlock_after_fork();
+        // It runs on no engine stack, and no other thread exists in it.
+        pool::only_holder_is(None);
+    }
     if flags & CHILD_VFORK != 0 {
         state::enter_vfork_child();
     }
@@ -434,8 +466,8 @@ unsafe fn foreign(signal: i32, info: *mut u8, uc: Uc) {
 
 /// Handles one trapped system call on an engine stack.
 ///
-/// Returns 0 normally, 1 when the stack must be left to another holder,
-/// 2 when the caller must finish an exec after releasing the stack.
+/// Returns 0 normally, 2 when the caller must finish an exec after
+/// releasing the stack.
 #[no_mangle]
 unsafe extern "C" fn ue2_sigsys_dispatch(info: *mut u8, uc: *mut u8, top: usize) -> usize {
     let uc = Uc(uc);

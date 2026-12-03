@@ -244,7 +244,8 @@ pub fn build(vestibule_offset: u64) -> Program {
 }
 
 /// Longest path through `program`, in instructions.
-pub fn longest_path(program: &[Insn]) -> usize {
+#[cfg(test)]
+fn longest_path(program: &[Insn]) -> usize {
     // Jumps only go forward, so one backward pass suffices.
     let mut depth = [0usize; MAX_INSNS];
     for index in (0..program.len()).rev() {

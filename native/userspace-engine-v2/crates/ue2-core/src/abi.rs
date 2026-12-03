@@ -54,12 +54,6 @@ pub const LINK_STORE_FD: i32 = LOADER_FD + 7;
 pub const DIR_CACHE_SLOTS: usize = 32;
 pub const DIR_CACHE_FIRST_FD: i32 = FD_ISLAND_LAST as i32 + 1 - DIR_CACHE_SLOTS as i32;
 
-/// Returns true when `fd` lies on the engine's island. The whole island is
-/// off limits to the guest, including the numbers not yet in use.
-pub const fn is_engine_fd(fd: i32) -> bool {
-    fd >= FD_ISLAND_FIRST as i32 && fd <= FD_ISLAND_LAST as i32
-}
-
 pub const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;
 
 pub const PROT_READ: u64 = 1;
@@ -71,7 +65,6 @@ pub const MAP_FIXED: u64 = 0x10;
 pub const MAP_ANONYMOUS: u64 = 0x20;
 pub const MAP_NORESERVE: u64 = 0x4000;
 pub const MADV_DONTNEED: usize = 4;
-pub const MAP_STACK: u64 = 0x20000;
 pub const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
 
 pub const CLONE_VM: u64 = 0x100;

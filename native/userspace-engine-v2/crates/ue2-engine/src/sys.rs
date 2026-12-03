@@ -98,6 +98,47 @@ pub struct Stat {
     unused: [u32; 2],
 }
 
+const _: () = assert!(core::mem::size_of::<Stat>() == 128);
+
+/// `struct statx`, as raw bytes: the engine only touches a few fields, at
+/// the offsets below. The kernel always writes the whole structure.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct Statx(pub [u8; 256]);
+
+pub const STATX_NLINK: usize = 16;
+pub const STATX_UID: usize = 20;
+pub const STATX_GID: usize = 24;
+pub const STATX_MODE: usize = 28;
+pub const STATX_SIZE: usize = 40;
+pub const STATX_MTIME: usize = 112;
+pub const STATX_RDEV_MAJOR: usize = 128;
+pub const STATX_RDEV_MINOR: usize = 132;
+
+impl Default for Statx {
+    fn default() -> Self {
+        Self([0; 256])
+    }
+}
+
+impl Statx {
+    pub fn u16(&self, at: usize) -> u16 {
+        u16::from_ne_bytes([self.0[at], self.0[at + 1]])
+    }
+    pub fn u32(&self, at: usize) -> u32 {
+        u32::from_ne_bytes(self.0[at..at + 4].try_into().unwrap_or([0; 4]))
+    }
+    pub fn i64(&self, at: usize) -> i64 {
+        i64::from_ne_bytes(self.0[at..at + 8].try_into().unwrap_or([0; 8]))
+    }
+    pub fn set_u16(&mut self, at: usize, value: u16) {
+        self.0[at..at + 2].copy_from_slice(&value.to_ne_bytes());
+    }
+    pub fn set_u32(&mut self, at: usize, value: u32) {
+        self.0[at..at + 4].copy_from_slice(&value.to_ne_bytes());
+    }
+}
+
 pub const S_IFMT: u32 = 0o170000;
 pub const S_IFREG: u32 = 0o100000;
 

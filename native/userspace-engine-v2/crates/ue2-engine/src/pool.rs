@@ -90,13 +90,34 @@ fn map_slot(index: usize) -> usize {
     top
 }
 
+/// Threads waiting in `ue2_stack_acquire` for a slot to come free, and the
+/// futex word they wait on, which every release that sees one bumps.
+static WAITERS: AtomicU32 = AtomicU32::new(0);
+static RELEASES: AtomicU32 = AtomicU32::new(0);
+const FUTEX_WAIT_PRIVATE: usize = 128;
+const FUTEX_WAKE_PRIVATE: usize = 129;
+/// A waiter looks again at least this often, in nanoseconds, whatever
+/// happens to the wake-ups.
+const WAIT_LIMIT_NS: i64 = 10_000_000;
+
+/// Sleeps until a slot is released, while all of them are busy.
+fn wait_for_slot() {
+    WAITERS.fetch_add(1, Ordering::SeqCst);
+    let seen = RELEASES.load(Ordering::SeqCst);
+    if BUSY.load(Ordering::SeqCst) == u64::MAX {
+        let limit: [i64; 2] = [0, WAIT_LIMIT_NS];
+        let _ = sys!(nr::FUTEX, RELEASES.as_ptr(), FUTEX_WAIT_PRIVATE, seen, limit.as_ptr());
+    }
+    WAITERS.fetch_sub(1, Ordering::SeqCst);
+}
+
 /// Borrows a slot and returns the top of its stack.
 #[no_mangle]
 pub extern "C" fn ue2_stack_acquire() -> usize {
     loop {
         let busy = BUSY.load(Ordering::Relaxed);
         if busy == u64::MAX {
-            let _ = sys!(nr::SCHED_YIELD);
+            wait_for_slot();
             continue;
         }
         let index = (!busy).trailing_zeros() as usize;
@@ -117,7 +138,11 @@ pub extern "C" fn ue2_stack_acquire() -> usize {
 pub extern "C" fn ue2_stack_release(top: usize) {
     // SAFETY: `top` came from `ue2_stack_acquire`.
     let index = unsafe { (*(top as *const Footer)).index };
-    BUSY.fetch_and(!(1 << index), Ordering::Release);
+    BUSY.fetch_and(!(1 << index), Ordering::SeqCst);
+    if WAITERS.load(Ordering::SeqCst) != 0 {
+        RELEASES.fetch_add(1, Ordering::SeqCst);
+        let _ = sys!(nr::FUTEX, RELEASES.as_ptr(), FUTEX_WAKE_PRIVATE, 1);
+    }
 }
 
 /// The working memory of the slot whose stack top is `top`.
@@ -142,11 +167,12 @@ pub fn discard_work(top: usize) {
 }
 
 /// In a forked child no other thread exists, so every slot but the
-/// caller's is free again.
-pub fn only_holder_is(top: usize) {
+/// caller's (if it runs on one) is free again, and nobody waits for one.
+pub fn only_holder_is(top: Option<usize>) {
     // SAFETY: `top` came from `ue2_stack_acquire`.
-    let index = unsafe { (*(top as *const Footer)).index };
-    BUSY.store(1 << index, Ordering::Release);
+    let busy = top.map_or(0, |top| 1 << unsafe { (*(top as *const Footer)).index });
+    BUSY.store(busy, Ordering::Release);
+    WAITERS.store(0, Ordering::Release);
 }
 
 fn footer(top: usize) -> &'static Footer {
@@ -162,14 +188,6 @@ pub fn begin_call(top: usize, info: *mut u8, uc: *mut u8) {
     footer.no_restart.store(0, Ordering::Relaxed);
     footer.info.store(info as usize, Ordering::Relaxed);
     footer.uc.store(uc as usize, Ordering::Relaxed);
-}
-
-/// The slot whose stack the calling code runs on.
-fn current() -> Option<usize> {
-    let probe = 0u8;
-    let sp = &probe as *const u8 as usize;
-    let stack = round_up(STACK_LEN, session().page);
-    TOPS.iter().map(|top| top.load(Ordering::Relaxed)).find(|top| *top != 0 && sp <= *top && sp > top - stack)
 }
 
 /// A copy of the current trap frame, to put back after something that may
@@ -219,9 +237,10 @@ impl Drop for FrameGuard {
 
 /// A host call a guest signal may interrupt: for calls that can block for
 /// ever, such as opening a FIFO. Guest signals are let in for its duration;
-/// one that arrives makes the call fail with EINTR (see `signal`).
-pub fn interruptible(number: u32, a: [usize; 6]) -> crate::sys::Res {
-    let Some(top) = current() else { return crate::sys::call(number, a) };
+/// one that arrives makes the call fail with EINTR (see `signal`). `top` is
+/// the slot of the trap being handled, if any.
+pub fn interruptible(top: Option<usize>, number: u32, a: [usize; 6]) -> crate::sys::Res {
+    let Some(top) = top else { return crate::sys::call(number, a) };
     let uc = footer(top).uc.load(Ordering::Relaxed);
     if uc == 0 {
         return crate::sys::call(number, a);

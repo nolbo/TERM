@@ -10,19 +10,11 @@ use ue2_core::state::{FLAG_FORCE_LINK_EMULATION, FLAG_LINK_STORE};
 use ue2_core::syscalls::nr;
 
 use crate::state::session;
-use crate::sys::{self, sys, Res, Stat, S_IFMT, S_IFREG};
+use crate::sys::{self, sys, Res, Stat, Statx, STATX_MODE, STATX_MTIME, STATX_NLINK, STATX_SIZE, S_IFMT, S_IFREG};
 
 const O_WRONLY: u64 = 1;
 const UTIME_OMIT: i64 = (1 << 30) - 2;
 const RENAME_EXCHANGE: usize = 2;
-const STAT_MODE: usize = 16;
-const STAT_NLINK: usize = 20;
-const STAT_SIZE: usize = 48;
-const STAT_MTIME: usize = 88;
-const STATX_NLINK: usize = 16;
-const STATX_MODE: usize = 28;
-const STATX_SIZE: usize = 40;
-const STATX_MTIME: usize = 112;
 /// Slot numbers tried before giving up on adding a name.
 const MAX_SLOTS: u64 = 1 << 16;
 
@@ -100,34 +92,30 @@ pub fn stub_of(stat: &Stat) -> Option<Stub> {
     }
 }
 
-/// When the `struct stat` the kernel wrote at guest address `buf` is a
-/// stub's, replaces it with the data's, link count included.
+/// When `stat` is a stub's, replaces it with the data's, link count
+/// included.
 ///
 /// Returns the stub when it replaced one, so that the caller can find the
 /// data's other metadata.
-pub unsafe fn fix_stat(buf: usize) -> Result<Option<Stub>, i32> {
-    if !enabled() || !links::is_stub(crate::user::read::<u32>(buf + STAT_MODE)?) {
+pub fn fix_stat(stat: &mut Stat) -> Result<Option<Stub>, i32> {
+    if !enabled() || !links::is_stub(stat.mode) {
         return Ok(None);
     }
-    let size = crate::user::read::<i64>(buf + STAT_SIZE)?;
-    let mtime = crate::user::read::<i64>(buf + STAT_MTIME)?;
-    let stub = Stub::from_stat(size, mtime).ok_or(ENOENT)?;
-    sys!(nr::NEWFSTATAT, LINK_STORE_FD, Name::data(stub.object).ptr(), buf, 0)?;
-    crate::user::write(buf + STAT_NLINK, count(stub.object)?)?;
+    let stub = Stub::from_stat(stat.size, stat.times[2] as i64).ok_or(ENOENT)?;
+    sys!(nr::NEWFSTATAT, LINK_STORE_FD, Name::data(stub.object).ptr(), stat as *mut Stat, 0)?;
+    stat.nlink = count(stub.object)?;
     Ok(Some(stub))
 }
 
 /// The same for a `struct statx`. `mask` and `flags` are the guest's.
-pub unsafe fn fix_statx(buf: usize, flags: usize, mask: usize) -> Result<Option<Stub>, i32> {
-    if !enabled() || !links::is_stub(crate::user::read::<u16>(buf + STATX_MODE)? as u32) {
+pub fn fix_statx(statx: &mut Statx, flags: usize, mask: usize) -> Result<Option<Stub>, i32> {
+    if !enabled() || !links::is_stub(statx.u16(STATX_MODE) as u32) {
         return Ok(None);
     }
-    let size = crate::user::read::<i64>(buf + STATX_SIZE)?;
-    let mtime = crate::user::read::<i64>(buf + STATX_MTIME)?;
-    let stub = Stub::from_stat(size, mtime).ok_or(ENOENT)?;
+    let stub = Stub::from_stat(statx.i64(STATX_SIZE), statx.i64(STATX_MTIME)).ok_or(ENOENT)?;
     let sync = flags & 0x6000;
-    sys!(nr::STATX, LINK_STORE_FD, Name::data(stub.object).ptr(), sync, mask, buf)?;
-    crate::user::write(buf + STATX_NLINK, count(stub.object)?)?;
+    sys!(nr::STATX, LINK_STORE_FD, Name::data(stub.object).ptr(), sync, mask, statx as *mut Statx)?;
+    statx.set_u32(STATX_NLINK, count(stub.object)?);
     Ok(Some(stub))
 }
 
@@ -140,9 +128,10 @@ pub fn statx_mask() -> usize {
     }
 }
 
-pub fn open_data(stub: Stub, flags: u64, mode: usize) -> Res {
+/// Opens the data of `stub`. `top` is the slot of the trap being handled.
+pub fn open_data(top: Option<usize>, stub: Stub, flags: u64, mode: usize) -> Res {
     let flags = flags & !(O_CREAT | O_EXCL | O_NOFOLLOW);
-    crate::pool::interruptible(nr::OPENAT, [LINK_STORE_FD as usize, Name::data(stub.object).ptr(), flags as usize, mode, 0, 0])
+    crate::pool::interruptible(top, nr::OPENAT, [LINK_STORE_FD as usize, Name::data(stub.object).ptr(), flags as usize, mode, 0, 0])
 }
 
 /// Writes a stub for `object` and `slot` at `(dirfd, path)`, which must
@@ -169,11 +158,7 @@ fn convert(dirfd: usize, path: usize, stat: &Stat) -> Result<u64, i32> {
         Ok(_) => {}
         // Left by an interrupted release: no live object can own this
         // number, since its data file would be this very inode.
-        Err(ue2_core::errno::EEXIST) => {
-            for slot in 0..64 {
-                let _ = sys!(nr::UNLINKAT, LINK_STORE_FD, Name::slot(object, slot).ptr(), AT_REMOVEDIR);
-            }
-        }
+        Err(ue2_core::errno::EEXIST) => remove_slots(&object_name),
         Err(errno) => return Err(errno),
     }
     let undo = |data: bool| {
@@ -199,6 +184,23 @@ fn convert(dirfd: usize, path: usize, stat: &Stat) -> Result<u64, i32> {
         return Err(errno);
     }
     Ok(object)
+}
+
+/// Removes every slot directory left in the object directory `object`,
+/// whatever its number: the store's own listing names them.
+fn remove_slots(object: &Name) {
+    let Ok(dir) = sys!(nr::OPENAT, LINK_STORE_FD, object.ptr(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) else { return };
+    let mut entries = [0u8; 4096];
+    let mut leaf = [0u8; 21];
+    // Slots are the decimal names; `data` is not one of them.
+    crate::launch::for_each_entry(dir as i32, &mut entries, &mut |name| {
+        if name.len() < leaf.len() {
+            leaf[..name.len()].copy_from_slice(name);
+            leaf[name.len()] = 0;
+            let _ = sys!(nr::UNLINKAT, dir, leaf.as_ptr(), AT_REMOVEDIR);
+        }
+    });
+    sys::close(dir as i32);
 }
 
 /// Gives `object` one more name, at `(dirfd, path)`.
@@ -274,10 +276,8 @@ pub fn release(stub: Stub) {
 /// An absolute host path for the data, for the few calls without an `*at`
 /// form. `out` holds it.
 pub fn absolute(store: usize, data: &DataName, out: &mut ue2_core::path::PathBuf) -> Result<usize, i32> {
-    let mut link = ue2_core::path::PathBuf::new();
-    link.set(b"/proc/self/fd/")?;
-    crate::fs::push_decimal(&mut link, store as u64)?;
-    out.set(link.as_bytes())?;
+    out.set(b"/proc/self/fd/")?;
+    crate::fs::push_decimal(out, store as u64)?;
     out.push(b"/")?;
     let name = &data.0 .0;
     let len = name.iter().position(|byte| *byte == 0).unwrap_or(0);

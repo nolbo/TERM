@@ -12,7 +12,7 @@ use ue2_core::syscalls::nr;
 
 use crate::fs::push_decimal;
 use crate::state::{self, session};
-use crate::sys::{self, sys, Res, Stat};
+use crate::sys::{self, sys, Res, Stat, Statx, STATX_GID, STATX_MODE, STATX_RDEV_MAJOR, STATX_RDEV_MINOR, STATX_UID};
 use crate::user;
 
 const S_IFLNK: u32 = 0o120000;
@@ -81,45 +81,32 @@ pub unsafe fn view(scratch: &mut Scratch, source: Source, stat: &Stat) -> Meta {
     Meta { uid, gid, mode: meta::plain_mode(stat.mode), rdev: stat.rdev }
 }
 
-const STAT_MODE: usize = 16;
-const STAT_UID: usize = 24;
-const STAT_RDEV: usize = 32;
-const STATX_UID: usize = 20;
-const STATX_MODE: usize = 28;
-const STATX_RDEV_MAJOR: usize = 128;
-
-/// Rewrites a `struct stat` the kernel wrote at guest address `buf` to show
-/// the guest's metadata.
-pub unsafe fn present_stat(scratch: &mut Scratch, source: Source, buf: usize) -> Result<(), i32> {
-    let mut stat = Stat::default();
-    stat.mode = user::read::<u32>(buf + STAT_MODE)?;
-    stat.uid = user::read::<u32>(buf + STAT_UID)?;
-    stat.gid = user::read::<u32>(buf + STAT_UID + 4)?;
-    stat.rdev = user::read::<u64>(buf + STAT_RDEV)?;
-    let shown = view(scratch, source, &stat);
-    user::write(buf + STAT_MODE, shown.mode)?;
-    user::write(buf + STAT_UID, [shown.uid, shown.gid])?;
-    if shown.rdev != stat.rdev {
-        user::write(buf + STAT_RDEV, shown.rdev)?;
-    }
-    Ok(())
+/// Rewrites a `struct stat` the kernel filled for `source` to show the
+/// guest's metadata.
+pub unsafe fn present_stat(scratch: &mut Scratch, source: Source, stat: &mut Stat) {
+    let shown = view(scratch, source, stat);
+    stat.mode = shown.mode;
+    stat.uid = shown.uid;
+    stat.gid = shown.gid;
+    stat.rdev = shown.rdev;
 }
 
 /// The same for a `struct statx`.
-pub unsafe fn present_statx(scratch: &mut Scratch, source: Source, buf: usize) -> Result<(), i32> {
+pub unsafe fn present_statx(scratch: &mut Scratch, source: Source, statx: &mut Statx) {
     let mut stat = Stat::default();
-    stat.mode = user::read::<u16>(buf + STATX_MODE)? as u32;
-    stat.uid = user::read::<u32>(buf + STATX_UID)?;
-    stat.gid = user::read::<u32>(buf + STATX_UID + 4)?;
-    let [major, minor] = user::read::<[u32; 2]>(buf + STATX_RDEV_MAJOR)?;
-    stat.rdev = encode_dev(major, minor);
+    stat.mode = statx.u16(STATX_MODE) as u32;
+    stat.uid = statx.u32(STATX_UID);
+    stat.gid = statx.u32(STATX_GID);
+    stat.rdev = encode_dev(statx.u32(STATX_RDEV_MAJOR), statx.u32(STATX_RDEV_MINOR));
     let shown = view(scratch, source, &stat);
-    user::write(buf + STATX_MODE, shown.mode as u16)?;
-    user::write(buf + STATX_UID, [shown.uid, shown.gid])?;
+    statx.set_u16(STATX_MODE, shown.mode as u16);
+    statx.set_u32(STATX_UID, shown.uid);
+    statx.set_u32(STATX_GID, shown.gid);
     if shown.rdev != stat.rdev {
-        user::write(buf + STATX_RDEV_MAJOR, decode_dev(shown.rdev))?;
+        let [major, minor] = decode_dev(shown.rdev);
+        statx.set_u32(STATX_RDEV_MAJOR, major);
+        statx.set_u32(STATX_RDEV_MINOR, minor);
     }
-    Ok(())
 }
 
 /// The kernel's `dev_t` encoding, as `mknod(2)` takes it.
@@ -200,11 +187,24 @@ unsafe fn stat_of(source: Source, follow: bool) -> Result<Stat, i32> {
     Ok(stat)
 }
 
-/// A host refusal that root would not have met, on a file the session
-/// does not own (a bind-mounted host node): pretend, as under fake root.
-fn as_root(result: Res, capability: u32) -> Res {
+/// Errors that root would not have seen become success when the guest
+/// holds the capability that grants the operation, as under fake root: the
+/// host refuses because the file belongs to another Android user (a
+/// bind-mounted host node, for one).
+pub fn as_root(result: Res, capability: u32) -> Res {
+    pretend(result, capability, false)
+}
+
+/// `as_root` for storing metadata, where a file system without extended
+/// attributes is one more refusal root would not have met.
+fn as_root_storing(result: Res, capability: u32) -> Res {
+    pretend(result, capability, true)
+}
+
+fn pretend(result: Res, capability: u32, unsupported: bool) -> Res {
     match result {
-        Err(EPERM) | Err(EACCES) | Err(ENOTSUP) if state::with(|state| state.creds.capable(capability)) => Ok(0),
+        Err(EPERM) | Err(EACCES) if state::with(|state| state.creds.capable(capability)) => Ok(0),
+        Err(ENOTSUP) if unsupported && state::with(|state| state.creds.capable(capability)) => Ok(0),
         result => result,
     }
 }
@@ -242,9 +242,9 @@ pub unsafe fn chown(scratch: &mut Scratch, source: Source, follow: bool, uid: u3
     }
     if stat.uid != session().real_uid {
         // Not the session's file: nothing can be stored on it.
-        return as_root(Err(EPERM), CAP_CHOWN);
+        return as_root_storing(Err(EPERM), CAP_CHOWN);
     }
-    as_root(write(scratch, source, kind, meta::marked(stat.mode), &next), CAP_CHOWN)
+    as_root_storing(write(scratch, source, kind, meta::marked(stat.mode), &next), CAP_CHOWN)
 }
 
 /// `chmod`, `fchmod`, `fchmodat`, `fchmodat2`.
@@ -265,9 +265,9 @@ pub unsafe fn chmod(scratch: &mut Scratch, source: Source, follow: bool, mode: u
             Source::Fd(fd) => sys!(nr::FCHMOD, fd, mode),
             Source::At(dirfd, path) => sys!(nr::FCHMODAT, dirfd, path, mode),
         };
-        return as_root(result, CAP_FOWNER);
+        return as_root_storing(result, CAP_FOWNER);
     }
-    as_root(write(scratch, source, kind, meta::marked(stat.mode), &next), CAP_FOWNER)
+    as_root_storing(write(scratch, source, kind, meta::marked(stat.mode), &next), CAP_FOWNER)
 }
 
 /// Records the creator of a file just made, when that is not root.

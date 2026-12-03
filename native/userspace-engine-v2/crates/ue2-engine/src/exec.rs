@@ -13,6 +13,7 @@ use crate::loader::inspect;
 use crate::pool::Work;
 use crate::state;
 use crate::sys::{self, sys, Stat, S_IFMT, S_IFREG};
+use crate::user;
 
 const MFD_CLOEXEC: usize = 1;
 const MAX_SCRIPT_DEPTH: usize = 4;
@@ -37,10 +38,11 @@ unsafe fn script_argv(tail: &mut Tail, interpreter: &[u8], argument: Option<&[u8
     if tail.nregions == MAX_SCRIPT_DEPTH {
         return Err(ELOOP);
     }
+    // The old vector may be the guest's: every read of it may fault.
     let old = tail.argv;
     let mut count = 0usize;
     if old != 0 {
-        while *((old + count * 8) as *const usize) != 0 {
+        while user::read::<usize>(old + count * 8)? != 0 {
             count += 1;
             if count > MAX_ARGS {
                 return Err(E2BIG);
@@ -67,7 +69,13 @@ unsafe fn script_argv(tail: &mut Tail, interpreter: &[u8], argument: Option<&[u8
     }
     put(script);
     for index in 1..count {
-        *slot = *((old + index * 8) as *const usize);
+        match user::read::<usize>(old + index * 8) {
+            Ok(arg) => *slot = arg,
+            Err(errno) => {
+                sys::munmap(region, len);
+                return Err(errno);
+            }
+        }
         slot = slot.add(1);
     }
     *slot = 0;
@@ -91,12 +99,12 @@ pub fn abandon(tail: &Tail) {
     release(tail);
 }
 
-fn open_program(work: &Work) -> Result<i32, i32> {
+fn open_program(top: Option<usize>, work: &Work) -> Result<i32, i32> {
     let path = work.r1.host.as_ptr() as usize;
     let fd = match sys::open(work.r1.host.as_ptr(), O_CLOEXEC, 0) {
         // An emulated hard link: execute its data.
         Err(EACCES) => match crate::links::probe(AT_FDCWD as usize, path, 0) {
-            Some(stub) => crate::links::open_data(stub, O_CLOEXEC, 0)?,
+            Some(stub) => crate::links::open_data(top, stub, O_CLOEXEC, 0)?,
             None => return Err(EACCES),
         },
         result => result?,
@@ -115,19 +123,20 @@ fn open_program(work: &Work) -> Result<i32, i32> {
 /// this returns; on error nothing is left behind.
 ///
 /// `name` is the program path as the caller wrote it, which a script's
-/// interpreter receives as its argument.
+/// interpreter receives as its argument. `top` is the slot of the trap
+/// being handled, if any.
 ///
 /// # Safety
 ///
-/// `argv` and `envp` must be valid NULL-terminated pointer arrays.
-pub unsafe fn prepare(work: &mut Work, name: &[u8], argv: usize, envp: usize, sigmask: u64) -> Result<Tail, i32> {
+/// `argv` and `envp` are guest pointers: NULL-terminated pointer arrays.
+pub unsafe fn prepare(top: Option<usize>, work: &mut Work, name: &[u8], argv: usize, envp: usize, sigmask: u64) -> Result<Tail, i32> {
     let mut tail = Tail { argv, envp, regions: [(0, 0); MAX_SCRIPT_DEPTH], nregions: 0 };
     let mut script = [0u8; HEADER_LEN];
     let mut script_len = name.len().min(HEADER_LEN);
     script[..script_len].copy_from_slice(&name[..script_len]);
 
     let (fd, image) = loop {
-        let fd = match open_program(work) {
+        let fd = match open_program(top, work) {
             Ok(fd) => fd,
             Err(errno) => {
                 release(&tail);

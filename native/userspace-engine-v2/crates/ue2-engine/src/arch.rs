@@ -117,8 +117,6 @@ ue2_sigsys_entry:
     bl      ue2_sigsys_dispatch
     mov     sp, x19
     mov     x24, x0
-    cmp     x24, #1
-    b.eq    1f
     mov     x0, x23
     bl      ue2_stack_release
     cmp     x24, #2

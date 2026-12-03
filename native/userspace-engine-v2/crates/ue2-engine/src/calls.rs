@@ -19,7 +19,7 @@ use crate::pool::{self, Work};
 use crate::shared;
 use crate::signal::{self, Uc};
 use crate::state::{self, session};
-use crate::sys::{self, sys, Res, SigAction, Stat};
+use crate::sys::{self, sys, Res, SigAction, Stat, Statx, STATX_MODE};
 use crate::user;
 
 pub struct Call<'a> {
@@ -164,10 +164,10 @@ fn open_may_block(flags: u64) -> bool {
 }
 
 /// Opens with the interruptible window only when the open could block.
-fn open_raw(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+fn open_raw(top: usize, dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
     let a = [dirfd, path, flags as usize, mode, 0, 0];
     if open_may_block(flags) {
-        pool::interruptible(nr::OPENAT, a)
+        pool::interruptible(Some(top), nr::OPENAT, a)
     } else {
         sys::call(nr::OPENAT, a)
     }
@@ -176,12 +176,12 @@ fn open_raw(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
 /// An open that may create a file. A file created by anyone but root
 /// records its creator; to know whether the open created it, it is tried
 /// exclusively first.
-unsafe fn open_at(scratch: &mut meta::Scratch, dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+unsafe fn open_at(top: usize, scratch: &mut meta::Scratch, dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
     if flags & O_CREAT == 0 || state::with(|state| state.creds.fsuid == 0 && state.creds.fsgid == 0) {
-        return open_raw(dirfd, path, flags, mode);
+        return open_raw(top, dirfd, path, flags, mode);
     }
-    let fd = match open_raw(dirfd, path, flags | O_EXCL, mode) {
-        Err(EEXIST) if flags & O_EXCL == 0 => return open_raw(dirfd, path, flags, mode),
+    let fd = match open_raw(top, dirfd, path, flags | O_EXCL, mode) {
+        Err(EEXIST) if flags & O_EXCL == 0 => return open_raw(top, dirfd, path, flags, mode),
         result => result?,
     };
     meta::created(scratch, meta::Source::Fd(fd as i32))?;
@@ -200,30 +200,32 @@ unsafe fn open(c: &mut Call) -> Res {
             // Ask without following; only a link (or what may be one behind
             // O_DIRECTORY) needs the engine to look at the final component.
             let nofollow = flags | O_NOFOLLOW;
-            match open_at(&mut c.work.meta, dirfd, path, nofollow, c.a[3]) {
+            match open_at(c.top, &mut c.work.meta, dirfd, path, nofollow, c.a[3]) {
                 Err(ELOOP) | Err(ENOTDIR) if follow => match c.full(0, 1, true, false)? {
                     Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path, flags),
                 },
-                Err(EACCES) => return open_as_root(dirfd, path, nofollow, c.a[3]),
+                Err(EACCES) => return open_as_root(c.top, dirfd, path, nofollow, c.a[3]),
+                // `O_PATH|O_NOFOLLOW` opens a stub as readily as anything.
+                Ok(fd) if flags & O_PATH != 0 && links::enabled() => return path_handle(c.top, fd, flags, c.a[3]),
                 result => return result,
             }
         }
     };
-    match open_at(&mut c.work.meta, dirfd, path, flags, c.a[3]) {
-        Err(EACCES) => open_as_root(dirfd, path, flags, c.a[3]),
-        Ok(fd) if flags & O_PATH != 0 && links::enabled() => path_handle(fd, flags, c.a[3]),
+    match open_at(c.top, &mut c.work.meta, dirfd, path, flags, c.a[3]) {
+        Err(EACCES) => open_as_root(c.top, dirfd, path, flags, c.a[3]),
+        Ok(fd) if flags & O_PATH != 0 && links::enabled() => path_handle(c.top, fd, flags, c.a[3]),
         result => result,
     }
 }
 
 /// A path descriptor opens whatever it names, an emulated hard link's stub
 /// included; give the guest one on the data instead.
-fn path_handle(fd: usize, flags: u64, mode: usize) -> Res {
+fn path_handle(top: usize, fd: usize, flags: u64, mode: usize) -> Res {
     let mut stat = Stat::default();
     if sys::fstat(fd as i32, &mut stat).is_ok() {
         if let Some(stub) = links::stub_of(&stat) {
             sys::close(fd as i32);
-            return links::open_data(stub, flags, mode);
+            return links::open_data(Some(top), stub, flags, mode);
         }
     }
     Ok(fd)
@@ -232,10 +234,10 @@ fn path_handle(fd: usize, flags: u64, mode: usize) -> Res {
 /// Opens a file the guest may open as root although its permission bits
 /// keep out its Android owner: owner access is granted for the moment of
 /// the open and the bits are put back. Only for files the session owns.
-unsafe fn open_as_root(dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+unsafe fn open_as_root(top: usize, dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
     // An emulated hard link refuses every open; its data is elsewhere.
     if let Some(stub) = links::probe(dirfd, path, 0) {
-        return links::open_data(stub, flags, mode);
+        return links::open_data(Some(top), stub, flags, mode);
     }
     if !state::with(|state| state.creds.capable(CAP_DAC_OVERRIDE)) {
         return Err(EACCES);
@@ -269,65 +271,64 @@ unsafe fn open_as_root(dirfd: usize, path: usize, flags: u64, mode: usize) -> Re
 unsafe fn stat_at(c: &mut Call) -> Res {
     let flags = c.a[3] as u64;
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+    // The kernel fills the engine's copy; the guest's buffer is written
+    // once, when its contents are final.
+    let mut stat = Stat::default();
     let (dirfd, path) = match c.place(0, 1, follow, flags & AT_EMPTY_PATH != 0, false, true)? {
         Where::Full(dirfd, path) => (dirfd, path),
         Where::Fast(dirfd, path) => {
-            sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], flags | AT_SYMLINK_NOFOLLOW)?;
-            let mode = user::read::<u32>(c.a[2] + 16)?;
-            if !follow || mode & S_IFMT != S_IFLNK {
-                let stub = links::fix_stat(c.a[2])?;
-                present_stat(c, stub, dirfd, path)?;
-                return Ok(0);
+            sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, flags | AT_SYMLINK_NOFOLLOW)?;
+            if !follow || stat.mode & S_IFMT != S_IFLNK {
+                return finish_stat(c, stat, dirfd, path);
             }
             match c.full(0, 1, true, false)? {
                 Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path),
             }
         }
     };
-    sys!(nr::NEWFSTATAT, dirfd, path, c.a[2], c.a[3])?;
-    let stub = links::fix_stat(c.a[2])?;
-    present_stat(c, stub, dirfd, path)?;
+    sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, c.a[3])?;
+    finish_stat(c, stat, dirfd, path)
+}
+
+/// Shows the guest's metadata in `stat`, which the kernel filled from
+/// `(dirfd, path)`, or from the data of an emulated hard link, and hands
+/// it to the guest at `c.a[2]`.
+unsafe fn finish_stat(c: &mut Call, mut stat: Stat, dirfd: usize, path: usize) -> Res {
+    match links::fix_stat(&mut stat)? {
+        Some(stub) => {
+            let (store, data) = links::data_at(stub);
+            meta::present_stat(&mut c.work.meta, meta::Source::At(store, data.ptr()), &mut stat);
+        }
+        None => meta::present_stat(&mut c.work.meta, meta::Source::At(dirfd, path), &mut stat),
+    }
+    user::write(c.a[2], stat)?;
     Ok(0)
 }
 
-/// Shows the guest's metadata in the `struct stat` at `c.a[2]`, which the
-/// kernel filled from `(dirfd, path)` or, for an emulated hard link, from
-/// the stub's data.
-unsafe fn present_stat(c: &mut Call, stub: Option<ue2_core::links::Stub>, dirfd: usize, path: usize) -> Result<(), i32> {
-    let buf = c.a[2];
-    match stub {
+/// The same for a `struct statx`, handed to the guest at `c.a[4]`.
+unsafe fn finish_statx(c: &mut Call, mut statx: Statx, dirfd: usize, path: usize) -> Res {
+    match links::fix_statx(&mut statx, c.a[2], c.a[3])? {
         Some(stub) => {
             let (store, data) = links::data_at(stub);
-            meta::present_stat(&mut c.work.meta, meta::Source::At(store, data.ptr()), buf)
+            meta::present_statx(&mut c.work.meta, meta::Source::At(store, data.ptr()), &mut statx);
         }
-        None => meta::present_stat(&mut c.work.meta, meta::Source::At(dirfd, path), buf),
+        None => meta::present_statx(&mut c.work.meta, meta::Source::At(dirfd, path), &mut statx),
     }
-}
-
-unsafe fn present_statx(c: &mut Call, stub: Option<ue2_core::links::Stub>, dirfd: usize, path: usize) -> Result<(), i32> {
-    let buf = c.a[4];
-    match stub {
-        Some(stub) => {
-            let (store, data) = links::data_at(stub);
-            meta::present_statx(&mut c.work.meta, meta::Source::At(store, data.ptr()), buf)
-        }
-        None => meta::present_statx(&mut c.work.meta, meta::Source::At(dirfd, path), buf),
-    }
+    user::write(c.a[4], statx)?;
+    Ok(0)
 }
 
 unsafe fn statx(c: &mut Call) -> Res {
     let flags = c.a[2] as u64;
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+    let mut statx = Statx::default();
     let (dirfd, path) = match c.place(0, 1, follow, flags & AT_EMPTY_PATH != 0, false, true)? {
         Where::Full(dirfd, path) => (dirfd, path),
         Where::Fast(dirfd, path) => {
             // The file type is needed to recognise a link.
-            sys!(nr::STATX, dirfd, path, flags | AT_SYMLINK_NOFOLLOW, c.a[3] | STATX_TYPE | 0x2 | links::statx_mask(), c.a[4])?;
-            let mode = user::read::<u16>(c.a[4] + 28)? as u32;
-            if !follow || mode & S_IFMT != S_IFLNK {
-                let stub = links::fix_statx(c.a[4], c.a[2], c.a[3])?;
-                present_statx(c, stub, dirfd, path)?;
-                return Ok(0);
+            sys!(nr::STATX, dirfd, path, flags | AT_SYMLINK_NOFOLLOW, c.a[3] | STATX_TYPE | 0x2 | links::statx_mask(), &mut statx as *mut Statx)?;
+            if !follow || statx.u16(STATX_MODE) as u32 & S_IFMT != S_IFLNK {
+                return finish_statx(c, statx, dirfd, path);
             }
             match c.full(0, 1, true, false)? {
                 Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path),
@@ -335,15 +336,15 @@ unsafe fn statx(c: &mut Call) -> Res {
         }
     };
     // The engine needs the mode to recognise a record.
-    sys!(nr::STATX, dirfd, path, c.a[2], c.a[3] | links::statx_mask() | STATX_TYPE | 0x2, c.a[4])?;
-    let stub = links::fix_statx(c.a[4], c.a[2], c.a[3])?;
-    present_statx(c, stub, dirfd, path)?;
-    Ok(0)
+    sys!(nr::STATX, dirfd, path, c.a[2], c.a[3] | links::statx_mask() | STATX_TYPE | 0x2, &mut statx as *mut Statx)?;
+    finish_statx(c, statx, dirfd, path)
 }
 
 unsafe fn fstat(c: &mut Call) -> Res {
-    c.forward()?;
-    meta::present_stat(&mut c.work.meta, meta::Source::Fd(c.a[0] as i32), c.a[1])?;
+    let mut stat = Stat::default();
+    sys::fstat(c.a[0] as i32, &mut stat)?;
+    meta::present_stat(&mut c.work.meta, meta::Source::Fd(c.a[0] as i32), &mut stat);
+    user::write(c.a[1], stat)?;
     Ok(0)
 }
 
@@ -576,7 +577,6 @@ unsafe fn chroot(c: &mut Call) -> Res {
     }
 }
 
-/// Rewrites a UNIX socket address so that its path names the host file.
 /// A socket address rewritten for the host, and a descriptor to close
 /// after the call when the rewrite needed one.
 struct SocketAddress {
@@ -640,16 +640,6 @@ unsafe fn socket_address(c: &mut Call, addr: usize, len: usize, follow: bool) ->
     Ok(SocketAddress { addr: out.as_ptr() as usize, len: 2 + host.len() + 1, dir })
 }
 
-/// Errors that root would not have seen become success when the guest
-/// holds the capability that grants the operation, as under fake root:
-/// the host refuses because the file belongs to another Android user.
-fn as_root(result: Res, capability: u32) -> Res {
-    match result {
-        Err(EPERM) | Err(EACCES) if state::with(|state| state.creds.capable(capability)) => Ok(0),
-        result => result,
-    }
-}
-
 /// Owner permissions every directory keeps on the host. Root is not bound
 /// by permission bits, but the Android user that owns the files is: a
 /// directory dpkg creates with mode 0 and fixes up later would otherwise
@@ -693,19 +683,30 @@ unsafe fn xattr(c: &mut Call, target: usize) -> Res {
     }
     let result = sys!(c.nr, target, a[1], a[2], a[3], a[4]);
     if matches!(c.nr, nr::SETXATTR | nr::LSETXATTR | nr::FSETXATTR) && privileged_xattr(a[1]) {
-        return as_root(result, CAP_SYS_ADMIN);
+        return meta::as_root(result, CAP_SYS_ADMIN);
     }
     if !lists || a[2] == 0 {
         return result;
     }
     let len = result?;
+    // Filtered in pieces of whole names, each moved down over the names
+    // removed before it: the list may be longer than the buffer.
     let list = &mut c.work.bufs.buf;
-    if len > list.len() {
-        return Ok(len);
+    let (mut read, mut kept) = (0, 0);
+    while read < len {
+        let piece = (len - read).min(list.len());
+        user::read_bytes(a[1] + read, &mut list[..piece])?;
+        let whole = if read + piece == len {
+            piece
+        } else {
+            // A name is far shorter than the buffer, so one always ends in it.
+            list[..piece].iter().rposition(|byte| *byte == 0).map_or(piece, |at| at + 1)
+        };
+        let left = ue2_core::meta::filter_list(&mut list[..whole]);
+        user::write_bytes(a[1] + kept, &list[..left])?;
+        kept += left;
+        read += whole;
     }
-    user::read_bytes(a[1], &mut list[..len])?;
-    let kept = ue2_core::meta::filter_list(&mut list[..len]);
-    user::write_bytes(a[1], &list[..kept])?;
     Ok(kept)
 }
 
@@ -864,11 +865,10 @@ unsafe fn sigprocmask(c: &mut Call) -> Res {
 /// The descriptor limit. The real limit must stay above the engine's
 /// island or the next exec could not place its descriptors, so a lower
 /// request is remembered and reported back without being applied.
-unsafe fn rlimit(c: &mut Call, pid: usize, resource: usize, new: usize, old: usize) -> Res {
+unsafe fn rlimit(pid: usize, resource: usize, new: usize, old: usize) -> Res {
     if resource != RLIMIT_NOFILE || (pid != 0 && pid as i32 != sys::getpid()) {
         return sys!(nr::PRLIMIT64, pid, resource, new, old);
     }
-    let _ = c;
     let floor = FD_ISLAND_LAST as u64 + 1;
     let mut real = [0u64; 2];
     sys!(nr::PRLIMIT64, 0, RLIMIT_NOFILE, 0, real.as_mut_ptr())?;
@@ -959,7 +959,9 @@ unsafe fn clone(c: &mut Call) -> Outcome {
     let own_stack = stack_top != 0 && stack_top != c.uc.sp();
 
     let vfork = shares_memory && flags & CLONE_VFORK != 0;
-    let child_flags = if clears_handlers { signal::CHILD_REINSTALL } else { 0 } | if vfork { signal::CHILD_VFORK } else { 0 };
+    let child_flags = if clears_handlers { signal::CHILD_REINSTALL } else { 0 }
+        | if vfork { signal::CHILD_VFORK } else { 0 }
+        | if shares_memory { 0 } else { signal::CHILD_FORK };
 
     if own_stack {
         // The child starts on its own stack, where no engine frame exists.
@@ -974,7 +976,17 @@ unsafe fn clone(c: &mut Call) -> Outcome {
         } else {
             a[1] = frame;
         }
+        // A new process (not a thread, not a vfork child) gets a copy of
+        // the engine's memory: the same locks as for `fork` must be free
+        // in it, which its hook takes care of.
+        let new_process = !shares_memory;
+        if new_process {
+            signal::lock_for_fork();
+        }
         let result = sys::check(sys::clone_onto_frame(c.nr, a, signal::child_hook));
+        if new_process {
+            signal::unlock_after_fork();
+        }
         if vfork {
             if let Ok(pid) = result {
                 state::leave_vfork_child(pid as i32);
@@ -1021,18 +1033,13 @@ unsafe fn clone(c: &mut Call) -> Outcome {
 }
 
 unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool) -> Outcome {
-    // No thread may hold the state lock at the instant of the fork, or the
-    // child would inherit it locked for ever; and no thread may be between
-    // placing a cached directory descriptor and recording it, or the
-    // child's table and cache would disagree.
-    fs::lock_cache();
-    state::lock();
+    // See `signal::lock_for_fork`. Both sides come back through here.
+    signal::lock_for_fork();
     let result = sys::call(c.nr, a);
-    state::unlock();
-    fs::unlock_cache();
+    signal::unlock_after_fork();
     match result {
         Ok(0) => {
-            pool::only_holder_is(c.top);
+            pool::only_holder_is(Some(c.top));
             if clears_handlers {
                 signal::install(signal::ignored_faults());
             }
@@ -1052,20 +1059,24 @@ unsafe fn execve(c: &mut Call) -> Outcome {
         (AT_FDCWD, c.a[0], c.a[1], c.a[2], true, false)
     };
     let work = &mut *c.work;
-    match resolve_user(&mut work.bufs, &mut work.r1, dirfd, path, follow, allow_empty) {
+    let len = match user::read_cstr(path, &mut work.bufs.upath) {
+        Ok(0) if allow_empty => return failed(ENOSYS),
+        Ok(0) => return failed(ENOENT),
+        Ok(len) => len,
+        Err(errno) => return failed(errno),
+    };
+    // Resolution leaves the path it was given in place.
+    let mut name = [0u8; ue2_core::shebang::HEADER_LEN];
+    let shown = len.min(name.len());
+    name[..shown].copy_from_slice(&work.bufs.upath[..shown]);
+    match resolve_buffered(&mut work.bufs, &mut work.r1, dirfd, len, follow) {
         Ok(Loc::Host) => {}
         // Executing a bare descriptor or an unnamed directory entry is not
         // supported yet.
         Ok(Loc::Raw) => return failed(ENOSYS),
         Err(errno) => return failed(errno),
     }
-    let mut name = [0u8; ue2_core::shebang::HEADER_LEN];
-    let len = match user::read_cstr(path, &mut work.bufs.upath) {
-        Ok(len) => len.min(name.len()),
-        Err(errno) => return failed(errno),
-    };
-    name[..len].copy_from_slice(&work.bufs.upath[..len]);
-    match exec::prepare(work, &name[..len], argv, envp, c.uc.sigmask()) {
+    match exec::prepare(Some(c.top), work, &name[..shown], argv, envp, c.uc.sigmask()) {
         Ok(tail) => Outcome::Exec(tail),
         Err(errno) => failed(errno),
     }
@@ -1123,7 +1134,7 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::FCHOWN => meta::chown(&mut c.work.meta, meta::Source::Fd(a[0] as i32), true, a[1] as u32, a[2] as u32),
         nr::UTIMENSAT => {
             if a[1] == 0 {
-                return as_root(c.forward(), CAP_FOWNER);
+                return meta::as_root(c.forward(), CAP_FOWNER);
             }
             let flags = a[3] as u64;
             let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
@@ -1135,7 +1146,7 @@ unsafe fn simple(c: &mut Call) -> Res {
                 }
                 None => (dirfd, path, flags),
             };
-            as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], flags), CAP_FOWNER)
+            meta::as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], flags), CAP_FOWNER)
         }
         nr::TRUNCATE | nr::STATFS => {
             let path = c.path(0, true)?;
@@ -1188,12 +1199,12 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::CONNECT => {
             let address = socket_address(c, a[1], a[2], true)?;
             let (addr, len) = (address.addr, address.len);
-            address.done(pool::interruptible(nr::CONNECT, [a[0], addr, len, 0, 0, 0]))
+            address.done(pool::interruptible(Some(c.top), nr::CONNECT, [a[0], addr, len, 0, 0, 0]))
         }
         nr::SENDTO => {
             let address = socket_address(c, a[4], a[5], true)?;
             let (addr, len) = (address.addr, address.len);
-            address.done(pool::interruptible(nr::SENDTO, [a[0], a[1], a[2], a[3], addr, len]))
+            address.done(pool::interruptible(Some(c.top), nr::SENDTO, [a[0], a[1], a[2], a[3], addr, len]))
         }
 
         nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::SETUID
@@ -1209,9 +1220,9 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::CLOSE | nr::FCNTL | nr::IOCTL | nr::DUP3 => Err(EBADF),
         nr::CLOSE_RANGE => close_range(c),
         nr::MMAP => mmap(c),
-        nr::PRLIMIT64 => rlimit(c, a[0], a[1], a[2], a[3]),
-        nr::GETRLIMIT => rlimit(c, 0, a[0], 0, a[1]),
-        nr::SETRLIMIT => rlimit(c, 0, a[0], a[1], 0),
+        nr::PRLIMIT64 => rlimit(a[0], a[1], a[2], a[3]),
+        nr::GETRLIMIT => rlimit(0, a[0], 0, a[1]),
+        nr::SETRLIMIT => rlimit(0, a[0], a[1], 0),
         nr::PRCTL => match a[0] {
             // Guest filters would see the engine's own calls; until they
             // are interpreted in guest terms they are refused, as on a

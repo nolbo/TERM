@@ -137,13 +137,26 @@ fn for_each_child(found: &mut dyn FnMut(i32)) {
                 listed = false;
                 return;
             };
-            let read = sys!(nr::READ, fd, children.as_mut_ptr(), children.len()).unwrap_or(0);
-            sys::close(fd as i32);
-            for pid in children[..read].split(|byte| *byte == b' ') {
-                if let Some(pid) = ue2_core::procfs::parse_pid(pid) {
-                    found(pid);
+            // The list may not fit in one read: only whole numbers are
+            // taken, and a number cut at the end of the buffer is kept for
+            // the next read.
+            let mut kept = 0;
+            loop {
+                let Ok(read) = sys!(nr::READ, fd, children[kept..].as_mut_ptr(), children.len() - kept) else { break };
+                let end = kept + read;
+                let whole = if read == 0 { end } else { children[..end].iter().rposition(|byte| *byte == b' ').map_or(0, |at| at + 1) };
+                for pid in children[..whole].split(|byte| *byte == b' ') {
+                    if let Some(pid) = ue2_core::procfs::parse_pid(pid) {
+                        found(pid);
+                    }
                 }
+                if read == 0 || whole == 0 && end == children.len() {
+                    break;
+                }
+                children.copy_within(whole..end, 0);
+                kept = end - whole;
             }
+            sys::close(fd as i32);
         });
         sys::close(dir as i32);
     }
@@ -169,8 +182,9 @@ fn for_each_child(found: &mut dyn FnMut(i32)) {
     sys::close(dir as i32);
 }
 
-/// Calls `found` with every entry name of the directory open on `dir`.
-fn for_each_entry(dir: i32, buffer: &mut [u8; 4096], found: &mut dyn FnMut(&[u8])) {
+/// Calls `found` with every entry name of the directory open on `dir` that
+/// starts with a digit.
+pub fn for_each_entry(dir: i32, buffer: &mut [u8; 4096], found: &mut dyn FnMut(&[u8])) {
     loop {
         let Ok(count) = sys!(nr::GETDENTS64, dir, buffer.as_mut_ptr(), buffer.len()) else { break };
         if count == 0 {
@@ -458,7 +472,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let program = arg(index);
     enter(work, program);
     let argv = stack.argv.add(index) as usize;
-    let errno = match exec::prepare(work, program, argv, stack.envp as usize, sys::sigmask() & !UNBLOCKABLE) {
+    let errno = match exec::prepare(None, work, program, argv, stack.envp as usize, sys::sigmask() & !UNBLOCKABLE) {
         Ok(tail) => {
             let errno = exec::commit(&tail);
             exec::abandon(&tail);

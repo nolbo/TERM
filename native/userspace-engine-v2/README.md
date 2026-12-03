@@ -8,7 +8,10 @@ thread, with no tracer and no helper process.
 - Status, measurements and decisions: [`docs/USERSPACE_ENGINE_V2_IMPLEMENTATION.md`](../../docs/USERSPACE_ENGINE_V2_IMPLEMENTATION.md)
 
 This is independent of `native/userspace-engine` and shares no code with it.
-It is not wired into the product.
+The app ships it (`android-runtime/src/main/rootless/ue2/ue2`, pinned by
+`android-runtime/rootless-engine-v2.sha256`; rebuild it with
+`tools/rootless/prepare-engine-v2.py`) and uses it as the default Userspace
+Linux engine on devices with 4 KiB pages.
 
 ```sh
 cargo test -p ue2-core     # pure logic

@@ -261,6 +261,8 @@ pub fn resolve<H: Host>(
     let mut links = 0u32;
     // Set while the last pushed component has not been proven a directory.
     let mut unproven = false;
+    // Set while `out.host` is the host path of `out.guest`.
+    let mut host_current = false;
 
     loop {
         let pending = &scratch.pending[which];
@@ -295,16 +297,28 @@ pub fn resolve<H: Host>(
                 unproven = false;
             }
             out.guest.pop_component();
+            host_current = false;
             continue;
         }
 
         let parent_len = out.guest.len();
+        let parent_host_current = host_current;
         out.guest.push_component(name)?;
+        host_current = false;
         if is_last && !follow_final && !trailing_slash {
             break;
         }
 
-        ns.to_host(out.guest.as_bytes(), &mut out.host)?;
+        // Below a directory whose host path is known, a component maps to
+        // that path and its name, unless a bind is grafted exactly there:
+        // every other bind that covers it covers the directory too.
+        if parent_host_current && parent_len > 1 && !ns.binds.iter().any(|bind| bind.guest == out.guest.as_bytes()) {
+            out.host.push(b"/")?;
+            out.host.push(name)?;
+        } else {
+            ns.to_host(out.guest.as_bytes(), &mut out.host)?;
+        }
+        host_current = true;
         match host.readlink(out.guest.as_bytes(), &out.host, &mut scratch.target) {
             Link::NotLink => unproven = true,
             Link::Unresolvable => {
@@ -336,13 +350,16 @@ pub fn resolve<H: Host>(
                     out.guest.truncate(parent_len);
                 }
                 unproven = false;
+                host_current = false;
             }
         }
     }
 
     let pending = &scratch.pending[which];
     let wants_directory = end > 0 && pending[end - 1] == b'/';
-    ns.to_host(out.guest.as_bytes(), &mut out.host)?;
+    if !host_current {
+        ns.to_host(out.guest.as_bytes(), &mut out.host)?;
+    }
     if wants_directory && out.guest.len() > 1 {
         out.host.push(b"/")?;
     }
