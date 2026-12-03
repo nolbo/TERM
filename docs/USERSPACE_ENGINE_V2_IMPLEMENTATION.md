@@ -458,6 +458,25 @@ APK(가속 PRoot + ue2)를 설치해 Ubuntu 24.04 실행환경 두 개(PRoot, ue
 이름의 역슬래시를 거부하던 기존 검사(systemd의 `system-systemd\x2dcryptsetup.slice` 같은 이름이 있는 전체 백업은
 PRoot도 복원 실패)를 고쳤다.
 
+**16 KiB page 메모리 추정(redroid, 2026-12-03, 실기기 없음).** `tools/rootless/page16-estimate.py`는 같은 사용자 프로세스의
+`/proc/<pid>/pagemap`(4 KiB마다 present·exclusive 비트)을 16 KiB 창으로 묶어, 창 안의 4 KiB 하나라도 있으면 그 16 KiB가
+올라오고, 하나라도 exclusive면 16 KiB가 private 사본이 된다고 보고 계산한다(공유 부분은 smaps의 공유 비율 유지).
+제품 실행 구성 replay(ue2 Debian (8), 가속 PRoot Debian (7))를 두 대상과 파일을 공유하지 않는 세 번째 rootfs(Ubuntu)의
+분석기로 각 2회 측정했다(±20 kB 일치). 분석기를 대상과 같은 rootfs에서 돌리면 bash·libc 페이지가 공유되어 그쪽 엔진이
+유리해지므로 피했다.
+
+| 세션 PSS | ue2 4 KiB(측정) → 16 KiB(추정) | 가속 PRoot 4 KiB → 16 KiB |
+| --- | --- | --- |
+| bash + sleep 1개 + 엔진 | 3,942 → 4,536 kB | 4,966 → 6,318 kB |
+| bash + sleep 21개 + 엔진 | 7,142 → 12,053 kB | 7,669 → 12,816 kB |
+| 프로세스 하나(sleep)당 | 246 → 463 kB(×1.9) | 205 → 392 kB(×1.9) |
+| 엔진 프로세스(supervisor / tracer) | 160 → 256 kB | 1,220–1,550 → 2,120–2,500 kB |
+
+16 KiB에서도 두 엔진의 프로세스당 메모리는 같은 비율(약 1.9배)로 늘고, PRoot의 tracer는 더 커진다. ue2는 2개
+세션에서 28%, 22개 세션에서 6% 적을 것으로 추정되며(4 KiB에서는 21%, 7%), 이 측정 조건에서 두 엔진이 같아지는 지점은
+4 KiB와 16 KiB 모두 프로세스 약 30–35개다(가속 PRoot의 실행환경별 NSS 캐시는 제외). 실제 16 KiB 커널은 매핑 배치가 달라
+값은 추정이며, 동작 여부는 이 방법으로 확인할 수 없다.
+
 **기본 엔진 결정(2026-12-02, 사용자).** 실기기 결과를 보고 ue2는 실험실 옵션으로 유지한다. 기본 전환 전에 ue2 실행환경의
 백업·복원(소유권 기록과 링크 저장소 포함)과 다른 기기(특히 16 KiB page 기기)에서의 같은 점검을 마친다.
 
