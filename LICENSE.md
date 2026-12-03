@@ -9,4 +9,4 @@ Third-party components retain their respective licenses and copyright notices, i
 ### Exceptions
 
 - [Terminal Emulator for Android](https://github.com/jackpal/Android-Terminal-Emulator) code is used which is released under [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Check [`terminal-view`](terminal-view) and [`terminal-emulator`](terminal-emulator) libraries.
-- Check [`termux-shared/LICENSE.md`](termux-shared/LICENSE.md) for `termux-shared` library related exceptions.
+- Earlier revisions included Termux's `termux-shared` library (GPLv3 only, with MIT/Apache-2.0 exceptions listed in its own `LICENSE.md`). It is no longer part of TERM; its sources and license notes remain in git history at commit `38cecedfae75f688a1497c71057bae90f406ea7f`.

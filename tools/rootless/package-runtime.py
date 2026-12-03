@@ -8,6 +8,48 @@ from pathlib import Path
 import tarfile
 
 
+SOURCE_FILES = (
+    'README.md',
+    'build-proot-arm64.sh',
+    'proot-android.patch',
+    'proot-perf.patch',
+    'proot-faststat.patch',
+    'proot-emulated-links.patch',
+    'proot-single-guard.patch',
+    'proot-emulated-fstat-entry.patch',
+    'proot-rename-local.patch',
+    'proot-unlink-local.patch',
+    'proot-unpack-unlink.patch',
+    'proot-fd-utimens.patch',
+    'proot-pin-fd.patch',
+    'proot-exec-thread.patch',
+    'proot-stat-identity.patch',
+    'proot-link-path.patch',
+    'proot-restart-path.patch',
+    'proot-fd-scope.patch',
+    'faststat/README.md',
+    'faststat/build.sh',
+    'faststat/faststat.c',
+    'faststat/fastfd.c',
+    'faststat/protocol.h',
+    'faststat/open-nofollow.h',
+    'faststat/fallback-probe.h',
+    'faststat/test.c',
+    'faststat/open-test.c',
+    'faststat/trampoline-test.c',
+    'faststat/stat-entry-test.c',
+    'faststat/fd-test.c',
+    'faststat/close-fallback-test.c',
+    'faststat/single-check-test.c',
+    'faststat/emulated-fstat-entry-test.c',
+    'faststat/fd-utimens-test.c',
+    'faststat/identity-regression-test.c',
+    'faststat/link-mutation-test.c',
+    'faststat/fallback-cost-test.c',
+    'io/stdio-buffer.c',
+)
+
+
 def write_archive(path, entries):
     with path.open('wb') as output:
         with gzip.GzipFile(fileobj=output, mode='wb', filename='', mtime=0) as compressed:
@@ -32,14 +74,12 @@ def main():
                   [(name, (args.payload / name).read_bytes(), 0o755)
                    for name in ('proot', 'proot-loader', 'libproot-faststat.so')])
     entries = []
-    # Build inputs and regression sources only. Exclude the downloader containing
-    # this archive's digest to avoid a self-referential archive hash.
-    for path in sorted((root / 'tools/rootless').rglob('*')):
-        if (path.is_file() and not path.is_symlink()
-                and path.suffix in {'.c', '.h', '.patch', '.sh', '.py', '.md', '.json'}
-                and path.name != 'prepare-release-runtime.py'
-                and '__pycache__' not in path.parts):
-            entries.append((str(path.relative_to(root)), path.read_bytes(), 0o755 if path.suffix == '.sh' else 0o644))
+    # Exactly the corresponding source for the payload: the two build scripts, the
+    # patches and sources they read, and their documentation. prepare-release-runtime.py
+    # is excluded because it pins this archive's digest.
+    for name in SOURCE_FILES:
+        path = root / 'tools/rootless' / name
+        entries.append((str(path.relative_to(root)), path.read_bytes(), 0o755 if path.suffix == '.sh' else 0o644))
     for name in ('proot-GPL-2.0-or-later.txt', 'talloc-GPL-3.0.txt', 'libandroid-shmem-BSD-3-Clause.txt'):
         path = root / 'android-app/src/main/assets/licenses' / name
         entries.append((str(path.relative_to(root)), path.read_bytes(), 0o644))

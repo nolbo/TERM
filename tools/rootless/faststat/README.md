@@ -14,7 +14,7 @@ exec로 독립 테이블이 확인된 작업은 가속을 유지한다. 해제�
 tracer 처리로 돌아가고 다음 exec에서 다시 가속된다. 사용자 소유 O_PATH FD를
 추정해 닫지 않는다. 단일 태스크 작업의 가속은 유지되지만 다중 스레드 경로 조회의
 과거 성능 수치는 이 정책에 그대로 적용되지 않는다. 대응하는 PRoot와 DSO를 함께
-배포해야 하며, [현재 exec/fork 회귀 하네스](../regression/README.md)에서 이 조건을 검사한다.
+배포해야 하며, 현재 exec/fork 회귀 하네스 (`tools/rootless/regression/README.md`, git history `38cecedf`)에서 이 조건을 검사한다.
 
 해제 후 반복 signal mask·PID 조회 제거와 독립 작업의 가속 유지, Android 62개 assertion 및 제한된 3쌍 진단은 [FD 계통 개선 기록](FALLBACK_COST.md)에 정리했다. 같은 작업의 다중 thread 가속을 복원하거나 제품 기본 배포판을 교체한 것은 아니다.
 

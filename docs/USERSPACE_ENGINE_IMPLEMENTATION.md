@@ -1,5 +1,7 @@
 # 자체 Userspace 엔진 구현 현황
 
+> **역사 문서.** 이 문서는 폐기된 v1 자체 엔진(`native/userspace-engine/`, `tools/userspace-engine/`)의 기록이다. 해당 코드는 작업 트리에서 삭제되었고 커밋 `38cecedfae75f688a1497c71057bae90f406ea7f`의 git 이력에 남아 있다. 현재 엔진은 [USERSPACE_ENGINE_V2_DESIGN.md](USERSPACE_ENGINE_V2_DESIGN.md)를 따른다.
+
 2026-10-29. [설계](USERSPACE_ENGINE_DESIGN.md)의 실제 구현과 검증을 기록한다.
 최종 목표는 **기존 가속 PRoot보다 높은 호환성과 전반적인 Linux·실사용 성능의 우위**다.
 현재는 S0/S1의 첫 진입 경로와 실제 ELF 적재 실험을 구현했으며 G0도 아직 완료하지 않았다.
@@ -7,7 +9,7 @@
 
 ## 1. 구현된 코드
 
-소스는 [독립 workspace](../native/userspace-engine/README.md)에 있으며 외부 Cargo
+소스는 독립 workspace(`native/userspace-engine/README.md`)에 있으며 외부 Cargo
 의존성이 없다. 필요한 네 crate부터 추가했고 launcher와 미완료 subsystem의 빈
 stub은 생성하지 않았다.
 
@@ -58,8 +60,8 @@ PT_LOAD 공유 page·실행 stack·적재되지 않는 PHDR은 명시적으로 �
 ## 2. 확인한 결과와 한계
 
 정확한 artifact hash와 결과는
-[entry 기록](../native/userspace-engine/tests/results/entry-20261029.json)과
-[loader 기록](../native/userspace-engine/tests/results/loader-20261029.json)에 있다.
+entry 기록(`native/userspace-engine/tests/results/entry-20261029.json`)과
+loader 기록(`native/userspace-engine/tests/results/loader-20261029.json`)에 있다.
 
 | 검사 | 결과 |
 | --- | --- |

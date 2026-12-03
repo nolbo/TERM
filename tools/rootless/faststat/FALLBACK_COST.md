@@ -15,7 +15,7 @@
 | 검사 | 결과와 범위 |
 | --- | --- |
 | 해제된 경로의 반복 처리 | shared 모드의 20회 묶음에서 새 thread의 signal mask **240→0회**, PID 조회 **120→0회**. context 모드는 **200→0회**, **100→0회**. 기존 mapping·fork child에서도 수정판은 두 counter가 0이고 내용·identity·ENOENT/EFAULT가 유지된다. 호스트 네 모드와 Android 네 모드 PASS. |
-| host exec/fork/signal/FD | [102/102 PASS](../regression/results/host-fd-scope-2026-09-30.json): native/emulated·plain/tracer/preload·static/dynamic 조합과 독립 exec reader의 가속 유지. 시간 채택 자료가 아니다. |
+| host exec/fork/signal/FD | 102/102 PASS (`tools/rootless/regression/results/host-fd-scope-2026-09-30.json`, git history `38cecedf`): native/emulated·plain/tracer/preload·static/dynamic 조합과 독립 exec reader의 가속 유지. 시간 채택 자료가 아니다. |
 | Android 정확성 | 기존 core·private clone·unshare·restart 56개와 해제 dispatcher 4개·독립 계통 2개, **62/62 PASS**. 일반 앱 UID, Ubuntu 24.04, native/emulated. |
 | 독립 작업 동시성 진단 | Debian 13 emulated에서 reader가 stat/lstat 10,000회 수행하고 별도 exec 작업은 fork/CLONE_FILES clone을 101회 수행한다. 기존/수정판 3쌍을 교대했고 FD timestamp 직행은 양쪽 모두 끈 상태다. reader 구간 중앙값 **262.29→93.53ms**, 약 **64.3% 단축**, 가속 성공 **0→10,000회**. 전체 workflow·Git·설치·에이전트 완료 시간 개선율이 아니다. |
 | 첫 dispatcher 수정의 Git | [1만 파일·2쌍](results/fallback-git-2026-09-30.json): default status 중앙값 **288.34→294.00ms**, diff **265.37→265.05ms**. system CPU 중앙값은 **58.50→39.22ms**, **54.98→28.73ms**지만 시간 이득은 뚜렷하지 않았다. stdout hash가 같고 사용자 Git 설정은 바꾸지 않았다. 이 표본은 최종 FD 계통 수정 전 엔진으로 측정했다. |
@@ -25,7 +25,7 @@
 
 ## 재현
 
-고정 프로덕션 PRoot·loader·DSO와 APK 준비 방법은 [로컬 payload 문서](../WORKLOAD_PAYLOAD.md)에 있다. 회귀 runner는 [exec/fork 하네스](../regression/README.md)에 명시한 scratch root를 사용한다. probe 빌드는 기존 ARM64 glibc 호스트의 Clang을 사용하며 다운로드하지 않는다.
+고정 프로덕션 PRoot·loader·DSO와 APK 준비 방법은 로컬 payload 문서 (`tools/rootless/WORKLOAD_PAYLOAD.md`, git history `38cecedf`)에 있다. 회귀 runner는 exec/fork 하네스 (`tools/rootless/regression/README.md`, git history `38cecedf`)에 명시한 scratch root를 사용한다. probe 빌드는 기존 ARM64 glibc 호스트의 Clang을 사용하며 다운로드하지 않는다.
 
 ```sh
 PROOT_BUILD_TEST_PROBES=1 bash tools/rootless/faststat/build.sh /tmp/rootless-fallback-probe

@@ -241,7 +241,7 @@ seccomp 가속 끔에서 통과했다. 셸의 권한·변경·링크 회귀도 �
 
 ## 7단계: 비특권 파일 디스크립터 전달 가능성 검증
 
-[별도 전송 실험](../tools/rootless/notify/README.md)을 구현했다. 고정 파일의
+별도 전송 실험 (`tools/rootless/notify/README.md`, git history `38cecedf`)을 구현했다. 고정 파일의
 USER_NOTIF/ADDFD_SEND 전달, 메모리 읽기, CLOEXEC, 오류 및 취소 요청 검사를
 Android 앱 UID에서 통과했다. 중앙 실행 로더로 실행하는 별도 앱 시험도
 통과했다. APK에 포함한 고정 시험 이름만 허용하며 제품 APK에 실행 파일을
@@ -302,7 +302,7 @@ UI 및 외부 서비스 변경이 없어 replicant/context7/codex_apps는 사용
 
 ## 9단계: 읽기 전용 open의 PRoot 통합과 부정적 성능 결과
 
-[notification 통합](../tools/rootless/notify/README.md)을 별도 빌드·실행 옵션으로
+notification 통합 (`tools/rootless/notify/README.md`, git history `38cecedf`)을 별도 빌드·실행 옵션으로
 구현했다. 실제 binding/경로 변환, 단순 경로의 kernel 검증, FD 전달과
 ptrace/notification 혼합 이벤트 대기를 연결했다. 종료 경쟁 조건을 수정하고
 파일 읽기·flags·오류·동시 자식·자식 종료·guest seccomp 회귀를 통과했다.
@@ -375,7 +375,7 @@ Gradle의 최초 실행은 샌드박스 캐시 쓰기 제한으로 실패했고 
 
 ## 11단계: close 추적과 권한 모사 비용 분리
 
-[파일 작업 한정 close probe](../tools/rootless/close-probe/README.md)를 별도
+파일 작업 한정 close probe (`tools/rootless/close-probe/README.md`, git history `38cecedf`)를 별도
 빌드 옵션으로 구현했다. 일반 close도 추적하며 pipe 여부를 읽는 비용을
 생략했을 때 얻을 수 있는 효과를 측정한다. 특수 FD bookkeeping을 생략하므로
 일반 실행에 적용할 수 없으며 제품 기본값을 바꾸지 않았다.
@@ -440,10 +440,10 @@ Android 모듈 변경이 없어 Gradle은 재실행하지 않았다. UI/외부 A
 다른 MCP는 사용하지 않았다. patch 파일의 정상적인 context 공백은 기존 patch와
 같은 .gitattributes 규칙으로 처리했다.
 
-[단회 확인](../tools/rootless/notify/results/thread-spot-2026-09-16.json)에서
+단회 확인 (`tools/rootless/notify/results/thread-spot-2026-09-16.json`, git history `38cecedf`)에서
 작은 파일 읽기만 개선 방향이었고 import/tar의 이점은 확인하지 못했다.
 이는 개발 확인이며 확정적인 성능 비교가 아니다. 전체 7회 비교를 반복하지 않았다.
-[구조와 검증 범위](../tools/rootless/notify/README.md)에 해시와 제약을 기록했다.
+구조와 검증 범위 (`tools/rootless/notify/README.md`, git history `38cecedf`)에 해시와 제약을 기록했다.
 특수 파일·auxv·guest ptracer와 새 배포판 설치 검증이 남아 있으므로 기본 적용하지
 않았다. **전체 2배 및 파일 I/O 목표는 계속 미달성이다.**
 
@@ -468,7 +468,7 @@ incremental 설치 미지원은 streamed 설치로 해결했다. 장치 번호�
 
 성능 비교는 추가 실행하지 않았다. 설치 시간은 배속 근거가 아니며, FIFO/TTY,
 guest ptracer와 stock Android/F2FS 검증은 남는다. 제품 기본 엔진도 유지했다.
-[후보의 구현·검증 범위](../tools/rootless/notify/README.md)와
+후보의 구현·검증 범위 (`tools/rootless/notify/README.md`, git history `38cecedf`)와
 [새 설치 절차](ROOTLESS_FRESH_INSTALL_TEST.md)에 기록했다.
 **전체 2배 및 파일 I/O 성능 목표는 계속 미달성이다.**
 
@@ -485,7 +485,7 @@ ARM64 빌드와 Android MCP의 파이프 회귀(스레드/기존 대기 방식)�
 FD flags와 재열기한 FD flags가 독립적인지, /proc/fd 경로의 named FIFO를
 익명 파이프로 오인하지 않는지도 검사했다.
 
-후보는 1495a9...이며 [구현과 검증 기록](../tools/rootless/notify/README.md)에
+후보는 1495a9...이며 구현과 검증 기록 (`tools/rootless/notify/README.md`, git history `38cecedf`)에
 전체 해시를 남겼다. 커널 5.10/6.1/6.17의 pipe 구현으로 대기 조건을 확인했다.
 APK 증분 설치 실패는 streamed 설치로 해결했다. UI/외부 앱 변경이 없어
 다른 MCP는 사용하지 않았다. 성능 비교와 새 설치는 반복하지 않았고 Android
@@ -669,7 +669,7 @@ incremental 설치 미지원은 streamed로 해결했다. Context7의 일반 sec
 다만 같은 엔진의 off/on 각 1회에서 작은 파일 읽기 97.280→99.779ms,
 tar 689.313→705.932ms로 빨라지지 않았다. 반복 비교의 확정 결과는 아니지만
 채택 근거도 없으므로 실험 경로로만 남겼다.
-[조건과 원시 결과](../tools/rootless/notify/results/close-transport-2026-09-16.json).
+조건과 원시 결과 (`tools/rootless/notify/results/close-transport-2026-09-16.json`, git history `38cecedf`).
 전체 비교·새 배포판 설치·Android Gradle은 반복하지 않았다.
 다음은 알림 전환 자체의 비용과 닫기 추적을 제거할 수 있는 FD 상태 설계다.
 **전체 2배 및 파일 I/O 성능 목표는 계속 미달성이다.**
@@ -683,7 +683,7 @@ tar 689.313→705.932ms로 빨라지지 않았다. 반복 비교의 확정 결�
 Context7의 정보가 부족해 Linux 6.17 원문으로 ioctl 인자와 적용 범위를 확인했다.
 
 그러나 각 1회 확인에서 작은 파일 읽기 99.349→106.020ms, tar 추출
-703.870→787.940ms로 이득이 없었다. [조건과 결과](../tools/rootless/notify/results/sync-wake-2026-09-16.json).
+703.870→787.940ms로 이득이 없었다. 조건과 결과 (`tools/rootless/notify/results/sync-wake-2026-09-16.json`, git history `38cecedf`).
 기본 후보에 채택하지 않았으며 전체 비교·새 설치·Gradle은 반복하지 않았다.
 구형 커널 미지원 복귀는 미검증이다. incremental 설치 미지원은 streamed로
 해결했고 UI/외부 앱 MCP는 필요하지 않았다.

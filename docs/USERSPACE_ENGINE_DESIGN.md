@@ -1,5 +1,7 @@
 # Userspace Linux 자체 엔진 설계
 
+> **역사 문서.** 이 문서는 폐기된 v1 자체 엔진(`native/userspace-engine/`, `tools/userspace-engine/`)의 기록이다. 해당 코드는 작업 트리에서 삭제되었고 커밋 `38cecedfae75f688a1497c71057bae90f406ea7f`의 git 이력에 남아 있다. 현재 엔진은 [USERSPACE_ENGINE_V2_DESIGN.md](USERSPACE_ENGINE_V2_DESIGN.md)를 따른다.
+
 작성일: 2026-10-28. 2026-10-29 공개 바이너리 정적 분석, 실행 계약과 코드 구조 추가.
 상태: 설계 기준, G0 초기 구현 진행. 실제 범위와 검증은
 [구현 현황](USERSPACE_ENGINE_IMPLEMENTATION.md)을 따른다.
@@ -119,7 +121,7 @@ tracee 인자와 레지스터를 바꾸어 loader를 실행하고,
 
 독립 엔진의 syscall 명세·객체 모델·저장 형식·테스트는 새로 정의한다.
 기존 프로젝트의 내부 ABI, 패치 묶음, loader를 가져와 새 이름을 붙이지 않는다.
-Direct Linux는 [보존된 감사 기록](../tools/direct-linux/COMPATIBILITY_AUDIT.md)의
+Direct Linux는 보존된 감사 기록(`tools/direct-linux/COMPATIBILITY_AUDIT.md`)의
 신호·exec·정책 검증 누락을 참고하는 정도로 한정한다. 과거 성공 수치를 새 엔진의
 성능 근거로 쓰거나 당시 미완료 작업 목록을 새 구현 계획으로 승계하지 않는다.
 

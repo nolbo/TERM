@@ -15,9 +15,19 @@ builds, separately from the baseline payload documented below. The current
 [emulated-link revision](../../docs/ROOTLESS_EMULATED_ACCELERATION.md) also supports
 legacy storage without a native-hardlink migration.
 
+## Removed experiment harnesses
+
+Experiments that no build, CI job or product script uses were removed from the
+tree: `notify/`, `close-probe/` (with their PRoot patches), `faststat/rejected/`,
+`regression/`, `workloads/`, `prepare-workload-runtime.py`, `WORKLOAD_PAYLOAD.md`,
+`workload-device-run.sh`, `perf-guest.*`, `build-perf-test-apk.sh` and
+`native-links-package-test.sh`. Their sources and raw results remain in git
+history at commit `38cecedfae75f688a1497c71057bae90f406ea7f`; mentions below and
+in `docs/` refer to that commit.
+
 ## Local workload improvements
 
-The 2026-09-30 local workload profile adds exec/fork/signal and emulated-hardlink correctness fixes, plus a bounded FD-only timestamp fast path. [WORKLOAD_PAYLOAD.md](WORKLOAD_PAYLOAD.md) describes pinned offline source builds, the three required Gradle properties and APK verification. It remains opt-in: correctness passed, but representative package wall-time gains were not established and large-repository work regressed. [workloads/README.md](workloads/README.md) provides isolated package, Git/rg, Python, local replay and concurrency comparisons with explicit CLI/authentication gates.
+The 2026-09-30 local workload profile adds exec/fork/signal and emulated-hardlink correctness fixes, plus a bounded FD-only timestamp fast path. WORKLOAD_PAYLOAD.md (`tools/rootless/WORKLOAD_PAYLOAD.md`, git history `38cecedf`) describes pinned offline source builds, the three required Gradle properties and APK verification. It remains opt-in: correctness passed, but representative package wall-time gains were not established and large-repository work regressed. workloads/README.md (`tools/rootless/workloads/README.md`, git history `38cecedf`) provides isolated package, Git/rg, Python, local replay and concurrency comparisons with explicit CLI/authentication gates.
 
 ## File I/O measurements
 

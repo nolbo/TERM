@@ -2,9 +2,9 @@
 
 2026-09-30 사용자 지시에 따라 별도 Direct Linux 런타임의 개발·제품화를 중단하고 [기존 Userspace Linux 개선 설계](ROOTLESS_AGENT_PERFORMANCE.md)의 구현으로 전환했다. 기존 Android Native/Bionic, Userspace Linux, AVF 환경은 유지한다.
 
-**Rootless와의 호환성 동등성 및 C01–C45 전체 목표는 달성되지 않았다.** 아래 설계, 부분 성공, 성능 결과, 남은 한계는 2026-09-24부터의 연구 기록이며 현재 개발 계획이나 새 Rootless 성능 근거가 아니다. 소스·감사·원시 결과는 [중단된 실험 디렉터리](../tools/direct-linux/README.md)에 보존한다.
+**Rootless와의 호환성 동등성 및 C01–C45 전체 목표는 달성되지 않았다.** 아래 설계, 부분 성공, 성능 결과, 남은 한계는 2026-09-24부터의 연구 기록이며 현재 개발 계획이나 새 Rootless 성능 근거가 아니다. 소스·감사·원시 결과가 있던 `tools/direct-linux/`는 작업 트리에서 삭제했으며, 이를 포함한 마지막 커밋 `38cecedfae75f688a1497c71057bae90f406ea7f`의 git 이력에 보존한다. 아래 `tools/direct-linux/...` 경로는 모두 그 커밋 기준이다.
 
-제품 `NativeExecutableLoader`에서 `direct-linux-probe`와 `direct-linux-loader`를 제거했고, 관련 Android instrumentation은 [보관 디렉터리](../tools/direct-linux/archive/README.md)로 옮겨 활성 빌드에서 제외했다. 실험 빌드·패키징 스크립트도 기본적으로 실행을 거부하며, 명시적인 역사 재현 옵션만 허용한다. Direct Linux는 사용자 runtime 선택에 추가된 적이 없다.
+제품 `NativeExecutableLoader`에서 `direct-linux-probe`와 `direct-linux-loader`를 제거했고, 관련 Android instrumentation은 보관 디렉터리(`tools/direct-linux/archive/README.md`)로 옮겨 활성 빌드에서 제외했다. 실험 빌드·패키징 스크립트도 기본적으로 실행을 거부하며, 명시적인 역사 재현 옵션만 허용한다. Direct Linux는 사용자 runtime 선택에 추가된 적이 없다.
 
 이하의 요청·방향·완료 조건은 중단 전 실험의 기록이다.
 
@@ -109,7 +109,7 @@ APK 코드 안의 정확한 host syscall 호출 위치만 자체 필터의 예�
 
 ## 구현된 첫 시험
 
-소스와 재현법은 [tools/direct-linux](../tools/direct-linux/README.md)에 있다.
+소스와 재현법은 위 커밋의 `tools/direct-linux/README.md`에 있다.
 APK-owned Bionic 실행기가 ptracer 없이 SIGSYS를 받아 `/probe/이름`을 fixture
 디렉터리의 상대 경로로 바꾼다. 잘못된 포인터는 자기 프로세스에 대한 page-bounded
 `process_vm_readv`로 검사한다. handler는 malloc/stdio/잠금을 사용하지 않는다.
@@ -129,7 +129,7 @@ ARM64 API 35 redroid에서 최신 가속 PRoot 엔진과 7회 교대 비교했�
 고정 파일 5,000회 raw open/read/fcntl/close의 중앙값은 직접 실행 8.797ms,
 내부 TRAP 26.436ms, PRoot 261.583ms다. TRAP은 호출마다 한 번 발생했고
 자발적 문맥 전환은 0회, PRoot는 10,000회였다.
-[원시 결과](../tools/direct-linux/results/accelerated-engine-2026-09-24.json).
+원시 결과(`tools/direct-linux/results/accelerated-engine-2026-09-24.json`).
 
 **약 9.9배는 고정 경로 시험의 차이다.** raw SVC는 glibc preload 가속을
 사용하지 않는다. 일반 rootfs path walker, 가상 ID, ELF/exec, 시작 시간도
@@ -139,7 +139,7 @@ ARM64 API 35 redroid에서 최신 가속 PRoot 엔진과 7회 교대 비교했�
 
 ## ELF 실행 단계: 2026-09-24
 
-[새 ELF 실행기](../tools/direct-linux/ELF.md)는 실제 ARM64 Linux ET_EXEC/ET_DYN,
+새 ELF 실행기(`tools/direct-linux/ELF.md`)는 실제 ARM64 Linux ET_EXEC/ET_DYN,
 PT_INTERP, auxv/stack/BSS/heap을 구성하고 별도 root에서 glibc를 실행한다.
 TLS·libc·할당기에 의존하지 않는 dispatcher를 구현했으며 빌드가 외부 함수
 참조를 검사한다. glibc가 TLS를 초기화한 뒤에도 파일 호출이 동작한다.
@@ -153,14 +153,14 @@ Ubuntu의 수정하지 않은 GNU true/printf와 dash의 내부 명령·입력 �
 같은 glibc 프로그램·파일로 최신 Rootless preload 가속을 실제 사용한 7쌍
 비교에서 stat 39.415→27.081ms(1.46배), open/read/close 59.004→45.343ms
 (1.30배)였다. 각 5,000회이고 Rootless 가속 counter도 매번 5,000회 증가했다.
-[원시 결과](../tools/direct-linux/results/elf-runtime-2026-09-24.json).
+원시 결과(`tools/direct-linux/results/elf-runtime-2026-09-24.json`).
 이는 단일 warm 파일 작업의 결과이며 전체 Linux 성능 개선의 증거는 아니다.
 이 초기 ELF 단계에는 fork/exec가 없었다. 아래 프로세스 단계에서 기본 경로를
 추가했으며 fake-root/hardlink, 패키지·세션 통합은 아직 남았다.
 
 ## 프로세스 실행 단계: 2026-09-24
 
-[프로세스 구현·검증](../tools/direct-linux/PROCESS.md)은 실제 dash의 외부 명령,
+프로세스 구현·검증(`tools/direct-linux/PROCESS.md`)은 실제 dash의 외부 명령,
 파이프, command substitution, background wait와 shebang script를 실행한다.
 libc/TLS 독립 exec 준비·교체와 guest 매핑 수명을 구현했다. 실패한 준비는 기존
 이미지/FD를 보존하며 성공한 exec는 PID·cwd·환경·CLOEXEC·signal 의미를 처리한다.
@@ -168,7 +168,7 @@ vfork 호환 경로는 copy-on-write와 부모 대기 barrier를 사용하며 �
 구현했다고 주장하지 않는다. pthread/shared-VM spawn과 전체 exec 의미는 남았다.
 
 56개 상위 실행과 내부 자식·반복 exec 검사, 42개 시간 표본이 통과했다.
-[원시 결과](../tools/direct-linux/results/process-runtime-2026-09-24.json).
+원시 결과(`tools/direct-linux/results/process-runtime-2026-09-24.json`).
 최신 가속 Rootless 대비 파일 조회·읽기는 1.47배·1.32배 빨랐지만 셸+외부 명령
 30회는 **84.300ms 대 49.595ms로 1.70배 느렸다**. Android waitFor 관찰 시간은
 측정 해상도 때문에 제외하고 guest CLOCK_MONOTONIC으로 실제 작업을 측정했다.
@@ -177,7 +177,7 @@ vfork 호환 경로는 copy-on-write와 부모 대기 barrier를 사용하며 �
 
 ## exec 비용 개선: 2026-09-24
 
-[단계별 프로파일과 최적화](../tools/direct-linux/EXEC_PERFORMANCE.md)에서 새 익명
+단계별 프로파일과 최적화(`tools/direct-linux/EXEC_PERFORMANCE.md`)에서 새 익명
 실행 페이지의 캐시 처리·권한 전환이 큰 비용임을 확인했다. 검증 스냅샷·동일 FD를
 유지한 채 주 ELF와 링커를 MAP_PRIVATE로 매핑하고 내용을 비교한다. BSS 부분
 페이지 끝까지 0으로 초기화하고, 실행 뒤 원본 파일 hash와 임시 FD 정리도 검증한다.
@@ -188,11 +188,11 @@ vfork 호환 경로는 copy-on-write와 부모 대기 barrier를 사용하며 �
 84.300ms보다 약 38% 줄었다. 같은 실행의 Rootless **47.911ms**보다는 약 9% 느리다.
 파일 조회·읽기는 각각 1.48배·1.34배 빨랐다. 셸 결과는 아직 기준보다 느리며,
 전체 Linux 작업과 enforcing 기기 적합성 검증을 대신하지 않는다.
-[최종 원시 결과](../tools/direct-linux/results/exec-performance-2026-09-24.json).
+최종 원시 결과(`tools/direct-linux/results/exec-performance-2026-09-24.json`).
 
 ## 파일 작업 확장: 2026-09-24
 
-[파일시스템 단계](../tools/direct-linux/FILESYSTEM.md)는 이름이 바뀌거나 삭제된
+파일시스템 단계(`tools/direct-linux/FILESYSTEM.md`)는 이름이 바뀌거나 삭제된
 디렉터리에서도 실제 FD로 상대 경로를 찾고, 생성·삭제·이동·symlink·권한·시간
 변경을 처리한다. 같은 UID의 외부 프로세스에 대한 보안 sandbox는 아니며,
 Android의 실제 권한 오류를 유지한다. fake identity/hardlink는 아직 없다.
@@ -201,29 +201,29 @@ Android의 실제 권한 오류를 유지한다. fake identity/hardlink는 아�
 검증했다. 128개 파일 생성·복사·이동·내용 확인·삭제는 7쌍 중앙값에서
 **51.328ms 대 95.214ms**로 최신 가속 Rootless보다 **1.85배** 빨랐다.
 외부 명령 30회는 **53.458ms 대 48.438ms**로 여전히 약 10% 느렸다.
-[원시 결과](../tools/direct-linux/results/filesystem-2026-09-24.json)는 77개 상위
+원시 결과(`tools/direct-linux/results/filesystem-2026-09-24.json`)는 77개 상위
 실행·56개 시간 표본을 담는다. stock enforcing 검증과 전체 Linux 환경 완성은
 별도 완료 조건이다.
 
 ## Python·Git 실행 확장: 2026-09-24
 
-[실제 애플리케이션 단계](../tools/direct-linux/APPLICATIONS.md)는 xattr와 고정된
+실제 애플리케이션 단계(`tools/direct-linux/APPLICATIONS.md`)는 xattr와 고정된
 4개 기본 문자 장치를 추가했다. 수정하지 않은 Python 3.12의 압축·SQLite·아카이브·
 메타데이터 복사와 Git의 128개 파일 커밋·상태·브랜치 전환·객체 검사 및 Python의
 전체 임시 저장소 삭제가 Direct Linux에서 통과했다. 임의 Android 장치나 전체
 `/dev`를 노출하지 않으며 설치기·PTY·사용자용 세션은 아직 없다.
 
 기준 Rootless는 같은 작업의 마지막 삭제에서 ENOTEMPTY가 두 번 재현됐고
-`.l2s.*` 메타데이터가 남았다. [실패 기록](../tools/direct-linux/results/applications-reference-failure-2026-09-24.json)을
+`.l2s.*` 메타데이터가 남았다. 실패 기록(`tools/direct-linux/results/applications-reference-failure-2026-09-24.json`)을
 보존했으며 완전한 애플리케이션 배속은 주장하지 않는다. 기준의 실패 전 Git
 구간 약 0.99–1.00초에 비해 Direct의 7회 중앙값은 1.38초여서 최적화가 필요하다.
 기존 파일 트리 작업은 같은 최종 실행에서 약 1.84배 빨랐고 외부 명령 반복은
-약 12% 느렸다. [최종 보고서](../tools/direct-linux/results/applications-2026-09-24.json)는
+약 12% 느렸다. 최종 보고서(`tools/direct-linux/results/applications-2026-09-24.json`)는
 애플리케이션 기준 비교를 명시적으로 제외했다고 표시한다.
 
 ## Python 자식 프로세스 정리 비용 개선: 2026-09-24
 
-[FD 정리 프로파일과 검증](../tools/direct-linux/SUBPROCESS_PERFORMANCE.md)은 Python의
+FD 정리 프로파일과 검증(`tools/direct-linux/SUBPROCESS_PERFORMANCE.md`)은 Python의
 자식 실행에서 `close_range` 미지원과 guest proc FD 목록 부재가 반복 close를
 유발하는 경로를 확인했다. 내부 FD를 보존하며 실제 열린 FD만 순회하는 호환
 처리를 추가하고, exec의 CLOEXEC 정리와 공유했다. FD table을 공유하지 않는
@@ -236,12 +236,12 @@ Android의 실제 권한 오류를 유지한다. fake identity/hardlink는 아�
 빠르고 외부 명령 반복은 약 11% 느렸다. Rootless 전체 애플리케이션 비교는 앞서
 확인한 삭제 실패로 계속 명시적으로 제외했다. 정적·동적 glibc의 범위·CLOEXEC·
 fork·vfork·내부 FD 보존 검사를 포함해 87개 상위 실행과 77개 시간 표본이 통과했다.
-[원시 결과](../tools/direct-linux/results/close-range-2026-09-24.json). enforcing 기기,
+원시 결과(`tools/direct-linux/results/close-range-2026-09-24.json`). enforcing 기기,
 패키지 설치와 사용자용 세션은 아직 미검증·미구현이다.
 
 ## PTY·작업 제어 비교: 2026-09-24
 
-[PTY 단계](../tools/direct-linux/PTY.md)는 기존 `PtyProcess`로 실제 Linux 셸을
+PTY 단계(`tools/direct-linux/PTY.md`)는 기존 `PtyProcess`로 실제 Linux 셸을
 시작한다. 고정 장치 보기에 `/dev/tty`를 추가하고, 변환 없는 ioctl을 커널로
 직접 보내 호출자의 신호 마스크와 SIGTTOU 의미를 보존한다. 같은 dash·GNU stty·
 정적/동적 glibc 검사에서 Direct와 기존 가속 Rootless 모두 제어 터미널·foreground
@@ -251,13 +251,13 @@ master 종료 시 Direct guest는 세션 리더로 SIGHUP 종료하며, Rootless
 별도 추적기의 자식으로 POLLHUP·EOF·제어 터미널 상실을 확인했다. 초기 테스트의
 동일 종료 코드 가정은 관찰된 세션 역할과 Linux 커널 계약에 맞게 수정했다.
 40개 일반 실행과 두 엔진의 PTY 시나리오를 포함한
-[결과](../tools/direct-linux/results/pty-runtime-2026-09-24.json)를 기록했다. UI 수명주기,
+결과(`tools/direct-linux/results/pty-runtime-2026-09-24.json`)를 기록했다. UI 수명주기,
 devpts/ttyname/중첩 PTY와 enforcing 기기는 아직 검증하지 않았다. 이 좁은
 비교를 기존 Rootless 전체와의 호환성 동등성으로 확대 해석하지 않는다.
 
 ## 네트워크·DNS 비교: 2026-09-24
 
-[네트워크 단계](../tools/direct-linux/NETWORK.md)는 IPv4/IPv6 소켓, 익명 socketpair와
+네트워크 단계(`tools/direct-linux/NETWORK.md`)는 IPv4/IPv6 소켓, 익명 socketpair와
 파일 FD 전달, epoll을 추가했다. 주소가 있는 호출은 안전하게 복사·검사하며,
 블로킹 송신 중에는 guest 신호 마스크를 적용한다. 이때 정리가 필요한 내부
 잠금·임시 FD를 보유하지 않아 신호 처리기의 재진입과 siglongjmp를 허용한다.
@@ -272,7 +272,7 @@ loopback 포트의 시험 서버에 실제 DNS 질의를 보낸다. A/AAAA, NXDO
 이 시험은 외부 DNS, Android DNS 자동 설정이나 getaddrinfo의 DNS/NSS 통합 검증은 아니다.
 
 기존 ELF·파일·프로세스·Direct Python/Git 및 두 엔진의 PTY 검사와 함께 Android
-instrumentation이 8.118초에 통과했다. [원시 결과](../tools/direct-linux/results/network-runtime-2026-09-24.json)는
+instrumentation이 8.118초에 통과했다. 원시 결과(`tools/direct-linux/results/network-runtime-2026-09-24.json`)는
 712개 fixture hash, 46개 일반 실행, 두 PTY 시나리오와 네트워크 결과를 기록한다.
 성능 표본은 없으며 이전 Rootless Git 정리 실패도 재검증하지 않았다. 실제 앱 UID와
 기존 일반 INTERNET 권한으로 실행했지만 SELinux Disabled redroid이므로 일반
@@ -280,7 +280,7 @@ enforcing 기기 검증을 대신하지 않는다. 전체 호환성 동등성은
 
 ## 명령 실행 성능 개선: 2026-09-24
 
-[추가 프로파일과 개선](../tools/direct-linux/COMMAND_PERFORMANCE.md)에서 매 exec마다
+추가 프로파일과 개선(`tools/direct-linux/COMMAND_PERFORMANCE.md`)에서 매 exec마다
 실행 파일·인터프리터 전체를 임시 메모리에 읽고 매핑 후 다시 비교하는 중복을
 확인했다. 필요한 ELF 헤더·프로그램 헤더·인터프리터 문자열만 보존·재검증하고
 코드·데이터는 일반 파일 매핑으로 필요할 때 읽는다. 파일·매핑 범위, 권한,
@@ -292,18 +292,18 @@ Direct **52.351→46.753ms**, 이전 APK로 되돌린 뒤 반복한 측정에서
 **52.326→47.195ms**였다. 각각 10.7%, 9.8% 감소했고 개선 버전과 짝지은 Rootless는
 48.819ms, 48.243ms였다. 작은 차이를 전체 Linux 성능 우위로 확대하지 않는다.
 Python/Git 전체 작업에는 일관된 추가 개선이 없었다.
-[원시 표본](../tools/direct-linux/results/command-performance-2026-09-24.json)에
+원시 표본(`tools/direct-linux/results/command-performance-2026-09-24.json`)에
 효과가 뚜렷하지 않아 제거한 MAP_POPULATE 실험도 포함했다.
 
 ELF 메타데이터 변조·페이지 경계를 넘는 헤더·원본 inode 고정의 호스트 회귀와
 Android 네트워크·PTY 포함 검사가 통과했다. 후자는 56개 일반 실행과 두 PTY
-시나리오이며 [결과](../tools/direct-linux/results/command-runtime-2026-09-24.json)에
+시나리오이며 결과(`tools/direct-linux/results/command-runtime-2026-09-24.json`)에
 기존 Unix 호환성 차이도 기록한다. 표준 Gradle 검증은 성공했고 변경 없는 단위
 테스트 결과는 UP-TO-DATE로 재사용했다. stock enforcing 기기 검증은 여전히 없다.
 
 ### 인자가 많은 명령의 추가 개선: 2026-09-24
 
-[인자 복사 비용 분석](../tools/direct-linux/ARGUMENT_PERFORMANCE.md)에서 argv/envp의
+인자 복사 비용 분석(`tools/direct-linux/ARGUMENT_PERFORMANCE.md`)에서 argv/envp의
 같은 페이지를 매 항목마다 시스템 호출로 다시 읽는 비용을 확인했다. 포인터 표와
 문자열에 각각 한 페이지의 임시 스냅샷을 사용하고, 벡터 또는 exec가 바뀌면 새로
 읽도록 했다. 주소 오류·길이 제한과 이미지 교체 전 실패 동작을 유지했다.
@@ -311,7 +311,7 @@ Android 네트워크·PTY 포함 검사가 통과했다. 후자는 56개 일반 
 96개 인자를 전달하는 외부 명령 30회의 7쌍 비교는 **54.514→49.449ms**, APK를
 되돌린 재비교는 **54.123→47.586ms**로 9.3–12.1% 감소했다. 각각 변경 후 Rootless는
 49.490ms와 47.399ms였다. 짧은 명령이나 Python/Git 전체 작업의 뚜렷한 추가 개선은
-입증하지 않았다. [전체 표본](../tools/direct-linux/results/argument-performance-2026-09-24.json)은
+입증하지 않았다. 전체 표본(`tools/direct-linux/results/argument-performance-2026-09-24.json`)은
 효과가 없었던 고정 크기 버퍼 실험도 기록한다.
 
 호스트 페이지 경계·잘못된 포인터·길이 제한 검사, 네이티브 빌드 감사, 표준 Gradle
@@ -321,7 +321,7 @@ Rootless는 변경 범위에서 제외했으며, stock enforcing 정책 검증�
 
 ### 짧은 명령의 추가 개선: 2026-09-25
 
-[짧은 명령 실행 비용](../tools/direct-linux/SHORT_COMMAND_PERFORMANCE.md)을 줄이기 위해
+짧은 명령 실행 비용(`tools/direct-linux/SHORT_COMMAND_PERFORMANCE.md`)을 줄이기 위해
 그대로 전달하던 syscall의 SIGSYS 왕복, 매 exec의 전체 신호 action 조회, 경로
 중간 디렉터리의 중복 fstat을 줄였다. 실제 핸들러 초기화·IGN 보존·루트 상대 링크
 처리는 유지하고 호스트 및 Android 회귀 검사로 확인했다.
@@ -335,13 +335,13 @@ Rootless는 변경 범위에서 제외했으며, stock enforcing 정책 검증�
 
 표준 Gradle 및 네이티브 검증이 통과했고 변경 없는 단위 검사는 UP-TO-DATE로
 재사용했다. 최종 Android 검사도 118개 실행과 두 PTY 시나리오를 통과했다.
-[원시 표본](../tools/direct-linux/results/short-command-performance-2026-09-25.json)과
-[회귀 결과](../tools/direct-linux/results/short-command-runtime-2026-09-25.json)를 보존한다.
+원시 표본(`tools/direct-linux/results/short-command-performance-2026-09-25.json`)과
+회귀 결과(`tools/direct-linux/results/short-command-runtime-2026-09-25.json`)를 보존한다.
 기존 스레드 작업은 이번 로더에서 제외했으며 stock enforcing 정책 검증은 여전히 없다.
 
 ### exec 밖의 생성·종료 비용: 2026-09-25
 
-[시작 비용 계측](../tools/direct-linux/STARTUP_PERFORMANCE.md)을 추가해 fork 복귀,
+시작 비용 계측(`tools/direct-linux/STARTUP_PERFORMANCE.md`)을 추가해 fork 복귀,
 exec 처리, main 진입, 종료와 reap을 같은 시계로 구분했다. 초기 APK의 Bionic·링커·
 할당자 매핑이 게스트 자식에게 상속되면서 생성·정리 비용을 만들고 있었다.
 게스트 준비 전 해당 매핑에 MADV_DONTFORK를 적용하고 런타임 LOAD/BSS, 호스트 TLS,
@@ -356,14 +356,14 @@ vDSO/vvar를 보존했다. 나중에 만드는 게스트·신호 스택은 원�
 maps 조회 비용은 이 반복 명령 시간에서 제외되며 전체 앱의 추가 가속을 뜻하지 않는다.
 
 네이티브/호스트/표준 Gradle 검증과 Android 신호·네트워크·PTY 회귀가 통과했다.
-[원시 표본](../tools/direct-linux/results/startup-performance-2026-09-25.json)과
-[회귀 결과](../tools/direct-linux/results/startup-runtime-2026-09-25.json)를 보존한다.
+원시 표본(`tools/direct-linux/results/startup-performance-2026-09-25.json`)과
+회귀 결과(`tools/direct-linux/results/startup-runtime-2026-09-25.json`)를 보존한다.
 이후 Bionic 호출이나 새로운 커널 등록 포인터를 도입하면 상속 정책을 재검토해야 한다.
 기존 스레드 작업은 보존했으며, stock enforcing 기기와 제품 통합 검증은 남아 있다.
 
 ## 신호 마스크 호환성: 2026-09-24
 
-[신호 마스크 단계](../tools/direct-linux/SIGNAL_MASKS.md)는 일반 프로그램의
+신호 마스크 단계(`tools/direct-linux/SIGNAL_MASKS.md`)는 일반 프로그램의
 전체 신호 마스크가 내부 SIGSYS 전달까지 막는 충돌을 고쳤다. 같은 초기
 테스트에서 Rootless는 통과했지만 이전 Direct는 종료 코드 159로 죽었다.
 신호 action과 임시 대기 마스크를 논리 상태와 실제 커널 상태로 나누고,
@@ -371,7 +371,7 @@ maps 조회 비용은 이 반복 명령 시간에서 제외되며 전체 앱의 
 네트워크 대기에 들어갔을 때 바깥 대기의 마스크를 잘못 쓰던 중간 회귀도
 재현하여 수정했다. 변경 없는 기존 Rootless와 정적·동적 glibc로 비교했다.
 
-[최종 결과](../tools/direct-linux/results/signals-runtime-2026-09-24.json)는
+최종 결과(`tools/direct-linux/results/signals-runtime-2026-09-24.json`)는
 716개 fixture hash, 113개 일반 실행, 두 PTY 시나리오, 77개 시간 표본을 담는다.
 신호·파일·exec·Direct Python/Git·네트워크·PTY 검사가 통과했고, 명령 30회
 중앙값은 Direct 48.958ms, Rootless 50.162ms였다. 이는 신호 수정의 추가 성능
@@ -381,36 +381,36 @@ maps 조회 비용은 이 반복 명령 시간에서 제외되며 전체 앱의 
 
 ## 남은 구현과 완료 증거
 
-2026-09-25 [호환성 감사](../tools/direct-linux/COMPATIBILITY_AUDIT.md)는 아래 과제를
+2026-09-25 호환성 감사(`tools/direct-linux/COMPATIBILITY_AUDIT.md`)는 아래 과제를
 45개 개선·검증 항목으로 구체화하고, NDK ARM64 syscall 318개 전체 대조 및 새로
 재현한 매핑 소유권/FD 고갈 정리 결함을 기록한다. 커밋된 런타임과 미완료 스레드
 변경을 구분했으며, 이번 감사는 런타임 수정이나 호환성 동등성 완료를 뜻하지 않는다.
 
-이후 [호환성 구현 진행 상태](../tools/direct-linux/COMPATIBILITY_PROGRESS.md)에
+이후 호환성 구현 진행 상태(`tools/direct-linux/COMPATIBILITY_PROGRESS.md`)에
 초기 pthread 실행, DONTFORK 소유권·FD 고갈 정리·leader 종료 뒤 worker 동작의
-수정과 Android 검증을 기록했다. 이후 [병행 exec](../tools/direct-linux/CONCURRENT_EXEC.md)는
+수정과 Android 검증을 기록했다. 이후 병행 exec(`tools/direct-linux/CONCURRENT_EXEC.md`)는
 freestanding APK 런타임에 kernel 재진입하여 다중 thread/nonleader exec를 지원한다.
 런타임 자체는 고정 주소이고 guest ASLR과 RELRO는 유지한다.
-[다중 thread fork/FD-table 소유권](../tools/direct-linux/FORK_FD_TABLES.md)도 구현·검증했다.
-[FD 기반 exec](../tools/direct-linux/EXEC_FD.md)는 execveat/fexecve와 unlink된 파일,
+다중 thread fork/FD-table 소유권(`tools/direct-linux/FORK_FD_TABLES.md`)도 구현·검증했다.
+FD 기반 exec(`tools/direct-linux/EXEC_FD.md`)는 execveat/fexecve와 unlink된 파일,
 스크립트의 FD 경로·CLOEXEC 오류를 native Linux와 대조하고 Android에서 검증했다.
-[신호 상태 소유권](../tools/direct-linux/SIGNAL_OWNERSHIP.md)은 공유 VM과 독립된
+신호 상태 소유권(`tools/direct-linux/SIGNAL_OWNERSHIP.md`)은 공유 VM과 독립된
 signal disposition 객체를 도입하고 실제 kernel clone 구성요소를 검증했다.
-[exec 준비 메모리 소유권](../tools/direct-linux/SCRATCH_OWNERSHIP.md)은 준비 매핑을
+exec 준비 메모리 소유권(`tools/direct-linux/SCRATCH_OWNERSHIP.md`)은 준비 매핑을
 task별로 추적하고 guest 스택으로의 이전 및 exit/exec 후 회수를 검증했다.
-[task identity와 이탈 관찰](../tools/direct-linux/TASK_OWNERSHIP.md)은 TGID·exec 선택과
+task identity와 이탈 관찰(`tools/direct-linux/TASK_OWNERSHIP.md`)은 TGID·exec 선택과
 관찰된 VM 이탈 뒤 회수를 연결했다. nonleader exec의 TID 교환을 mm 교체로 오인하지
 않으며, 관찰 불가능한 이탈과 변경 도중 사망 복구는 미완료다.
-[실제 spawn·인자·timer·파일 노드](../tools/direct-linux/SPAWN_COMPATIBILITY.md)는 kernel shared-VM vfork와 정적·동적 glibc posix_spawn, Linux의 RLIMIT_STACK 연동 인자 한도, timer/queued signal, 실제 hardlink/FIFO를 구현한다. vfork 자식의 준비 메모리는 부모가 예약하고 kernel 완료 뒤 회수한다. clone3·일반 CLONE_VM, 예약된 SIGSYS, enforcing 기기의 hardlink 정책 등은 남아 있다.
+실제 spawn·인자·timer·파일 노드(`tools/direct-linux/SPAWN_COMPATIBILITY.md`)는 kernel shared-VM vfork와 정적·동적 glibc posix_spawn, Linux의 RLIMIT_STACK 연동 인자 한도, timer/queued signal, 실제 hardlink/FIFO를 구현한다. vfork 자식의 준비 메모리는 부모가 예약하고 kernel 완료 뒤 회수한다. clone3·일반 CLONE_VM, 예약된 SIGSYS, enforcing 기기의 hardlink 정책 등은 남아 있다.
 추가 FD/FS 조합을 비롯한
 전체 45개 목표는 그 문서의 항목별 상태로 계속 추적한다.
 
-이후 [Unix pathname 단계](../tools/direct-linux/UNIX_SOCKETS.md)에서 지속되는 root FD
+이후 Unix pathname 단계(`tools/direct-linux/UNIX_SOCKETS.md`)에서 지속되는 root FD
 별칭으로 경로와 반환 주소를 변환했다. 임시 FD는 블로킹 호출 전에 모두 닫으므로
 신호 처리기의 chdir와 siglongjmp 후에도 남지 않는다. 정적·동적 stream 검사는
 두 엔진 모두 통과했다. Direct의 named datagram 검사는 통과했지만 Rootless의
 sendto는 ENOENT로 실패했다. 반대로 100바이트 이름은 Rootless에서 성공하고
-Direct에서 ENAMETOOLONG으로 실패한다. [비교 결과](../tools/direct-linux/results/unix-runtime-2026-09-24.json)에
+Direct에서 ENAMETOOLONG으로 실패한다. 비교 결과(`tools/direct-linux/results/unix-runtime-2026-09-24.json`)에
 이 차이를 명시했으며, 긴 이름 별칭·abstract·이름 있는 배치 수신·동시 경로 의미는
 미완료다. 일부 pathname 지원을 전체 Unix 소켓 호환성으로 간주하지 않는다.
 
@@ -427,7 +427,7 @@ Direct에서 ENAMETOOLONG으로 실패한다. [비교 결과](../tools/direct-li
 4. **프로세스·신호:** 사용자 altstack·외부 SIGSYS·전체 신호 context 가상화,
    전체 thread/FD/FS 조합/shared-VM spawn, 전체 vfork 의미와
    확장 CPU 상태, guest seccomp가 남았다. 기본 pthread/robust owner death와
-   [blocking EINTR/cancellation](../tools/direct-linux/BLOCKING_SIGNALS.md)을 검증했다. 기본 fork/wait와 exec의
+   blocking EINTR/cancellation(`tools/direct-linux/BLOCKING_SIGNALS.md`)을 검증했다. 기본 fork/wait와 exec의
    signal/CLOEXEC와 일반 action/대기 마스크·중첩 nonlocal 복귀 검증은 완료했다.
    한 스레드 exec는 APK 런타임을 유지하며 병행 exec는 같은 APK ELF를 kernel
    재실행한다. 두 경로 모두 필터를 유지하고 guest app-data ELF는 kernel 실행하지 않는다.
