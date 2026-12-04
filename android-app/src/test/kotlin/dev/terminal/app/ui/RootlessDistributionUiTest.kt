@@ -5,29 +5,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RootlessDistributionUiTest {
-    @Test fun newDistributionsOfferInstallationAndNeverUseNativeShell() {
+    @Test fun newDistributionsAreUnavailableUntilInstalledAndNeverUseNativeShell() {
         val choices = parseRuntimeChoices("{}")
         for (id in rootlessRuntimeIds) {
-            assertEquals(RuntimeSelectionAction.INSTALL, runtimeSelectionAction(choices.single { it.id == id }))
+            assertFalse(choices.single { it.id == id }.available)
             assertEquals("/bin/bash", sessionShell(id))
         }
     }
 
-    @Test fun installedButIncompleteEnvironmentCanBeCompletedOrRemoved() {
+    @Test fun installedButIncompleteEnvironmentIsReportedAsEnvironmentRequired() {
         val json = """{"ROOTLESS":{"state":"ENVIRONMENT_REQUIRED","installed":true,"available":false,"installable":true,"detail":"complete defaults"}}"""
-        val state = parseRootlessSettingsState(json)
-        assertEquals(RootlessSettingsStatus.ENVIRONMENT_REQUIRED, state.status)
-        assertTrue(state.installed)
-        assertEquals(RuntimeSelectionAction.INSTALL, runtimeSelectionAction(parseRuntimeChoices(json).first { it.id == "ROOTLESS" }))
-        assertTrue(parseRootlessSettingsState("""{"ROOTLESS":{"state":"ERROR","installed":true,"detail":"package failure"}}""").installed)
+        val choice = parseRuntimeChoices(json).single { it.id == "ROOTLESS" }
+        assertTrue(choice.environmentRequired)
+        assertTrue(choice.installable)
+        assertFalse(choice.available)
     }
 
-    @Test fun readinessAndSettingsBelongToTheSelectedDistribution() {
+    @Test fun readinessAndDetailBelongToTheSelectedDistribution() {
         val json = """{"ROOTLESS":{"state":"READY","available":true,"detail":"Debian"},"ROOTLESS_UBUNTU":{"state":"CHECKING","available":false,"detail":"Ubuntu"},"ROOTLESS_ARCH":{"state":"ERROR","available":false,"detail":"Arch"}}"""
-        assertEquals(RootlessSettingsStatus.CHECKING, parseRootlessSettingsState(json, "ROOTLESS_UBUNTU").status)
-        assertEquals("Arch", parseRootlessSettingsState(json, "ROOTLESS_ARCH").detail)
         val choices = parseRuntimeChoices(json)
-        assertEquals(RuntimeSelectionAction.CREATE, runtimeSelectionAction(choices.single { it.id == "ROOTLESS" }))
+        assertEquals("CHECKING", choices.single { it.id == "ROOTLESS_UBUNTU" }.state)
+        assertEquals("Arch", choices.single { it.id == "ROOTLESS_ARCH" }.detail)
+        assertTrue(choices.single { it.id == "ROOTLESS" }.available)
         assertFalse(choices.single { it.id == "ROOTLESS_ARCH" }.available)
     }
 }

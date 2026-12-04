@@ -9,7 +9,6 @@
     <string name="backup_type">백업 유형</string>
     <string name="backup_data">데이터 백업</string>
     <string name="backup_full">전체 실행환경 백업</string>
-    <string name="backup_home">홈 및 설정</string>
     <string name="backup_data_summary">홈·홈 안의 설정 파일만 포함하며 배포판·패키지는 제외합니다.</string>
     <string name="backup_full_summary">배포판 파일, 패키지 데이터베이스, 사용자 홈과 설정 파일을 포함합니다.</string>
     <string name="backup_profiles">프로필 포함</string>

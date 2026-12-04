@@ -31,3 +31,20 @@ internal fun VisiblePolling(vararg keys: Any?, block: suspend CoroutineScope.() 
         onDispose { lifecycle.removeObserver(observer); work?.cancel() }
     }
 }
+
+/**
+ * Polling cadence for state without a change callback: [fastMs] while an operation is busy or
+ * right after the observed result changed, doubling up to [idleMs] while results stay unchanged.
+ */
+internal class PollBackoff(private val fastMs: Long, private val idleMs: Long) {
+    private var current = fastMs
+    private var last: Any? = Unset
+
+    fun next(result: Any?, busy: Boolean = false): Long {
+        current = if (busy || result != last) fastMs else (current * 2).coerceAtMost(idleMs)
+        last = result
+        return current
+    }
+
+    private object Unset
+}

@@ -9,9 +9,6 @@
     <string name="terminal_open_links">터미널 링크 열기</string>
     <string name="terminal_open_links_support">링크·주소를 한 번 탭해 브라우저로 엽니다. http/https만 허용합니다.</string>
     <string name="terminal_link_no_browser">웹 링크를 열 수 있는 앱이 없습니다.</string>
-    <string name="new_session_rootless_group">Userspace Linux</string>
-    <string name="select_distribution">배포판 선택</string>
-    <string name="runtime_installable">설치 후 사용 가능</string>
     <string name="section_terminal_layout">화면 배치</string>
     <string name="section_haptics">햅틱 피드백</string>
     <string name="smooth_scrolling">부드러운 스크롤</string>
@@ -31,7 +28,6 @@
     <string name="retry">다시 시도</string>
     <string name="save">저장</string>
     <string name="install">설치</string>
-    <string name="check_again">다시 확인</string>
     <string name="confirm">확인</string>
     <string name="setup_title">시작하기</string>
     <string name="setup_headline">터미널을 바로 시작하세요</string>
@@ -42,7 +38,6 @@
     <string name="setup_rootless_description">Debian·Ubuntu 등의 배포판과 패키지 관리자를 사용합니다. 루트 권한이 필요하지 않습니다.</string>
     <string name="setup_avf_description">실제 Linux 커널을 가상 머신에서 실행합니다. 지원 기기와 특권 설정이 필요합니다.</string>
     <string name="runtime_native_title">Android Native</string>
-    <string name="runtime_native_setup">즉시 실행</string>
     <string name="runtime_native_description">Android/Bionic 셸 · 추가 권한 없음</string>
     <string name="runtime_rootless_title">Userspace Linux</string>
     <string name="runtime_rootless_ue2_title">Userspace Linux (ue2)</string>
@@ -51,19 +46,14 @@
     <string name="runtime_ubuntu_title">Ubuntu 24.04 LTS</string>
     <string name="runtime_arch_title">Arch Linux ARM</string>
     <string name="runtime_arch_description">glibc와 pacman · Rolling 배포판 · 추가 권한 없음</string>
-    <string name="runtime_rootless_setup">설치 후 사용</string>
     <string name="runtime_rootless_description">glibc · 배포판별 패키지 관리자 · 추가 권한 없음</string>
     <string name="runtime_avf_title">AVF Linux</string>
     <string name="avf_session_loading">AVF 세션을 준비하고 있습니다</string>
     <string name="avf_session_preparing_state">시작 중</string>
     <string name="avf_session_failed_state">시작 실패</string>
-    <string name="runtime_avf_setup">지원 기기 필요</string>
-    <string name="runtime_avf_description">실제 Linux 커널 · 지원 기기와 특권 제품 설정 필요</string>
-    <string name="start_terminal">터미널 시작</string>
     <string name="new_session">새 세션</string>
     <string name="select_profile">프로필 선택</string>
     <string name="create_profile">새 프로필 만들기</string>
-    <string name="select_runtime">실행환경 선택</string>
     <string name="empty_terminal_title">열린 세션이 없습니다</string>
     <string name="empty_terminal_message">런타임은 대기 중입니다. 원하는 실행환경에서 새 세션을 시작할 수 있습니다.</string>
     <string name="settings">설정</string>
@@ -76,13 +66,10 @@
     <string name="settings_language_support">이 앱은 한국어와 영어를 지원합니다.</string>
     <string name="language_korean">한국어</string>
     <string name="language_english">English</string>
-    <string name="current_session">현재 세션</string>
-    <string name="session_title_format">%1$s · %2$s</string>
     <string name="terminate_session_description">%1$s 세션 종료</string>
     <string name="terminate_session_title">세션을 종료할까요?</string>
     <string name="terminate_session_message">%1$s에서 실행 중인 작업이 종료됩니다. 화면을 닫거나 전환하는 것과 다릅니다.</string>
     <string name="terminate">세션 종료</string>
-    <string name="rename_session_description">%1$s 세션 이름 변경</string>
     <string name="rename_session_title">세션 이름 바꾸기</string>
     <string name="rename_session_label">탭 이름</string>
     <string name="rename_session_action">이름 변경</string>
@@ -90,13 +77,7 @@
     <string name="runtime_connecting_prompt">$ 런타임에 연결하는 중…</string>
     <string name="runtime_reconnecting_prompt">$ 런타임 프로세스가 종료되었습니다. 다시 연결하는 중…</string>
     <string name="runtime_error_prompt">$ %1$s</string>
-    <string name="runtime_state_prompt">$ %1$s</string>
-    <string name="runtime_start_failed">백그라운드 런타임 시작 실패: %1$s</string>
     <string name="operation_failed">%1$s 실패: %2$s</string>
-    <string name="runtime_unavailable_title">%1$s 준비 필요</string>
-    <string name="runtime_available">사용 가능</string>
-    <string name="runtime_unavailable">사용할 수 없음</string>
-    <string name="rootless_install_question">%1$s 기본 실행환경을 준비할까요?</string>
     <string name="profile_installation_checking">설치 상태 확인 중</string>
     <string name="profile_installation_installed">설치됨</string>
     <string name="profile_installation_missing">미설치</string>
@@ -104,10 +85,6 @@
     <string name="profile_installation_unknown">설치 상태를 확인할 수 없습니다. 다시 시도해 주세요.</string>
     <string name="profile_installation_title">설치 후 실행</string>
     <string name="profile_installation_question">%1$s 실행환경에 %2$s이(가) 설치되어 있지 않습니다. 설치한 뒤 세션을 시작할까요?</string>
-    <string name="profile_avf_image">Debian 이미지</string>
-    <string name="rootless_prepare">실행환경 준비</string>
-    <string name="runtime_settings_question">%1$s 설정을 열까요?</string>
-    <string name="open_settings">설정 열기</string>
     <string name="avf_unavailable_default">지원 기기와 특권 AVF 제품 빌드가 필요합니다.</string>
     <string name="rootless_setup_description">추가 권한이나 별도 파일 없이 선택한 Linux 배포판을 설치합니다.</string>
     <string name="rootless_setup_initial">설치 상태를 확인합니다.</string>
@@ -139,10 +116,8 @@
     <string name="section_execution">실행</string>
     <string name="section_shell">셸</string>
     <string name="section_history">터미널 기록</string>
-    <string name="section_status">상태</string>
     <string name="rootless_installed_distributions">설치된 배포판</string>
     <string name="rootless_uninstalled_distributions">설치되지 않은 배포판</string>
-    <string name="section_environment">실행환경</string>
     <string name="font_size">글자 크기</string>
     <string name="font_size_support">8~72sp · 저장 후 터미널로 돌아가면 적용됩니다.</string>
     <string name="section_custom_fonts">사용자 글꼴</string>
@@ -203,7 +178,6 @@
     <string name="palette_discard_message">저장하지 않은 팔레트 색상이 사라집니다.</string>
     <string name="palette_discard">버리기</string>
     <string name="memory">메모리</string>
-    <string name="memory_support">다음 AVF 시작부터 게스트에 할당합니다.</string>
     <string name="virtual_cpu">가상 CPU</string>
     <string name="virtual_cpu_support">다음 AVF 시작부터 적용합니다. 전체 CPU는 병렬 성능과 자원 사용이 증가할 수 있습니다.</string>
     <string name="protected_vm">보호된 VM</string>
@@ -220,8 +194,6 @@
     <string name="battery_optimization_allowed">허용됨 · 화면이 꺼져도 연결과 작업을 유지할 수 있습니다.</string>
     <string name="battery_optimization_required">허용 필요 · 눌러 절전으로 인한 SSH 연결 끊김을 줄이세요.</string>
     <string name="battery_optimization_settings_unavailable">이 기기에서 배터리 최적화 설정을 열 수 없습니다.</string>
-    <string name="debian_image">Debian 이미지</string>
-    <string name="debian_image_support">AVF 프로필의 이미지 설정과 오프라인 설치 안내를 엽니다.</string>
     <string name="avf_image_settings_description">설치 여부와 진행 상황은 AVF 실행환경 상세에서 확인할 수 있습니다.</string>
     <string name="avf_image_profile_support">AVF 실행환경에서 이미지 설치 여부와 진행 상황을 확인합니다.</string>
     <string name="avf_image_installation_status">이미지 설치 여부</string>
@@ -236,12 +208,7 @@
     <string name="avf_image_install_later">나중에 설치</string>
     <string name="avf_image_current_build">현재 빌드</string>
     <string name="avf_install_title">AVF Linux 이미지 설치</string>
-    <string name="avf_session_starting">AVF 세션을 준비하고 있습니다. 이미지 확인 후 Linux를 시작하고 세션 데몬에 연결합니다.</string>
     <string name="avf_session_start_failed">AVF 세션을 열 수 없습니다</string>
-    <string name="avf_install_step_done">완료</string>
-    <string name="avf_install_step_stopped">중단</string>
-    <string name="avf_install_step_running">진행 중</string>
-    <string name="avf_install_step_pending">대기</string>
     <string name="avf_install_preparing">설치 준비</string>
     <string name="avf_install_manifest">설치 정보 확인</string>
     <string name="avf_install_downloading">이미지 다운로드 및 압축 해제</string>
@@ -291,12 +258,7 @@
     <string name="avf_install_complete_note">배포판 이미지가 준비되었습니다. AVF 프로필로 세션을 열 수 있습니다.</string>
     <string name="avf_install_retry_note">오류 확인 후 AVF 실행환경 상세에서 재시도하세요. 이미지가 있으면 패키지 목록 초기화만 재시도합니다.</string>
     <string name="avf_install_download_note">표시된 용량과 진행률은 현재 다운로드 중인 압축 이미지 기준입니다.</string>
-    <string name="avf_image_product_required">AVF 실행 드라이버는 포함되어 있습니다. 사용하려면 지원 기기와 두 AVF 시스템 권한이 필요합니다.</string>
     <string name="avf_image_catalog_missing">이 제품 빌드에 자동 설치 이미지가 등록되지 않았습니다. 제품 이미지 배포가 필요합니다.</string>
-    <string name="avf_image_catalog_ready">승인된 AVF Linux 자동 설치 이미지가 포함되어 있습니다.</string>
-    <string name="avf_image_automatic">자동 설치</string>
-    <string name="avf_image_automatic_support">새 저장공간을 사용하는 AVF 프로필을 저장한 뒤 설치를 선택하면 이미지를 내려받고 검증·설치합니다. 나중에 프로필 설정에서 설치할 수도 있습니다.</string>
-    <string name="avf_image_offline_support">오프라인 설치를 원하는 경우에만 검증된 이미지 폴더를 선택합니다.</string>
     <string name="diagnostics_title">진단</string>
     <string name="terminal_type">터미널 유형</string>
     <string name="terminal_type_support">Native·Userspace Linux·AVF의 새 세션에 전달할 TERM 값입니다.</string>
@@ -308,21 +270,12 @@
     <string name="scrollback_support">모든 실행환경의 새 터미널 화면에 보관할 최대 기록 행 수입니다.</string>
     <string name="android_permissions">Android 권한</string>
     <string name="android_permissions_support">알림·파일 선택 등 시스템 권한을 확인합니다.</string>
-    <string name="rootless_available">사용 가능</string>
     <string name="rootless_checking">확인 중</string>
-    <string name="rootless_checking_detail">배포판의 설치 상태를 확인하고 있습니다.</string>
     <string name="rootless_ready">준비됨</string>
-    <string name="rootless_ready_phase">Userspace Linux 준비 완료</string>
-    <string name="rootless_error">오류</string>
     <string name="rootless_setup_required">설치 필요</string>
-    <string name="rootless_status_connecting">서비스에 연결하면 rootfs와 APK PRoot 상태를 확인합니다.</string>
-    <string name="shared_workspace">공유 작업공간</string>
-    <string name="shared_workspace_support">Userspace Linux 배포판들은 /workspace 작업 파일을 공유하고 홈과 패키지는 별도로 보관합니다. rootfs는 AVF와 공유하지 않습니다.</string>
     <string name="rootless_limitations">제약 사항</string>
-    <string name="rootless_limitations_support">PRoot 기반 Userspace Linux의 기술적 제약 사항입니다.</string>
     <string name="unit_sp" translatable="false">sp</string>
     <string name="unit_mib" translatable="false">MiB</string>
-    <string name="unit_count">개</string>
     <string name="unit_rows">행</string>
     <string name="term_xterm_256" translatable="false">xterm-256color</string>
     <string name="term_xterm" translatable="false">xterm</string>
@@ -335,33 +288,14 @@
     <string name="copy_error">오류 복사</string>
     <string name="copy_complete">크래시 보고서를 클립보드에 복사했습니다.</string>
     <string name="shell_default_title">셸</string>
-    <string name="runtime_badge_native" translatable="false">ANDROID</string>
-    <string name="runtime_badge_rootless" translatable="false">LINUX</string>
-    <string name="runtime_badge_avf" translatable="false">AVF</string>
     <string name="session_state_created">생성됨</string>
     <string name="session_state_running">실행 중</string>
     <string name="session_state_exited">종료됨</string>
     <string name="session_state_unknown">상태 확인 중</string>
-    <string name="key_escape" translatable="false">ESC</string>
-    <string name="key_slash" translatable="false">/</string>
-    <string name="key_minus" translatable="false">-</string>
-    <string name="key_home" translatable="false">HOME</string>
-    <string name="key_end" translatable="false">END</string>
-    <string name="key_page_up" translatable="false">PGUP</string>
-    <string name="key_tab" translatable="false">TAB</string>
-    <string name="key_control" translatable="false">CTRL</string>
-    <string name="key_alt" translatable="false">ALT</string>
-    <string name="key_up" translatable="false">↑</string>
-    <string name="key_down" translatable="false">↓</string>
-    <string name="key_left" translatable="false">←</string>
-    <string name="key_right" translatable="false">→</string>
-    <string name="key_page_down" translatable="false">PGDN</string>
     <string name="shared_storage_settings_unavailable">이 기기에서 모든 파일 접근 설정을 열 수 없습니다.</string>
     <string name="settings_hotkeys_title">터미널 단축키</string>
     <string name="settings_hotkeys_summary">그리드 배치, 키 크기와 단축키 조합</string>
     <string name="settings_hotkeys_description">단축키 배치와 크기를 조절하고 저장하세요.</string>
-    <string name="hotkey_enabled">터미널 단축키 사용</string>
-    <string name="hotkey_enabled_support">끄면 터미널 하단의 단축키 버튼을 숨깁니다. 배치는 유지됩니다. 저장 후 적용됩니다.</string>
     <string name="hotkey_columns">배치 영역 가로 칸</string>
     <string name="hotkey_font_size">키 글자 크기 (sp)</string>
     <string name="hotkey_span">키 너비 (그리드 칸)</string>
@@ -376,18 +310,12 @@
     <string name="hotkey_shortcut_hint">예: CTRL+C, CTRL+SPACE, ALT+SPACE, SHIFT+SPACE</string>
     <string name="hotkey_supported_keys">사용 가능한 키와 입력 방법</string>
     <string name="hotkey_shortcut_support">영문자·숫자·기호에 CTRL·ALT·SHIFT를 조합합니다. 공백은 SPACE(예: CTRL+SPACE), +는 PLUS입니다. 특수 키: ESC, TAB, ENTER, BACKSPACE, DELETE, INSERT, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT, F1~F12. 보조 키만 누르면 다음 입력 후 해제되고 다시 누르면 취소됩니다. 조합은 선택된 보조 키를 대체합니다.</string>
-    <string name="hotkey_move_before">앞으로</string>
-    <string name="hotkey_move_after">뒤로</string>
     <string name="hotkey_remove">단축키 삭제</string>
     <string name="hotkey_discard">저장하지 않은 변경을 버릴까요?</string>
     <string name="kitty_remote_control">Kitty 원격 제어</string>
     <string name="kitty_remote_control_support">새 세션의 프로그램에 같은 환경의 탭 제어를 허용합니다. 신뢰하는 프로그램에만 켜세요.</string>
     <string name="rootless_remove">제거</string>
-    <string name="rootless_remove_title">%1$s 이미지 제거</string>
-    <string name="rootless_remove_description">설치된 이미지와 이미지 안의 패키지·파일을 삭제합니다. 이 작업은 되돌릴 수 없습니다. 기본적으로 배포판 홈과 공유 작업 폴더는 유지되며, 나중에 다시 설치할 수 있습니다. 실행 중인 세션이 있으면 먼저 모두 종료하세요.</string>
     <string name="rootless_remove_home">이 배포판의 홈 데이터도 삭제</string>
-    <string name="rootless_remove_home_warning">홈의 셸 설정과 개인 파일도 삭제되며 복구할 수 없습니다. 공유 작업 폴더와 다른 배포판은 유지됩니다.</string>
-    <string name="rootless_removing">설치된 이미지를 제거하고 있습니다.</string>
     <string name="rootless_environment_required">기본 실행환경 보완 필요</string>
     <string name="rootless_complete_environment">실행환경 보완</string>
     <string name="rootless_complete_environment_support">기본 패키지·필수 설정을 보완하고 배포판 동작을 확인합니다.</string>
@@ -395,9 +323,6 @@
     <string name="rootless_elapsed">경과 %1$d분 %2$d초</string>
     <string name="rootless_last_progress">최근 진행 보고: %1$d초 전</string>
     <string name="rootless_progress_disconnected">런타임 연결이 끊겨 설치 진행 상태를 확인할 수 없습니다. 다시 연결한 뒤 재시도하세요.</string>
-    <string name="rootless_migrate">중단된 이전 복구</string>
-    <string name="rootless_migrate_description">기존 패키지와 파일을 유지하며 중단된 이전을 복구합니다. 먼저 모든 터미널 세션과 작업 폴더의 파일 작업을 종료하세요. 가속에는 저장 형식 변경이 필요하지 않습니다.</string>
-    <string name="rootless_migrate_running">중단된 이전을 복구 중입니다</string>
     <string name="profiles">프로필</string>
     <string name="profiles_summary">세션 생성에 사용할 프로필을 관리합니다.</string>
     <string name="profiles_edit_summary">핸들을 드래그해 순서를 바꾸세요. 즉시 저장되어 새 세션 목록에 반영됩니다.</string>
@@ -406,8 +331,6 @@
     <string name="profile_identity">이름 및 실행환경</string>
     <string name="profile_launch">셸 및 시작 설정</string>
     <string name="add_profile">프로필 추가</string>
-    <string name="builtin_profile">기본 제공 · 복제하여 사용자 설정</string>
-    <string name="profile_edit">편집</string>
     <string name="profile_duplicate">복제</string>
     <string name="profile_duplicate_save_first">변경 사항을 저장한 뒤 복제할 수 있습니다.</string>
     <string name="profile_delete">삭제</string>
@@ -415,10 +338,8 @@
     <string name="profile_future_only">팔레트는 실행 중인 세션에도, 나머지 변경은 새 세션에만 적용됩니다.</string>
     <string name="profile_name">프로필 이름</string>
     <string name="profile_icon">프로필 아이콘</string>
-    <string name="profile_icon_auto">실행환경에 맞춤</string>
     <string name="profile_icon_import">이미지 추가</string>
     <string name="profile_icon_help">아이콘을 선택하세요. 자동은 실행환경에 맞춥니다. 기존 투명 배경 단색 이미지는 탭·메뉴 색상을 따르며 나머지는 원래 색상을 유지합니다.</string>
-    <string name="profile_icon_import_error">이미지를 추가하지 못했습니다. 파일 형식·크기와 읽기 권한을 확인하세요. 완전히 투명한 이미지는 사용할 수 없습니다.</string>
     <string name="profile_icon_tintable">사용자 아이콘 · 색상 변경</string>
     <string name="profile_icon_original">사용자 아이콘 · 원래 색상</string>
     <string name="profile_icon_terminal">셸</string>
@@ -434,7 +355,6 @@
     <string name="profile_storage">실행환경</string>
     <string name="profile_storage_new">새 실행환경 만들기</string>
     <string name="profile_storage_current">현재 실행환경 유지</string>
-    <string name="profile_storage_shared">%1$s 프로필과 공유</string>
     <string name="profile_storage_hint">파일·패키지를 공유하는 실행환경입니다. 새 환경은 데이터를 복사하지 않으며 변경은 새 세션에만 적용됩니다.</string>
     <string name="profile_shell">Shell</string>
     <string name="profile_arguments">Shell arguments</string>
@@ -478,7 +398,6 @@
     <string name="toolbar_done">완료</string>
     <string name="toolbar_edit_summary">핸들로 순서를 바꾸고 버튼으로 추가·제거하세요. 즉시 적용되며 세션 툴은 제거할 수 없습니다.</string>
     <string name="toolbar_handle">툴바 드래그 핸들</string>
-    <string name="session_sheet_handle">세션 시트 드래그 핸들</string>
     <string name="session_skip_close_confirmation">탭 삭제 시 묻지 않기</string>
     <string name="session_skip_close_confirmation_summary">탭의 닫기 버튼을 누르면 확인 없이 세션과 실행 중인 작업을 종료합니다.</string>
     <string name="toolbar_hidden">숨김</string>
@@ -585,7 +504,6 @@
     <string name="environment_storage_access">내부저장소 접근</string>
     <string name="environment_storage_android_permission">Android 모든 파일 접근</string>
     <string name="environment_storage_rootless_support">새 세션에 /sdcard를 연결하며 Android 모든 파일 접근 권한이 필요합니다. 기존 세션은 유지되며 파일 접근을 격리하지 않습니다.</string>
-    <string name="environment_storage_avf_support">지원 비보호 VM에 /sdcard를 공유하며 Android 모든 파일 접근 권한이 필요합니다. 다음 VM 부팅부터 적용되며 실행 중 해제하려면 VM을 중지하세요.</string>
     <string name="environment_storage_native_enabled">사용 중 · 눌러 Android 공통 권한을 변경하세요. Native 환경별 차단은 불가하며 권한 해제 시 공유 VM·세션이 종료될 수 있습니다.</string>
     <string name="environment_storage_native_disabled">사용 안 함 · 눌러 앱 공통 Android 권한을 허용하세요. Native 환경별 차단은 불가합니다.</string>
     <string name="environment_storage_os_enabled">허용됨 · 눌러 앱 공통 Android 권한을 변경하세요. 해제 시 내부저장소를 공유하는 VM·세션이 종료될 수 있습니다.</string>
@@ -603,4 +521,13 @@
     <string name="memory_avf_pressure">메모리 대기(최근 10초) %1$.2f%%</string>
     <string name="memory_avf_basis">게스트 내부 측정값입니다. 앱 PSS에 합산하지 않으며 VM 호스트 프로세스의 전체 점유량과 다를 수 있습니다.</string>
     <string name="memory_percentage_of_guest">게스트 총 메모리 대비</string>
+    <string name="share_import_started">Linux로 파일을 가져오는 중입니다.</string>
+    <string name="share_import_done">Linux로 가져왔습니다: %1$s</string>
+    <string name="share_import_failed">공유 가져오기 실패: %1$s</string>
+    <string name="share_import_missing">공유된 파일이 없습니다</string>
+    <string name="share_import_unsupported">지원하지 않는 공유 형식입니다</string>
+    <string name="share_import_too_large">공유 파일이 너무 큽니다</string>
+    <string name="terminal_checkpoint_error">체크포인트 오류</string>
+    <string name="terminal_restore_failed">터미널 화면 복원 실패: %1$s</string>
+    <string name="notification_permission_denied">세션 알림을 보려면 앱 설정에서 알림을 허용해 주세요.</string>
 </resources>

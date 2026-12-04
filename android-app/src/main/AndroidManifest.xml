@@ -40,8 +40,6 @@
         <activity android:name=".EnvironmentActivity" android:exported="false" />
         <activity android:name=".EnvironmentDetailActivity" android:exported="false" />
         <activity android:name=".EnvironmentBackupActivity" android:exported="false" />
-        <activity android:name=".StorageActivity" android:exported="false" />
-        <activity android:name=".StorageDetailActivity" android:exported="false" />
         <activity android:name=".ProfilesActivity" android:exported="false" />
         <activity android:name=".WorkspacesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".WorkspaceEditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
@@ -83,10 +81,12 @@
         <activity android:name=".CrashReportsActivity" android:exported="false" />
         <activity android:name=".SessionInfoActivity" android:exported="false" />
         <activity android:name=".LocalServicesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".ForwardedPortsActivity" android:exported="false" />
         <activity android:name=".UsbDevicesActivity" android:exported="false" />
         <activity
             android:name=".ShareToLinuxActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

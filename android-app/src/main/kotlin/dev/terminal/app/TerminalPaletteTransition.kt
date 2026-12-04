@@ -17,6 +17,17 @@ internal class TerminalPaletteTransition(
     private var animator: ValueAnimator? = null
     private var frame: IntArray? = null
     private var chrome: TerminalChromeColors? = null
+    /** Inputs of the last fully settled frame; identical inputs need no redraw or publish. */
+    private var settled: Settled? = null
+
+    private class Settled(
+        val view: TerminalView,
+        val emulator: Any,
+        val palette: IntArray,
+        val followsTui: Boolean,
+        val background: Int,
+        val defaultBackground: Int,
+    )
 
     fun capture(view: TerminalView?) {
         if (animator?.isRunning != true) frame = view?.currentSession?.emulator?.mColors?.mCurrentColors?.clone() ?: frame
@@ -32,14 +43,28 @@ internal class TerminalPaletteTransition(
             if (emulator.synchronizedOutputDelayMillis > 0) return
             // Read live OSC colors on every frame, without exposing intermediate colors to the guest.
             val target = colors.mCurrentColors
-            val current = IntArray(target.size) { index ->
+            val follow = followTuiBackground()
+            val followsTui = follow && emulator.isAlternateBufferActive
+            val backgroundArgb = terminalChromeBackground(emulator, follow, target)
+            val settledFrame = fraction >= 1f
+            if (settledFrame) {
+                val previous = settled
+                if (previous != null && previous.view === view && previous.emulator === emulator &&
+                    previous.followsTui == followsTui && previous.background == backgroundArgb &&
+                    previous.defaultBackground == colors.defaultBackgroundColor &&
+                    previous.palette.contentEquals(target)) {
+                    // Nothing to redraw; republish the cached chrome for a newly focused pane.
+                    chrome?.let(publish)
+                    return
+                }
+            }
+            val current = if (settledFrame) target.clone() else IntArray(target.size) { index ->
                 lerp(Color(start[index]), Color(target[index]), fraction).toArgb()
             }
             frame = current
-            val followsTui = followTuiBackground() && emulator.isAlternateBufferActive
-            val background = Color(terminalChromeBackground(
-                emulator, followTuiBackground(), target,
-            ))
+            settled = if (settledFrame) Settled(view, emulator, current, followsTui, backgroundArgb,
+                colors.defaultBackgroundColor) else null
+            val background = Color(backgroundArgb)
             val targetChrome = if (followsTui) terminalDynamicColors(background, Color(colors.defaultBackgroundColor))
                 else TerminalChromeColors(background)
             chrome = fromChrome.interpolate(targetChrome, fraction)
@@ -68,6 +93,7 @@ internal class TerminalPaletteTransition(
     }
 
     fun cancel() {
+        if (animator != null) settled = null
         animator?.removeAllUpdateListeners()
         animator?.cancel()
         animator = null

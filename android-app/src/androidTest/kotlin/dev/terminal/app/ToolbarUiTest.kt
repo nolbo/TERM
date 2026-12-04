@@ -472,39 +472,6 @@ class ToolbarUiTest {
         }
     }
 
-    @Test fun newSessionSheetAddsAWorkspaceCategoryAndPreservesTheOrdinaryProfilePath() {
-        val profile = SessionProfiles(context).builtIns().first().copy(name = "Sheet profile")
-        val launch = WorkspaceLaunch(UUID.randomUUID().toString(), "Sheet workspace launch", profile.id)
-        val workspace = mutableStateOf<Workspace?>(Workspace(UUID.randomUUID().toString(), "Sheet workspace", false, listOf(launch)))
-        val visible = mutableStateOf(true)
-        var selectedLaunch: WorkspaceLaunch? = null
-        var selectedProfile: dev.terminal.runtime.session.SessionProfile? = null
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity -> activity.setContent {
-                DroidTheme { TerminalHapticFeedbackProvider {
-                    if (visible.value) NewSessionSheet(listOf(profile),
-                        { selectedProfile = it; visible.value = false }, {}, { visible.value = false },
-                        workspace = workspace.value, onSelectWorkspaceLaunch = { selectedLaunch = it; visible.value = false })
-                } }
-            } }
-            settle()
-            val heading = text(context.getString(R.string.workspace_new_session_group, workspace.value!!.name))
-            assertTrue(bounds(heading).bottom <= bounds(text(launch.name)).top)
-            assertTrue(bounds(text(launch.name)).bottom <= bounds(text(label(R.string.profiles))).top)
-            click(text(launch.name))
-            assertEquals(launch, selectedLaunch)
-            assertNull(selectedProfile)
-            assertFalse(visible.value)
-            scenario.onActivity { workspace.value = null; visible.value = true }
-            settle()
-            assertNull(find { it.text?.toString() == launch.name })
-            text(label(R.string.profiles))
-            click(text(profile.name))
-            assertEquals(profile, selectedProfile)
-            assertFalse(visible.value)
-        }
-    }
-
     @Test fun sessionToolHasTopActionsVerticalTabsAndKeepsMandatoryNavigation() {
         val selected = mutableStateOf("first")
         var renamed: String? = null
@@ -1859,42 +1826,6 @@ class ToolbarUiTest {
             action(label(R.string.toolbar_default))
             assertEquals(ToolbarSheetMode.Default, mode.value)
             assertEquals(defaultHandle, bounds(handle()))
-        }
-    }
-
-    @Test fun newSessionHandleHasNoHoverIndicationAndStillDismissesByDragging() {
-        val visible = mutableStateOf(true)
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity -> activity.setContent {
-                DroidTheme { TerminalHapticFeedbackProvider {
-                    Text("Session sheet fixture")
-                    if (visible.value) NewSessionSheet(SessionProfiles(context).builtIns(), {}, {}, { visible.value = false })
-                } }
-            } }
-            settle()
-            val handle = waitForNode("modal sheet handle") { node ->
-                node.isClickable && node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS.id }
-            }
-            assertNoHandleHover(handle)
-            val rect = bounds(handle)
-            val screen = Rect().also { instrumentation.uiAutomation.rootInActiveWindow.getBoundsInScreen(it) }
-            val endY = screen.bottom - 32 * context.resources.displayMetrics.density
-            drag(rect.exactCenterX(), rect.exactCenterY(), 0f, endY - rect.exactCenterY())
-            assertFalse("Hover must preserve drag dismissal: handle=$rect screen=$screen", visible.value)
-            assertNull(find { node -> node.isClickable && node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS.id } })
-            scenario.onActivity { visible.value = true }
-            settle()
-            click(description(label(R.string.session_sheet_handle)))
-            assertFalse("The replacement handle must still dismiss on tap", visible.value)
-            scenario.onActivity { visible.value = true }
-            settle()
-            val accessibleHandle = waitForNode("accessible modal sheet handle") { node ->
-                node.isClickable && node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS.id }
-            }
-            assertTrue("Dismiss action failed: ${accessibleHandle.actionList}; " + dump(), accessibleHandle
-                .performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS.id))
-            settle()
-            assertFalse("The replacement handle must retain accessible dismissal", visible.value)
         }
     }
 

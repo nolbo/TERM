@@ -71,7 +71,6 @@ internal class TerminalSessionStore(context: Context) {
     }
     internal fun hasMirror(id: String) = id in attached
     companion object { const val BACKGROUND_GRACE_MS = 5_000L }
-    private val exitCodes = mutableMapOf<String, Int>()
 
     fun observe(owner: Any, onCopy: (String, String) -> Unit = { _, _ -> }, changed: (String) -> Unit) {
         main.removeCallbacks(detachBackground)
@@ -148,7 +147,7 @@ internal class TerminalSessionStore(context: Context) {
                             observer?.invoke(id)
                         }
                     }
-                } catch (error: Exception) { onError(error.message ?: "체크포인트 오류") }
+                } catch (error: Exception) { onError(error.message ?: context.getString(R.string.terminal_checkpoint_error)) }
             }
             override fun onOutput(bytes: ByteArray) {
                 if (current() && id in ready) backend.mirrorOutput(bytes)
@@ -177,7 +176,8 @@ internal class TerminalSessionStore(context: Context) {
                             attached.remove(id)
                             terminalListeners.remove(id)
                             runCatching { service?.detachTerminal(id, this) }
-                            android.widget.Toast.makeText(context, "터미널 화면 복원 실패: $message", android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(context,
+                                context.getString(R.string.terminal_restore_failed, message), android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -223,7 +223,6 @@ internal class TerminalSessionStore(context: Context) {
         terminalListeners.remove(id)?.let { stream -> runCatching { service?.detachTerminal(id, stream) } }
         palettes.remove(id)
         ready.remove(id)
-        exitCodes.remove(id)
     }
 
     private fun call(action: (IRuntimeService) -> Unit) {
@@ -247,26 +246,11 @@ internal class TerminalSessionStore(context: Context) {
                     descriptors.getJSONObject(it).getString("id")
                 }
                 sessions.keys.filter { it !in ids }.forEach(::remove)
-                exitCodes.keys.retainAll(ids)
-                for (i in 0 until descriptors.length()) {
-                    val descriptor = descriptors.getJSONObject(i)
-                    if (!descriptor.isNull("exitCode")) {
-                        val id = descriptor.getString("id")
-                        val code = descriptor.getInt("exitCode")
-                        exitCodes[id] = code
-                    }
-                }
                 releaseUnusedBinding()
             }
         }
 
-        override fun onSessionExited(sessionId: String, exitCode: Int) {
-            main.post {
-                if (currentGeneration == generation) {
-                    exitCodes[sessionId] = exitCode
-                }
-            }
-        }
+        override fun onSessionExited(sessionId: String, exitCode: Int) = Unit
         override fun onRuntimeChoicesChanged() = Unit
         override fun onSessionFocusRequested(sessionId: String) = Unit
         override fun onSessionTerminationFailed(sessionId: String, message: String) = Unit
@@ -315,8 +299,14 @@ internal class TerminalSessionStore(context: Context) {
     private fun connect() {
         if (binding) return
         main.removeCallbacks(reconnect)
-        binding = context.bindService(Intent(context, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
-        if (!binding) main.postDelayed(reconnect, retry.nextDelayMs())
+        binding = runCatching {
+            context.bindService(Intent(context, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
+        }.getOrDefault(false)
+        if (!binding) {
+            // A failed bindService still records the connection and must be released.
+            runCatching { context.unbindService(connection) }
+            main.postDelayed(reconnect, retry.nextDelayMs())
+        }
     }
 
     private fun disconnected() {

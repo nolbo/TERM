@@ -37,6 +37,8 @@ internal class TerminalPaneLayout(
     private val onUnsplit: () -> Unit = {},
     private val onCollapseThreshold: () -> Unit = {},
     private val onCollapse: (survivingPane: Int) -> Unit = {},
+    /** Called once a divider drag ends; [changeFraction] alone carries in-drag updates. */
+    private val commitFraction: () -> Unit = {},
 ) : ViewGroup(context) {
     private data class Pane(val container: FrameLayout, val terminal: TerminalView,
         val dimmer: ColorDrawable, var preview: Float = 0f)
@@ -57,6 +59,7 @@ internal class TerminalPaneLayout(
     private var dividerDragPosition by mutableStateOf<Float?>(null)
     private var measuredLayout: TerminalPaneState? = null
     private var dragOffset = 0f
+    private var fractionUncommitted = false
     private var dividerPosition = 0
     private var dividerSize = dp(12)
     private var released = false
@@ -197,7 +200,7 @@ internal class TerminalPaneLayout(
                 dividerDragPosition = position
                 updateCollapseTarget(position)
                 val total = (if (sideBySide) width else height) - dividerSize
-                if (total > 0) setFraction((position - dividerSize / 2f) / total)
+                if (total > 0) setFraction((position - dividerSize / 2f) / total, commit = false)
             }
         }
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -206,6 +209,10 @@ internal class TerminalPaneLayout(
             val click = event.actionMasked == MotionEvent.ACTION_UP && handleTap && !resizing &&
                 abs(event.x - downX) <= touchSlop && abs(event.y - downY) <= touchSlop
             endDrag()
+            if (fractionUncommitted) {
+                fractionUncommitted = false
+                commitFraction()
+            }
             if (collapsedPane != null) onCollapse(1 - collapsedPane) else if (click) handleMenuExpanded = true
         }
         if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) handleTap = false
@@ -260,13 +267,17 @@ internal class TerminalPaneLayout(
             RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null)
     }
 
-    private fun setFraction(value: Float) {
+    private fun setFraction(value: Float, commit: Boolean = true) {
         if (!value.isFinite() || released) return
         val fraction = value.coerceIn(TerminalPaneState.MIN_FRACTION, TerminalPaneState.MAX_FRACTION)
         if (fraction == state.fraction) return
         state = state.copy(fraction = fraction)
         requestLayout()
         changeFraction(fraction)
+        if (commit) {
+            fractionUncommitted = false
+            commitFraction()
+        } else fractionUncommitted = true
     }
 
     fun release() {

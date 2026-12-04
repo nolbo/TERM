@@ -3,7 +3,6 @@
     <string name="update_channel_older">채널 버전이 설치된 앱보다 이전입니다. 새 버전을 기다리세요. 삭제 후 이전 버전을 설치하면 데이터가 손실될 수 있습니다.</string>
     <string name="app_updates">앱 업데이트</string>
     <string name="update_settings_summary">새 버전 확인과 설치</string>
-    <string name="update_description">새 버전을 확인·다운로드하고 Android 확인 화면에서 설치합니다.</string>
     <string name="update_installed_version">설치된 버전 · %1$s</string>
     <string name="update_idle">새 버전이 있는지 확인할 수 있습니다.</string>
     <string name="update_idle_title">업데이트를 확인하세요</string>
@@ -27,7 +26,6 @@
     <string name="update_available">새 버전 · %1$s</string>
     <string name="update_download">업데이트 다운로드</string>
     <string name="update_downloading">업데이트를 내려받고 검증하고 있습니다…</string>
-    <string name="update_ready">설치 준비 완료 · %1$s</string>
     <string name="update_download_lifetime">화면을 닫아도 다운로드는 계속됩니다. 앱 프로세스가 종료되면 다시 다운로드하세요.</string>
     <string name="update_network_error">업데이트 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.</string>
     <string name="update_invalid_manifest">배포 정보가 올바르지 않아 업데이트를 사용할 수 없습니다.</string>

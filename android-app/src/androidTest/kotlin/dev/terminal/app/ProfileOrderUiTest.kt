@@ -6,13 +6,9 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.activity.compose.setContent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.terminal.app.ui.DroidTheme
-import dev.terminal.app.ui.NewSessionSheet
-import dev.terminal.app.ui.TerminalHapticFeedbackProvider
 import dev.terminal.runtime.session.SessionProfile
 import dev.terminal.runtime.session.SessionRuntime
 import java.util.UUID
@@ -65,17 +61,6 @@ class ProfileOrderUiTest {
             click(context.getString(R.string.toolbar_done))
             await { find { it.contentDescription?.toString() == moveLabel(first) } == null }
             assertTrue(rowBounds(second.name).top < rowBounds(first.name).top)
-        }
-
-        ActivityScenario.launch(ProfilesActivity::class.java).use { activity ->
-            activity.onActivity { it.setContent {
-                DroidTheme { TerminalHapticFeedbackProvider {
-                    NewSessionSheet(store.all(), onSelectProfile = {}, onAddProfile = {}, onDismiss = {})
-                } }
-            } }
-            settle()
-            node(first.name)
-            assertTrue("The empty-screen picker uses the same saved order", rowBounds(second.name).top < rowBounds(first.name).top)
         }
 
         val added = first.copy(id = UUID.randomUUID().toString(), name = "Appended profile")

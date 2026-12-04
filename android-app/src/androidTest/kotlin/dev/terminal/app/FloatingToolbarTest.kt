@@ -42,7 +42,7 @@ class FloatingToolbarTest {
         val profile = store.duplicate(store.builtIns().first()).copy(name = "Tooltip storage fixture")
         store.save(profile)
         try {
-            ActivityScenario.launch<StorageDetailActivity>(StorageDetailActivity.intent(context,
+            ActivityScenario.launch<EnvironmentDetailActivity>(environmentDetailIntent(context,
                 profile.runtime.wireName, profile.storageId)).use {
                 listOf(R.string.storage_rename, R.string.storage_delete).forEach { label ->
                     assertTooltipGestures(label)

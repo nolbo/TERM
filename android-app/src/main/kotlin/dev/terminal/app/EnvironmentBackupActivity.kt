@@ -4,7 +4,6 @@ package dev.terminal.app
 import android.content.*
 import android.net.Uri
 import android.os.Bundle
-import android.os.IBinder
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,7 +27,6 @@ import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.*
 import dev.terminal.runtime.backup.*
 import dev.terminal.runtime.ipc.IRuntimeService
-import dev.terminal.runtime.lifecycle.VmRuntimeService
 import dev.terminal.runtime.session.*
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -40,7 +38,8 @@ import java.util.UUID
 /** SAF and presentation only. All archive IO, cancellation and activation belong to :vmhost. */
 class EnvironmentBackupActivity : TerminalActivity() {
     private var runtime by mutableStateOf<IRuntimeService?>(null)
-    private var binding = false
+    @Suppress("unused") private val runtimeBinding = RuntimeServiceBinding(this,
+        onConnected = { runtime = it }, onDisconnected = { runtime = null })
     private var selectedUri by mutableStateOf<String?>(null)
     private var selectedName by mutableStateOf("")
     private var operationId by mutableStateOf<String?>(null)
@@ -49,10 +48,6 @@ class EnvironmentBackupActivity : TerminalActivity() {
     // Deliberately excluded from saved state, preferences and operation journals.
     private var password by mutableStateOf("")
     private var confirmation by mutableStateOf("")
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) { runtime = IRuntimeService.Stub.asInterface(binder) }
-        override fun onServiceDisconnected(name: ComponentName) { runtime = null }
-    }
     private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode != RESULT_OK) return@registerForActivityResult
         val data = result.data ?: return@registerForActivityResult
@@ -90,8 +85,11 @@ class EnvironmentBackupActivity : TerminalActivity() {
             var importProfiles by rememberSaveable { mutableStateOf(false) }
             var trusted by rememberSaveable { mutableStateOf(false) }
             var restoredName by rememberSaveable { mutableStateOf("") }
-            LaunchedEffect(runtime) {
+            // A submission restarts polling so a new job appears without the idle delay.
+            LaunchedEffect(runtime, submitting) {
                 val service = runtime ?: return@LaunchedEffect
+                // Fast while a backup or restore runs; otherwise back off while nothing changes.
+                val backoff = PollBackoff(750, 5_000)
                 while (isActive) {
                     runStorageOperation { withContext(Dispatchers.IO) {
                         if (environmentId != null) {
@@ -114,7 +112,8 @@ class EnvironmentBackupActivity : TerminalActivity() {
                             adopted = true
                         }
                     }.onFailure { error = it.message }
-                    delay(750)
+                    delay(backoff.next(records.map { it.toString() } to environment,
+                        busy = submitting || records.any { it.optString("state") == "RUNNING" }))
                 }
             }
             val operation = records.firstOrNull { it.getString("id") == operationId }
@@ -288,13 +287,9 @@ class EnvironmentBackupActivity : TerminalActivity() {
         outState.putString("backupUri", selectedUri); outState.putString("backupName", selectedName); outState.putString("backupOperation", operationId)
         super.onSaveInstanceState(outState)
     }
-    override fun onStart() {
-        super.onStart(); binding = bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
-    }
     override fun onStop() {
         runtime = null
-        if (binding) unbindService(connection)
-        binding = false; super.onStop()
+        super.onStop()
     }
     companion object {
         fun createIntent(context: Context, environmentId: String) = Intent(context, EnvironmentBackupActivity::class.java).putExtra("environmentId", environmentId)

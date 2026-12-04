@@ -76,7 +76,11 @@ class LocalServicesActivity : TerminalActivity() {
     private fun bindRuntime() {
         loading = true; unavailable = false
         bound = runCatching { bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
-        if (!bound) { loading = false; unavailable = true }
+        if (!bound) {
+            // Android requires releasing the connection even when bindService returns false.
+            runCatching { unbindService(connection) }
+            loading = false; unavailable = true
+        }
     }
     override fun onStop() {
         visible = false

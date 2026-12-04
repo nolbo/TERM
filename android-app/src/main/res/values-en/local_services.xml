@@ -36,11 +36,6 @@
     <string name="local_services_edit_mapping">Change host port and protocol</string>
     <string name="local_services_host_port">Android host port</string>
     <string name="local_services_host_port_range">Enter an integer host port from 1024 to 65535.</string>
-    <string name="local_services_link_connecting">Connecting to port agent</string>
-    <string name="local_services_link_connected">Port agent connected</string>
-    <string name="local_services_link_disconnected">Port agent disconnected</string>
-    <string name="local_services_link_stopped">Environment stopped</string>
-    <string name="local_services_link_unknown">Port agent connection unconfirmed</string>
     <string name="local_services_discovered">Listener discovered</string>
     <string name="local_services_updating">Updating observations</string>
     <string name="local_services_disconnected">Disconnected · current listener unknown</string>

@@ -1,19 +1,13 @@
 package dev.terminal.app
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Bundle
-import android.os.IBinder
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.lifecycleScope
+import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.app.ui.SharedFolderEditor
 import dev.terminal.app.ui.SharedFoldersSnapshot
 import dev.terminal.app.ui.TerminalActivity
-import dev.terminal.runtime.ipc.IRuntimeService
-import dev.terminal.runtime.lifecycle.VmRuntimeService
 import dev.terminal.runtime.storage.SharedFolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,12 +22,8 @@ class SharedFolderCreateActivity : TerminalActivity() {
     private var error by mutableStateOf<String?>(null)
     private var saving by mutableStateOf(false)
     private var connected by mutableStateOf(false)
-    private var runtime: IRuntimeService? = null
-    private var bound = false
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            val service = IRuntimeService.Stub.asInterface(binder)
-            runtime = service
+    private val binding = RuntimeServiceBinding(this,
+        onConnected = { service ->
             connected = true
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
@@ -44,13 +34,13 @@ class SharedFolderCreateActivity : TerminalActivity() {
                     error = result.exceptionOrNull()?.message
                 }
             }
-        }
-        override fun onServiceDisconnected(name: ComponentName) {
-            runtime = null
+        },
+        onDisconnected = {
             connected = false
             error = getString(R.string.runtime_disconnected)
-        }
-    }
+        },
+        onBindFailed = { error = getString(R.string.runtime_disconnected) })
+    private val runtime: IRuntimeService? get() = binding.runtime
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,17 +54,8 @@ class SharedFolderCreateActivity : TerminalActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        bound = bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
-        if (!bound) error = getString(R.string.runtime_disconnected)
-    }
-
     override fun onStop() {
-        runtime = null
         connected = false
-        if (bound) unbindService(connection)
-        bound = false
         super.onStop()
     }
 

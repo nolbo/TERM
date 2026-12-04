@@ -1,12 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.terminal.app
 
-import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Bundle
-import android.os.IBinder
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import dev.terminal.app.ui.PollBackoff
 import dev.terminal.app.ui.ProfileIcon
 import dev.terminal.app.ui.FloatingToolbarAction
 import dev.terminal.app.ui.SettingsPageScaffold
@@ -31,7 +28,6 @@ import dev.terminal.app.ui.settingsItemSurface
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
 import dev.terminal.runtime.ipc.IRuntimeService
-import dev.terminal.runtime.lifecycle.VmRuntimeService
 import dev.terminal.runtime.session.StorageRegistry
 import dev.terminal.runtime.session.Environment
 import dev.terminal.runtime.session.EnvironmentId
@@ -47,6 +43,9 @@ import org.json.JSONObject
 import java.util.Locale
 
 private val storageSizeUnit = Regex("(?<![\\p{L}])[kmgtpe]?b(?![\\p{L}])", RegexOption.IGNORE_CASE)
+
+/** Runtime states that change without user input and deserve fast refreshes. */
+private val ENVIRONMENT_TRANSITION_STATES = setOf("PREPARING", "BOOTING", "STOPPING")
 
 internal data class EnvironmentItem(val environment: Environment, val bytes: Long?,
     val profiles: List<Pair<String, String>>, val sessions: List<Pair<String, String>>,
@@ -104,15 +103,12 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
     private var runtime by mutableStateOf<IRuntimeService?>(null)
     private var imageInstallations by mutableStateOf(emptyList<dev.terminal.runtime.image.AvfImageInstallSnapshot>())
     private var installingImage by mutableStateOf<EnvironmentItem?>(null)
-    private var binding = false
+    @Suppress("unused") private val runtimeBinding = RuntimeServiceBinding(this,
+        onConnected = { runtime = it }, onDisconnected = { runtime = null })
     private var storagePermissionGranted by mutableStateOf(false)
     override fun onResume() {
         super.onResume()
         storagePermissionGranted = android.os.Environment.isExternalStorageManager()
-    }
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) { runtime = IRuntimeService.Stub.asInterface(binder) }
-        override fun onServiceDisconnected(name: ComponentName) { runtime = null }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,328 +122,350 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             finish()
             return
         }
-        compose {
-            var selectedKey by remember { mutableStateOf(selected) }
-            var entries by remember { mutableStateOf<List<EnvironmentItem>?>(null) }
-            var confirm by remember { mutableStateOf<EnvironmentItem?>(null) }
-            var deleting by remember { mutableStateOf<EnvironmentItem?>(null) }
-            var editingName by rememberSaveable { mutableStateOf(false) }
-            var nameDraft by rememberSaveable { mutableStateOf("") }
-            var operating by remember { mutableStateOf<Pair<EnvironmentItem, String>?>(null) }
-            var cancellingInstallation by remember { mutableStateOf<EnvironmentItem?>(null) }
-            var software by remember { mutableStateOf<JSONObject?>(null) }
-            var removeSoftwareTargetId by rememberSaveable { mutableStateOf<String?>(null) }
-            var installRootlessTargetId by rememberSaveable { mutableStateOf<String?>(null) }
-            var removeHome by rememberSaveable { mutableStateOf(false) }
-            var imageInstallTargetId by rememberSaveable { mutableStateOf<String?>(null) }
-            val imageInstallTarget = entries?.firstOrNull { it.id == imageInstallTargetId }
-            var requestImageConfirmation by rememberSaveable { mutableStateOf(intent.getBooleanExtra(ProfileEditActivity.EXTRA_CONFIRM_IMAGE_INSTALL, false)) }
-            var renaming by remember { mutableStateOf<Pair<EnvironmentItem, String>?>(null) }
-            var changingStorageAccess by remember { mutableStateOf<Pair<EnvironmentItem, Boolean>?>(null) }
-            var error by remember { mutableStateOf<String?>(null) }
-            var revision by remember { mutableIntStateOf(0) }
-            val measurement = remember { Semaphore(1) }
-            val scrollState = rememberLazyListState()
-            LaunchedEffect(runtime, revision) {
-                val service = runtime ?: return@LaunchedEffect
-                while (true) {
-                    runStorageOperation { withContext(Dispatchers.IO) { EnvironmentItem.parse(service.environmentsJson) } }
-                        .onSuccess { rows ->
-                            entries = rows
-                        }.onFailure { entries = null; error = it.message }
-                    delay(2000)
+        compose { EnvironmentScreen(selected) }
+    }
+
+    @Composable private fun EnvironmentScreen(selected: String?) {
+        var selectedKey by remember { mutableStateOf(selected) }
+        var entries by remember { mutableStateOf<List<EnvironmentItem>?>(null) }
+        var confirm by remember { mutableStateOf<EnvironmentItem?>(null) }
+        var deleting by remember { mutableStateOf<EnvironmentItem?>(null) }
+        var editingName by rememberSaveable { mutableStateOf(false) }
+        var nameDraft by rememberSaveable { mutableStateOf("") }
+        var operating by remember { mutableStateOf<Pair<EnvironmentItem, String>?>(null) }
+        var cancellingInstallation by remember { mutableStateOf<EnvironmentItem?>(null) }
+        var software by remember { mutableStateOf<JSONObject?>(null) }
+        var removeSoftwareTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+        var installRootlessTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+        var removeHome by rememberSaveable { mutableStateOf(false) }
+        var imageInstallTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+        val imageInstallTarget = entries?.firstOrNull { it.id == imageInstallTargetId }
+        var requestImageConfirmation by rememberSaveable { mutableStateOf(intent.getBooleanExtra(ProfileEditActivity.EXTRA_CONFIRM_IMAGE_INSTALL, false)) }
+        var renaming by remember { mutableStateOf<Pair<EnvironmentItem, String>?>(null) }
+        var changingStorageAccess by remember { mutableStateOf<Pair<EnvironmentItem, Boolean>?>(null) }
+        var error by remember { mutableStateOf<String?>(null) }
+        var revision by remember { mutableIntStateOf(0) }
+        val measurement = remember { Semaphore(1) }
+        val scrollState = rememberLazyListState()
+        LaunchedEffect(runtime, revision) {
+            val service = runtime ?: return@LaunchedEffect
+            // No environment-change callback exists; slow down while the list is unchanged.
+            val backoff = PollBackoff(2_000, 8_000)
+            while (true) {
+                runStorageOperation { withContext(Dispatchers.IO) { EnvironmentItem.parse(service.environmentsJson) } }
+                    .onSuccess { rows ->
+                        entries = rows
+                    }.onFailure { entries = null; error = it.message }
+                delay(backoff.next(entries, busy = entries?.any { it.runtimeState in ENVIRONMENT_TRANSITION_STATES } == true))
+            }
+        }
+        LaunchedEffect(installingImage) {
+            val row = installingImage ?: return@LaunchedEffect
+            runStorageOperation { withContext(Dispatchers.IO) {
+                dev.terminal.runtime.image.RuntimeSetupCoordinator(applicationContext).requestImageInstallation(row.storageId)
+            } }.onSuccess { revision++ }.onFailure { error = it.message }
+            installingImage = null
+        }
+        LaunchedEffect(deleting) {
+            val row = deleting ?: return@LaunchedEffect
+            runStorageOperation { withContext(Dispatchers.IO) {
+                (runtime ?: error(getString(R.string.storage_unavailable))).deleteEnvironment(row.id)
+            } }.onSuccess { result ->
+                if (result.isEmpty()) finish()
+                else error = result
+            }.onFailure { error = it.message }
+            deleting = null
+        }
+        LaunchedEffect(renaming) {
+            val (row, value) = renaming ?: return@LaunchedEffect
+            runStorageOperation { withContext(Dispatchers.IO) {
+                (runtime ?: error(getString(R.string.storage_unavailable))).renameEnvironment(row.id, value)
+            } }.onSuccess { result ->
+                if (result.isEmpty()) {
+                    entries = entries?.map { if (it.key == row.key) it.copy(environment = it.environment.copy(name = value.trim())) else it }
+                    revision++
+                } else error = result
+            }.onFailure { error = it.message }
+            renaming = null
+        }
+        LaunchedEffect(changingStorageAccess) {
+            val (row, enabled) = changingStorageAccess ?: return@LaunchedEffect
+            runStorageOperation { withContext(Dispatchers.IO) {
+                (runtime ?: error(getString(R.string.storage_unavailable))).setEnvironmentInternalStorageAccess(row.id, enabled)
+            } }.onSuccess { result ->
+                if (result.isEmpty()) {
+                    entries = entries?.map { if (it.key == row.key) it.copy(environment = it.environment.copy(internalStorageAccess = enabled)) else it }
+                    revision++
+                } else error = result
+            }.onFailure { error = it.message }
+            changingStorageAccess = null
+        }
+        LaunchedEffect(operating) {
+            val (row, operation) = operating ?: return@LaunchedEffect
+            runStorageOperation { withContext(Dispatchers.IO) {
+                (runtime ?: error(getString(R.string.storage_unavailable))).operateEnvironment(row.id, operation)
+            } }.onSuccess { if (it.isNotEmpty()) error = it else revision++ }.onFailure { error = it.message }
+            operating = null
+        }
+        LaunchedEffect(cancellingInstallation) {
+            val row = cancellingInstallation ?: return@LaunchedEffect
+            runStorageOperation { withContext(Dispatchers.IO) {
+                (runtime ?: error(getString(R.string.storage_unavailable)))
+                    .cancelRootlessInstallation(row.runtime, row.storageId)
+            } }.onSuccess { revision++ }.onFailure { error = it.message }
+            cancellingInstallation = null
+        }
+        val detail = entries?.firstOrNull { it.key == selectedKey }
+        LaunchedEffect(runtime, detail?.id, revision) {
+            software = null
+            val service = runtime ?: return@LaunchedEffect
+            val row = detail?.takeUnless { it.environment.runtime == EnvironmentRuntime.NATIVE } ?: return@LaunchedEffect
+            val backoff = PollBackoff(1_000, 8_000)
+            while (true) {
+                runStorageOperation { withContext(Dispatchers.IO) { JSONObject(service.getEnvironmentSoftwareJson(row.id)) } }
+                    .onSuccess { software = it }.onFailure { software = null }
+                // Fast only while an installation or update is running.
+                delay(backoff.next(software?.toString(), busy = software?.optBoolean("busy") == true))
+            }
+        }
+        val softwareBusy = software?.optBoolean("busy") == true
+        LaunchedEffect(detail?.id, requestImageConfirmation) {
+            if (requestImageConfirmation && detail != null) {
+                imageInstallTargetId = detail.id
+                requestImageConfirmation = false
+            }
+        }
+        SettingsPageScaffold(stringResource(titleResource), { finish() },
+            floatingActionButtonPosition = FabPosition.Center,
+            floatingActionButton = {
+                detail?.let { row ->
+                    val starting = row.environment.runtime == EnvironmentRuntime.AVF &&
+                        ((operating?.first?.id == row.id && operating?.second == "START") ||
+                            row.runtimeState in setOf("PREPARING", "BOOTING"))
+                    EnvironmentActions(
+                        enabled = runtime != null && renaming == null && deleting == null && operating == null && !softwareBusy && !starting,
+                        canStart = row.canStart, canStop = row.canStop, starting = starting,
+                        onStart = { operating = row to "START" }, onStop = { operating = row to "STOP" },
+                        canDelete = row.canDelete,
+                        onRename = { nameDraft = row.name.orEmpty(); editingName = true },
+                        onDelete = { confirm = row },
+                    )
                 }
-            }
-            LaunchedEffect(installingImage) {
-                val row = installingImage ?: return@LaunchedEffect
-                runStorageOperation { withContext(Dispatchers.IO) {
-                    dev.terminal.runtime.image.RuntimeSetupCoordinator(applicationContext).requestImageInstallation(row.storageId)
-                } }.onSuccess { revision++ }.onFailure { error = it.message }
-                installingImage = null
-            }
-            LaunchedEffect(deleting) {
-                val row = deleting ?: return@LaunchedEffect
-                runStorageOperation { withContext(Dispatchers.IO) {
-                    (runtime ?: error(getString(R.string.storage_unavailable))).deleteEnvironment(row.id)
-                } }.onSuccess { result ->
-                    if (result.isEmpty()) finish()
-                    else error = result
-                }.onFailure { error = it.message }
-                deleting = null
-            }
-            LaunchedEffect(renaming) {
-                val (row, value) = renaming ?: return@LaunchedEffect
-                runStorageOperation { withContext(Dispatchers.IO) {
-                    (runtime ?: error(getString(R.string.storage_unavailable))).renameEnvironment(row.id, value)
-                } }.onSuccess { result ->
-                    if (result.isEmpty()) {
-                        entries = entries?.map { if (it.key == row.key) it.copy(environment = it.environment.copy(name = value.trim())) else it }
-                        revision++
-                    } else error = result
-                }.onFailure { error = it.message }
-                renaming = null
-            }
-            LaunchedEffect(changingStorageAccess) {
-                val (row, enabled) = changingStorageAccess ?: return@LaunchedEffect
-                runStorageOperation { withContext(Dispatchers.IO) {
-                    (runtime ?: error(getString(R.string.storage_unavailable))).setEnvironmentInternalStorageAccess(row.id, enabled)
-                } }.onSuccess { result ->
-                    if (result.isEmpty()) {
-                        entries = entries?.map { if (it.key == row.key) it.copy(environment = it.environment.copy(internalStorageAccess = enabled)) else it }
-                        revision++
-                    } else error = result
-                }.onFailure { error = it.message }
-                changingStorageAccess = null
-            }
-            LaunchedEffect(operating) {
-                val (row, operation) = operating ?: return@LaunchedEffect
-                runStorageOperation { withContext(Dispatchers.IO) {
-                    (runtime ?: error(getString(R.string.storage_unavailable))).operateEnvironment(row.id, operation)
-                } }.onSuccess { if (it.isNotEmpty()) error = it else revision++ }.onFailure { error = it.message }
-                operating = null
-            }
-            LaunchedEffect(cancellingInstallation) {
-                val row = cancellingInstallation ?: return@LaunchedEffect
-                runStorageOperation { withContext(Dispatchers.IO) {
-                    (runtime ?: error(getString(R.string.storage_unavailable)))
-                        .cancelRootlessInstallation(row.runtime, row.storageId)
-                } }.onSuccess { revision++ }.onFailure { error = it.message }
-                cancellingInstallation = null
-            }
-            val detail = entries?.firstOrNull { it.key == selectedKey }
-            LaunchedEffect(runtime, detail?.id, revision) {
-                software = null
-                val service = runtime ?: return@LaunchedEffect
-                val row = detail?.takeUnless { it.environment.runtime == EnvironmentRuntime.NATIVE } ?: return@LaunchedEffect
-                while (true) {
-                    runStorageOperation { withContext(Dispatchers.IO) { JSONObject(service.getEnvironmentSoftwareJson(row.id)) } }
-                        .onSuccess { software = it }.onFailure { software = null }
-                    delay(1000)
+            }) { padding ->
+            LazyColumn(Modifier.fillMaxSize().padding(padding),
+                state = scrollState,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
+                    bottom = if (detail != null) FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2 else 8.dp)) {
+                item(key = "description") {
+                    Text(stringResource(R.string.storage_summary), Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-            val softwareBusy = software?.optBoolean("busy") == true
-            LaunchedEffect(detail?.id, requestImageConfirmation) {
-                if (requestImageConfirmation && detail != null) {
-                    imageInstallTargetId = detail.id
-                    requestImageConfirmation = false
-                }
-            }
-            SettingsPageScaffold(stringResource(titleResource), { finish() },
-                floatingActionButtonPosition = FabPosition.Center,
-                floatingActionButton = {
-                    detail?.let { row ->
-                        val starting = row.environment.runtime == EnvironmentRuntime.AVF &&
-                            ((operating?.first?.id == row.id && operating?.second == "START") ||
-                                row.runtimeState in setOf("PREPARING", "BOOTING"))
-                        EnvironmentActions(
-                            enabled = runtime != null && renaming == null && deleting == null && operating == null && !softwareBusy && !starting,
-                            canStart = row.canStart, canStop = row.canStop, starting = starting,
-                            onStart = { operating = row to "START" }, onStop = { operating = row to "STOP" },
-                            canDelete = row.canDelete,
-                            onRename = { nameDraft = row.name.orEmpty(); editingName = true },
-                            onDelete = { confirm = row },
-                        )
-                    }
-                }) { padding ->
-                LazyColumn(Modifier.fillMaxSize().padding(padding),
-                    state = scrollState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
-                        bottom = if (detail != null) FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2 else 8.dp)) {
-                    item(key = "description") {
-                        Text(stringResource(R.string.storage_summary), Modifier.padding(horizontal = 4.dp),
-                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    error?.let { message -> item(key = "operation-error") {
-                        Card(Modifier.fillMaxWidth().padding(top = 20.dp), shape = MaterialTheme.shapes.extraLarge,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-                                TextButton(onClick = { error = null }, shapes = ButtonDefaults.shapes()) {
-                                    Text(stringResource(R.string.usb_dismiss_error))
-                                }
+                error?.let { message -> item(key = "operation-error") {
+                    Card(Modifier.fillMaxWidth().padding(top = 20.dp), shape = MaterialTheme.shapes.extraLarge,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
+                            TextButton(onClick = { error = null }, shapes = ButtonDefaults.shapes()) {
+                                Text(stringResource(R.string.usb_dismiss_error))
                             }
+                        }
+                    }
+                } }
+                if (selectedKey == null) item(key = "backup-restore") {
+                    EnvironmentSection(R.string.backup_title) {
+                        ListItem(onClick = {
+                            startActivity(Intent(this@EnvironmentScreenActivity, EnvironmentBackupActivity::class.java))
+                        }, supportingContent = { Text(stringResource(R.string.backup_import_summary)) },
+                            trailingContent = { EnvironmentChevron() }, verticalAlignment = Alignment.CenterVertically,
+                            shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.backup_import))
+                        }
+                    }
+                }
+                if (entries == null) item(key = "loading") {
+                    EnvironmentSection(R.string.storage_title) {
+                        ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
+                            leadingContent = if (runtime != null) { { LoadingIndicator(Modifier.size(32.dp)) } } else null,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(if (runtime == null) R.string.storage_unavailable else R.string.storage_loading))
+                        }
+                    }
+                }
+                if (selectedKey != null && entries != null && detail == null) item(key = "missing") {
+                    EnvironmentSection(R.string.storage_title) { EnvironmentEmpty(R.string.storage_missing) }
+                } else if (detail != null) {
+                    item(key = "information") { EnvironmentSection(R.string.storage_information) {
+                        EnvironmentInfoRow(R.string.storage_name, detail.name ?: stringResource(R.string.profile_not_set))
+                        EnvironmentInfoRow(R.string.profile_runtime, environmentDescription(detail.environment))
+                        EnvironmentInfoRow(R.string.environment_runtime_state, environmentState(detail.runtimeState))
+                        EnvironmentInfoRow(R.string.storage_id, detail.id)
+                        EnvironmentInfoRow(R.string.storage_size, environmentSize(detail, runtime, measurement, revision))
+                        EnvironmentInfoRow(R.string.storage_profile_count, stringResource(R.string.storage_count_value, detail.profiles.size))
+                        EnvironmentInfoRow(R.string.storage_session_count, stringResource(R.string.storage_count_value, detail.sessions.size))
+                        detail.environment.runtimeMetadata.vmInstanceId?.let { instance ->
+                            EnvironmentInfoRow(R.string.environment_vm_identity, "droid-$instance")
+                            EnvironmentInfoRow(R.string.environment_disks, "system.img · home.img · config.img")
                         }
                     } }
-                    if (selectedKey == null) item(key = "backup-restore") {
+                    if (detail.environment.runtime != EnvironmentRuntime.AVF) item(key = "permissions") {
+                        EnvironmentSection(R.string.environment_permissions) {
+                            EnvironmentStorageAccessSettings(detail.environment.runtime, detail.environment.internalStorageAccess,
+                                storagePermissionGranted, runtime != null && changingStorageAccess == null && operating == null && deleting == null,
+                                onChange = { changingStorageAccess = detail to it },
+                                onOpenSettings = { openInternalStorageSettings(this@EnvironmentScreenActivity) })
+                        }
+                    }
+                    if (detail.environment.runtime != EnvironmentRuntime.AVF) item(key = "backup") {
                         EnvironmentSection(R.string.backup_title) {
-                            ListItem(onClick = {
-                                startActivity(Intent(this@EnvironmentScreenActivity, EnvironmentBackupActivity::class.java))
-                            }, supportingContent = { Text(stringResource(R.string.backup_import_summary)) },
-                                trailingContent = { EnvironmentChevron() }, verticalAlignment = Alignment.CenterVertically,
-                                shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.backup_import))
+                            EnvironmentActionSetting(R.string.backup_create, icon = null,
+                                enabled = runtime != null && operating == null && deleting == null,
+                                supporting = R.string.backup_summary) {
+                                startActivity(EnvironmentBackupActivity.createIntent(this@EnvironmentScreenActivity, detail.id))
                             }
                         }
                     }
-                    if (entries == null) item(key = "loading") {
-                        EnvironmentSection(R.string.storage_title) {
-                            ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
-                                leadingContent = if (runtime != null) { { LoadingIndicator(Modifier.size(32.dp)) } } else null,
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text(stringResource(if (runtime == null) R.string.storage_unavailable else R.string.storage_loading))
+                    item(key = "profiles") {
+                        EnvironmentSection(R.string.storage_profiles) {
+                            if (detail.profiles.isEmpty()) EnvironmentEmpty()
+                            detail.profiles.forEach { profile ->
+                                ListItem(onClick = { startActivity(Intent(this@EnvironmentScreenActivity, ProfileEditActivity::class.java).putExtra("profileId", profile.first)) },
+                                    leadingContent = { ProfileIcon("auto", detail.runtime) },
+                                    trailingContent = { EnvironmentChevron() }, verticalAlignment = Alignment.CenterVertically,
+                                    colors = terminalSettingsListItemColors(),
+                                    shapes = terminalListItemShapes(), modifier = Modifier.fillMaxWidth()) { Text(profile.second) }
                             }
                         }
                     }
-                    if (selectedKey != null && entries != null && detail == null) item(key = "missing") {
-                        EnvironmentSection(R.string.storage_title) { EnvironmentEmpty(R.string.storage_missing) }
-                    } else if (detail != null) {
-                        item(key = "information") { EnvironmentSection(R.string.storage_information) {
-                            EnvironmentInfoRow(R.string.storage_name, detail.name ?: stringResource(R.string.profile_not_set))
-                            EnvironmentInfoRow(R.string.profile_runtime, environmentDescription(detail.environment))
-                            EnvironmentInfoRow(R.string.environment_runtime_state, environmentState(detail.runtimeState))
-                            EnvironmentInfoRow(R.string.storage_id, detail.id)
-                            EnvironmentInfoRow(R.string.storage_size, environmentSize(detail, runtime, measurement, revision))
-                            EnvironmentInfoRow(R.string.storage_profile_count, stringResource(R.string.storage_count_value, detail.profiles.size))
-                            EnvironmentInfoRow(R.string.storage_session_count, stringResource(R.string.storage_count_value, detail.sessions.size))
-                            detail.environment.runtimeMetadata.vmInstanceId?.let { instance ->
-                                EnvironmentInfoRow(R.string.environment_vm_identity, "droid-$instance")
-                                EnvironmentInfoRow(R.string.environment_disks, "system.img · home.img · config.img")
-                            }
-                        } }
-                        if (detail.environment.runtime != EnvironmentRuntime.AVF) item(key = "permissions") {
-                            EnvironmentSection(R.string.environment_permissions) {
-                                EnvironmentStorageAccessSettings(detail.environment.runtime, detail.environment.internalStorageAccess,
-                                    storagePermissionGranted, runtime != null && changingStorageAccess == null && operating == null && deleting == null,
-                                    onChange = { changingStorageAccess = detail to it },
-                                    onOpenSettings = { openInternalStorageSettings(this@EnvironmentScreenActivity) })
+                    if (detail.sessions.isNotEmpty()) item(key = "sessions") {
+                        EnvironmentSection(R.string.storage_sessions) {
+                            detail.sessions.forEach { session ->
+                                ListItem(modifier = Modifier.settingsItemSurface(), supportingContent = { Text(session.first, style = MaterialTheme.typography.bodySmall) },
+                                    colors = terminalSettingsListItemColors(),
+                                    verticalAlignment = Alignment.CenterVertically) { Text(session.second.ifBlank { session.first }) }
                             }
                         }
-                        if (detail.environment.runtime != EnvironmentRuntime.AVF) item(key = "backup") {
-                            EnvironmentSection(R.string.backup_title) {
-                                EnvironmentActionSetting(R.string.backup_create, icon = null,
-                                    enabled = runtime != null && operating == null && deleting == null,
-                                    supporting = R.string.backup_summary) {
-                                    startActivity(EnvironmentBackupActivity.createIntent(this@EnvironmentScreenActivity, detail.id))
-                                }
-                            }
+                    }
+                    if (detail.environment.runtime == EnvironmentRuntime.ROOTLESS) item(key = "rootless-software") {
+                        RootlessEnvironmentSoftwareSetting(software, runtime != null && operating == null && deleting == null,
+                            onInstall = { installRootlessTargetId = detail.id },
+                            onRemove = { removeHome = false; removeSoftwareTargetId = detail.id },
+                            onCancelInstall = { cancellingInstallation = detail },
+                            cancelling = cancellingInstallation?.id == detail.id)
+                    }
+                    if (detail.environment.runtime == EnvironmentRuntime.AVF) item(key = "avf-image") {
+                        AvfEnvironmentImageSetting(detail.storageId, requireNotNull(detail.environment.distribution).avfDistribution, imageInstallations.firstOrNull {
+                            it.storageId == detail.storageId || detail.migratedLegacy && it.storageId == "legacy"
+                        },
+                            revision, savedStorage = true, requesting = imageInstallTarget != null,
+                            onInstall = { imageInstallTargetId = detail.id },
+                            canRemove = software?.optBoolean("canRemove") == true && operating == null && deleting == null,
+                            hasData = software?.optBoolean("hasData") == true,
+                            onRemove = { removeHome = false; removeSoftwareTargetId = detail.id },
+                            canManage = runtime != null && operating == null && deleting == null && software?.optBoolean("busy") != true,
+                            onManage = { operating = detail to it })
+                    }
+                } else if (selectedKey == null && entries != null) {
+                    listOf(true, false).forEach { used ->
+                        val group = entries.orEmpty().filter { it.used == used }
+                        if (!used && group.isEmpty()) return@forEach
+                        val title = if (used) R.string.storage_used else R.string.storage_unused
+                        item(key = "group:$used") {
+                            Text(stringResource(title), Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
-                        item(key = "profiles") {
-                            EnvironmentSection(R.string.storage_profiles) {
-                                if (detail.profiles.isEmpty()) EnvironmentEmpty()
-                                detail.profiles.forEach { profile ->
-                                    ListItem(onClick = { startActivity(Intent(this@EnvironmentScreenActivity, ProfileEditActivity::class.java).putExtra("profileId", profile.first)) },
-                                        leadingContent = { ProfileIcon("auto", detail.runtime) },
-                                        trailingContent = { EnvironmentChevron() }, verticalAlignment = Alignment.CenterVertically,
-                                        colors = terminalSettingsListItemColors(),
-                                        shapes = terminalListItemShapes(), modifier = Modifier.fillMaxWidth()) { Text(profile.second) }
-                                }
-                            }
-                        }
-                        if (detail.sessions.isNotEmpty()) item(key = "sessions") {
-                            EnvironmentSection(R.string.storage_sessions) {
-                                detail.sessions.forEach { session ->
-                                    ListItem(modifier = Modifier.settingsItemSurface(), supportingContent = { Text(session.first, style = MaterialTheme.typography.bodySmall) },
-                                        colors = terminalSettingsListItemColors(),
-                                        verticalAlignment = Alignment.CenterVertically) { Text(session.second.ifBlank { session.first }) }
-                                }
-                            }
-                        }
-                        if (detail.environment.runtime == EnvironmentRuntime.ROOTLESS) item(key = "rootless-software") {
-                            RootlessEnvironmentSoftwareSetting(software, runtime != null && operating == null && deleting == null,
-                                onInstall = { installRootlessTargetId = detail.id },
-                                onRemove = { removeHome = false; removeSoftwareTargetId = detail.id },
-                                onCancelInstall = { cancellingInstallation = detail },
-                                cancelling = cancellingInstallation?.id == detail.id)
-                        }
-                        if (detail.environment.runtime == EnvironmentRuntime.AVF) item(key = "avf-image") {
-                            AvfEnvironmentImageSetting(detail.storageId, requireNotNull(detail.environment.distribution).avfDistribution, imageInstallations.firstOrNull {
-                                it.storageId == detail.storageId || detail.migratedLegacy && it.storageId == "legacy"
-                            },
-                                revision, savedStorage = true, requesting = imageInstallTarget != null,
-                                onInstall = { imageInstallTargetId = detail.id },
-                                canRemove = software?.optBoolean("canRemove") == true && operating == null && deleting == null,
-                                hasData = software?.optBoolean("hasData") == true,
-                                onRemove = { removeHome = false; removeSoftwareTargetId = detail.id },
-                                canManage = runtime != null && operating == null && deleting == null && software?.optBoolean("busy") != true,
-                                onManage = { operating = detail to it })
-                        }
-                    } else if (selectedKey == null && entries != null) {
-                        listOf(true, false).forEach { used ->
-                            val group = entries.orEmpty().filter { it.used == used }
-                            if (!used && group.isEmpty()) return@forEach
-                            val title = if (used) R.string.storage_used else R.string.storage_unused
-                            item(key = "group:$used") {
-                                Text(stringResource(title), Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
-                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                            }
-                            if (group.isEmpty()) item(key = "empty:$used") { EnvironmentGroupCard(true, true) { EnvironmentEmpty() } }
-                            // Keep each row lazy with small gaps and reduced inner corners.
-                            itemsIndexed(group, key = { _, row -> row.key }) { index, row ->
-                                EnvironmentGroupCard(index == 0, index == group.lastIndex) {
-                                    EnvironmentRow(row, runtime, measurement) {
-                                        startActivity(EnvironmentDetailActivity.intent(this@EnvironmentScreenActivity, row.id))
-                                    }
+                        if (group.isEmpty()) item(key = "empty:$used") { EnvironmentGroupCard(true, true) { EnvironmentEmpty() } }
+                        // Keep each row lazy with small gaps and reduced inner corners.
+                        itemsIndexed(group, key = { _, row -> row.key }) { index, row ->
+                            EnvironmentGroupCard(index == 0, index == group.lastIndex) {
+                                EnvironmentRow(row, runtime, measurement) {
+                                    startActivity(EnvironmentDetailActivity.intent(this@EnvironmentScreenActivity, row.id))
                                 }
                             }
                         }
                     }
                 }
             }
-            entries?.firstOrNull { it.key == selectedKey }?.let { row ->
-                if (editingName) AlertDialog(onDismissRequest = { editingName = false },
-                    title = { Text(stringResource(R.string.storage_name)) },
-                    text = { Column {
-                        OutlinedTextField(nameDraft, { value ->
-                            nameDraft = value.filterNot { it.isISOControl() }.take(StorageRegistry.MAX_NAME_LENGTH)
-                        }, singleLine = true, label = { Text(stringResource(R.string.storage_name)) }, modifier = Modifier.fillMaxWidth())
-                        Text(stringResource(R.string.storage_name_hint), style = MaterialTheme.typography.bodySmall)
-                    } },
-                    confirmButton = { Button(enabled = nameDraft.isNotBlank(), onClick = { renaming = row to nameDraft; editingName = false }, shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.save))
-                    } },
-                    dismissButton = { TextButton(onClick = { editingName = false }, shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.cancel))
-                    } })
-            }
-            imageInstallTarget?.let { row -> dev.terminal.app.ui.InstallationConfirmationDialog(
-                title = stringResource(R.string.avf_image_install_confirm_title),
-                message = stringResource(R.string.avf_image_install_confirm_message, row.name, requireNotNull(row.environment.distribution).avfDistribution.displayName),
-                onInstall = {
-                    imageInstallTargetId = null
-                    installingImage = row
-                },
-                onDismiss = { imageInstallTargetId = null },
-                installLabel = stringResource(R.string.avf_image_install),
-                dismissLabel = stringResource(R.string.avf_image_install_later)) }
-            entries?.firstOrNull { it.id == installRootlessTargetId }?.let { row ->
-                dev.terminal.app.ui.InstallationConfirmationDialog(
-                    title = stringResource(R.string.environment_distribution_install),
-                    message = row.name + "\n\n" + stringResource(R.string.rootless_install_note),
-                    onInstall = { installRootlessTargetId = null; operating = row to "INSTALL" },
-                    onDismiss = { installRootlessTargetId = null },
-                    installLabel = stringResource(R.string.environment_distribution_install))
-            }
-            entries?.firstOrNull { it.id == removeSoftwareTargetId }?.let { row ->
-                val rootless = row.environment.runtime == EnvironmentRuntime.ROOTLESS
-                val label = R.string.environment_distribution_remove
-                AlertDialog(onDismissRequest = { removeSoftwareTargetId = null },
-                    title = { Text(stringResource(label)) },
-                    text = { Column {
-                        Text(row.name)
-                        Text(stringResource(if (rootless) R.string.environment_distribution_remove_message else R.string.environment_debian_remove_message))
-                        if (rootless) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = removeHome, onCheckedChange = { removeHome = it })
-                            Text(stringResource(R.string.rootless_remove_home))
-                        }
-                    } },
-                    confirmButton = { TextButton(onClick = {
-                        removeSoftwareTargetId = null
-                        operating = row to if (rootless && removeHome) "REMOVE_SOFTWARE_AND_HOME" else "REMOVE_SOFTWARE"
-                    }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(label)) } },
-                    dismissButton = { TextButton(onClick = { removeSoftwareTargetId = null }) { Text(stringResource(R.string.cancel)) } })
-            }
-            confirm?.let { row -> AlertDialog(onDismissRequest = { confirm = null },
-                title = { Text(stringResource(R.string.storage_delete)) },
-                text = { Text(stringResource(when (row.environment.runtime) {
-                    EnvironmentRuntime.ROOTLESS -> R.string.environment_delete_rootless_confirm
-                    EnvironmentRuntime.AVF -> R.string.environment_delete_avf_confirm
-                    EnvironmentRuntime.NATIVE -> R.string.storage_delete_confirm
-                }, row.name)) },
-                confirmButton = { TextButton(onClick = { confirm = null; deleting = row }, shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.storage_delete)) } },
-                dismissButton = { TextButton(onClick = { confirm = null }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } }) }
         }
+        entries?.firstOrNull { it.key == selectedKey }?.let { row ->
+            if (editingName) RenameEnvironmentDialog(nameDraft, { nameDraft = it },
+                onSave = { renaming = row to nameDraft; editingName = false }, onDismiss = { editingName = false })
+        }
+        imageInstallTarget?.let { row -> dev.terminal.app.ui.InstallationConfirmationDialog(
+            title = stringResource(R.string.avf_image_install_confirm_title),
+            message = stringResource(R.string.avf_image_install_confirm_message, row.name, requireNotNull(row.environment.distribution).avfDistribution.displayName),
+            onInstall = {
+                imageInstallTargetId = null
+                installingImage = row
+            },
+            onDismiss = { imageInstallTargetId = null },
+            installLabel = stringResource(R.string.avf_image_install),
+            dismissLabel = stringResource(R.string.avf_image_install_later)) }
+        entries?.firstOrNull { it.id == installRootlessTargetId }?.let { row ->
+            dev.terminal.app.ui.InstallationConfirmationDialog(
+                title = stringResource(R.string.environment_distribution_install),
+                message = row.name + "\n\n" + stringResource(R.string.rootless_install_note),
+                onInstall = { installRootlessTargetId = null; operating = row to "INSTALL" },
+                onDismiss = { installRootlessTargetId = null },
+                installLabel = stringResource(R.string.environment_distribution_install))
+        }
+        entries?.firstOrNull { it.id == removeSoftwareTargetId }?.let { row ->
+            RemoveSoftwareDialog(row, removeHome, { removeHome = it },
+                onRemove = { operation -> removeSoftwareTargetId = null; operating = row to operation },
+                onDismiss = { removeSoftwareTargetId = null })
+        }
+        confirm?.let { row ->
+            DeleteEnvironmentDialog(row, onDelete = { confirm = null; deleting = row }, onDismiss = { confirm = null })
+        }
+    }
+    @Composable private fun RenameEnvironmentDialog(nameDraft: String, onNameDraft: (String) -> Unit,
+        onSave: () -> Unit, onDismiss: () -> Unit) {
+        AlertDialog(onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.storage_name)) },
+            text = { Column {
+                OutlinedTextField(nameDraft, { value ->
+                    onNameDraft(value.filterNot { it.isISOControl() }.take(StorageRegistry.MAX_NAME_LENGTH))
+                }, singleLine = true, label = { Text(stringResource(R.string.storage_name)) }, modifier = Modifier.fillMaxWidth())
+                Text(stringResource(R.string.storage_name_hint), style = MaterialTheme.typography.bodySmall)
+            } },
+            confirmButton = { Button(enabled = nameDraft.isNotBlank(), onClick = onSave, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.save))
+            } },
+            dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.cancel))
+            } })
+    }
+    /** [onRemove] receives the environment operation to run. */
+    @Composable private fun RemoveSoftwareDialog(row: EnvironmentItem, removeHome: Boolean, onRemoveHome: (Boolean) -> Unit,
+        onRemove: (String) -> Unit, onDismiss: () -> Unit) {
+        val rootless = row.environment.runtime == EnvironmentRuntime.ROOTLESS
+        val label = R.string.environment_distribution_remove
+        AlertDialog(onDismissRequest = onDismiss,
+            title = { Text(stringResource(label)) },
+            text = { Column {
+                Text(row.name)
+                Text(stringResource(if (rootless) R.string.environment_distribution_remove_message else R.string.environment_debian_remove_message))
+                if (rootless) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = removeHome, onCheckedChange = onRemoveHome)
+                    Text(stringResource(R.string.rootless_remove_home))
+                }
+            } },
+            confirmButton = { TextButton(onClick = {
+                onRemove(if (rootless && removeHome) "REMOVE_SOFTWARE_AND_HOME" else "REMOVE_SOFTWARE")
+            }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(label)) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+    }
+    @Composable private fun DeleteEnvironmentDialog(row: EnvironmentItem, onDelete: () -> Unit, onDismiss: () -> Unit) {
+        AlertDialog(onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.storage_delete)) },
+            text = { Text(stringResource(when (row.environment.runtime) {
+                EnvironmentRuntime.ROOTLESS -> R.string.environment_delete_rootless_confirm
+                EnvironmentRuntime.AVF -> R.string.environment_delete_avf_confirm
+                EnvironmentRuntime.NATIVE -> R.string.storage_delete_confirm
+            }, row.name)) },
+            confirmButton = { TextButton(onClick = onDelete, shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.storage_delete)) } },
+            dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     }
     @Composable private fun environmentSize(row: EnvironmentItem, service: IRuntimeService?, measurement: Semaphore, revision: Int = 0): String {
         var state by remember(row.key) { mutableStateOf(StorageSizeState(row.bytes?.let { StorageRegistry.Usage(it, row.incomplete) })) }
@@ -517,14 +535,8 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
     }
 
-    override fun onStart() {
-        super.onStart()
-        binding = bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
-    }
     override fun onStop() {
         runtime = null
-        if (binding) unbindService(connection)
-        binding = false
         super.onStop()
     }
 }

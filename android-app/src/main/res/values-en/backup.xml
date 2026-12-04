@@ -9,7 +9,6 @@
     <string name="backup_type">Backup type</string>
     <string name="backup_data">Data backup</string>
     <string name="backup_full">Full environment backup</string>
-    <string name="backup_home">Home and configuration</string>
     <string name="backup_data_summary">Includes home and its configuration files; excludes distributions and packages.</string>
     <string name="backup_full_summary">Includes distribution files, the package database, user home and configuration files.</string>
     <string name="backup_profiles">Include profiles</string>

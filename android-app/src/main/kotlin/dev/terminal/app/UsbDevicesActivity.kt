@@ -1,11 +1,7 @@
 package dev.terminal.app
 
-import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Bundle
-import android.os.IBinder
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,7 +14,6 @@ import dev.terminal.app.ui.UsbSettingsCommand
 import dev.terminal.app.ui.UsbSettingsScreen
 import dev.terminal.app.ui.UsbSettingsSnapshot
 import dev.terminal.runtime.ipc.IRuntimeService
-import dev.terminal.runtime.lifecycle.VmRuntimeService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -31,15 +26,14 @@ class UsbDevicesActivity : TerminalActivity() {
     private var error by mutableStateOf("")
     private var command by mutableStateOf<UsbSettingsCommand?>(null)
     private var storageSelection by mutableStateOf<Pair<String, Int>?>(null)
-    private var binding = false
+    @Suppress("unused") private val runtimeBinding = RuntimeServiceBinding(this,
+        onConnected = { runtime = it },
+        onDisconnected = { runtime = null; state = null; error = getString(R.string.usb_service_unavailable) },
+        onBindFailed = { error = getString(R.string.usb_service_unavailable) })
     private val pickStorage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) result.data?.let { data ->
             data.data?.let { storageSelection = it.toString() to data.flags }
         }
-    }
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) { runtime = IRuntimeService.Stub.asInterface(binder) }
-        override fun onServiceDisconnected(name: ComponentName) { runtime = null; state = null; error = getString(R.string.usb_service_unavailable) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,15 +92,8 @@ class UsbDevicesActivity : TerminalActivity() {
         else -> R.string.usb_action_failed
     })
 
-    override fun onStart() {
-        super.onStart()
-        binding = bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
-        if (!binding) error = getString(R.string.usb_service_unavailable)
-    }
     override fun onStop() {
         runtime = null; state = null
-        if (binding) unbindService(connection)
-        binding = false
         super.onStop()
     }
 }

@@ -85,11 +85,6 @@ class StorageManagerTest {
             service.writeSessionInput(freshId, "if [ ! -e \"\$HOME/$fileName\" ]; then printf '%s%s' 'FRESH_' '$suffix'; fi\n".toByteArray())
             await { output.contains("FRESH_$suffix") }
             assertTrue(failures.isEmpty())
-            // Restored legacy detail intents follow the same environment after adoption.
-            ActivityScenario.launch<StorageDetailActivity>(StorageDetailActivity.intent(context, old.runtime.wireName, "legacy")).use {
-                await { find { it.text?.toString()?.contains(migrated.id) == true } != null }
-                assertNull(find { it.text?.toString() == context.getString(R.string.storage_missing) })
-            }
         } finally {
             sessionIds.forEach { service.detachTerminal(it, listener); service.terminateSession(it) }
             await { sessions().none { it.getString("id") in sessionIds } }

@@ -114,12 +114,11 @@ class UiModelsTest {
         assertEquals(listOf("native-a", "native-b"), sessions.map { it.id })
     }
 
-    @Test fun duplicateCloseRequestIsIdempotentAndUiDetachOnlyListsDetachTargets() {
+    @Test fun duplicateCloseRequestIsIdempotent() {
         val sessions = listOf(session("native-a"), session("rootless-b"))
         val once = requestSessionTermination(sessions, emptySet(), "native-a")
 
         assertEquals(once, requestSessionTermination(sessions, once, "native-a"))
-        assertEquals(listOf("native-a", "rootless-b"), sessionIdsForUiDetach(sessions))
     }
 
     @Test fun missingTitleRemainsAUiConcern() {
@@ -128,11 +127,11 @@ class UiModelsTest {
 
     @Test fun tabTitlePrefersExplicitThenApplicationThenInitialTitle() {
         val initial = SessionUi("native-1", "NATIVE", "Native shell", "RUNNING")
-        assertEquals("vim", resolvedSessionTitle(initial, "vim"))
-        assertEquals("Native shell", resolvedSessionTitle(initial, " "))
+        assertEquals("vim", sessionWithDisplayTitles(initial, "vim").title)
+        assertEquals("Native shell", sessionWithDisplayTitles(initial, " ").title)
 
         val explicit = initial.copy(title = "Build logs", hasExplicitTabTitle = true)
-        assertEquals("Build logs", resolvedSessionTitle(explicit, "vim"))
+        assertEquals("Build logs", sessionWithDisplayTitles(explicit, "vim").title)
     }
 
     @Test fun explicitTabTitleIsReadFromSessionSnapshot() {
@@ -145,38 +144,6 @@ class UiModelsTest {
         assertTrue(choices.single { it.id == "NATIVE" }.available)
         assertFalse(choices.single { it.id == "ROOTLESS" }.available)
         assertFalse(choices.single { it.id == "AVF" }.available)
-    }
-
-    @Test fun sessionChoicesKeepInstallableDistributionsAndHideBlockedRuntimes() {
-        val choices = parseRuntimeChoices("""{
-            "NATIVE":{"available":true},
-            "ROOTLESS":{"available":false,"installable":true},
-            "ROOTLESS_UBUNTU":{"available":true},
-            "ROOTLESS_ARCH":{"available":false,"installable":false},
-            "AVF":{"available":false,"detail":"permission denied"}
-        }""")
-        assertEquals(listOf("NATIVE", "ROOTLESS", "ROOTLESS_UBUNTU"), selectableRuntimeChoices(choices).map { it.id })
-        assertEquals(listOf("NATIVE", ROOTLESS_GROUP), groupedRuntimeChoices(choices).map { it.id })
-        assertEquals(listOf("NATIVE"), groupedRuntimeChoices(parseRuntimeChoices("{}")).map { it.id })
-    }
-
-    @Test fun runtimeSelectionCreatesAvailableAndRoutesUnavailableSetup() {
-        assertEquals(
-            RuntimeSelectionAction.CREATE,
-            runtimeSelectionAction(RuntimeChoiceUi("ROOTLESS", available = true, detail = "ready")),
-        )
-        assertEquals(
-            RuntimeSelectionAction.INSTALL,
-            runtimeSelectionAction(RuntimeChoiceUi("ROOTLESS", available = false, detail = "install")),
-        )
-        assertEquals(
-            RuntimeSelectionAction.CREATE,
-            runtimeSelectionAction(RuntimeChoiceUi("AVF", available = false, detail = "unsupported")),
-        )
-        assertEquals(
-            RuntimeSelectionAction.SETTINGS,
-            runtimeSelectionAction(RuntimeChoiceUi("NATIVE", available = false, detail = "unavailable")),
-        )
     }
 
     @Test fun darkSchemeMeetsTextContrastTargets() {
@@ -198,31 +165,9 @@ class UiModelsTest {
         assertEquals(null, validatedSessionTitle("line\nbreak"))
     }
 
-    @Test fun sessionBadgeColorsDistinguishEveryWireState() {
-        val colors = listOf("CREATED", "RUNNING", "EXITED", "UNKNOWN").map(::sessionStateBadgeColor)
-
-        assertEquals(colors.size, colors.toSet().size)
-    }
-
     @Test fun fontSizeSpUsesThePlatformSpConverter() {
         assertEquals(16, fontSizeSpToPx(16) { it })
         assertEquals(48, fontSizeSpToPx(16) { it * 3f })
-    }
-
-    @Test fun rootlessSettingsExposeCheckingReadySetupAndErrorStates() {
-        assertEquals(
-            RootlessSettingsStatus.CHECKING,
-            parseRootlessSettingsState("""{"ROOTLESS":{"state":"CHECKING","available":false,"detail":"checking"}}""").status,
-        )
-        assertEquals(
-            RootlessSettingsStatus.READY,
-            parseRootlessSettingsState("""{"ROOTLESS":{"state":"READY","available":true,"detail":"ready"}}""").status,
-        )
-        assertEquals(
-            RootlessSettingsStatus.SETUP_REQUIRED,
-            parseRootlessSettingsState("""{"ROOTLESS":{"state":"SETUP_REQUIRED","available":false,"detail":"install"}}""").status,
-        )
-        assertEquals(RootlessSettingsStatus.ERROR, parseRootlessSettingsState("invalid").status)
     }
 
     private fun assertTextContrast(colors: ColorScheme) {

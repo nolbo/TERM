@@ -259,18 +259,4 @@ class DiagnosticsAndReportsUiTest {
             }
         } finally { child.delete(); file.delete() }
     }
-
-    @Test fun forwardedPortsRedirectWithoutRequiringAvfPrivileges() {
-        assumeFalse(SessionProfiles(context).hasAvfPrivileges())
-        val monitor = instrumentation.addMonitor(LocalServicesActivity::class.java.name, null, false)
-        try {
-            ActivityScenario.launch(ForwardedPortsActivity::class.java).use { scenario ->
-                val dashboard = monitor.waitForActivityWithTimeout(5000)
-                assertNotNull(dashboard)
-                assertEquals(LocalServicesActivity::class.java.name, dashboard.componentName.className)
-                assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-                instrumentation.runOnMainSync { dashboard.finish() }
-            }
-        } finally { instrumentation.removeMonitor(monitor) }
-    }
 }

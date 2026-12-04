@@ -1,5 +1,4 @@
 <resources>
     <string name="usb_tool_confirmation">Approve only the registered inspection tool on the selected whole iPhone. Android owns USB; no raw FD, pairing data or keys reach the terminal.</string>
     <string name="host_tool_probe_scope">idevice-check scope: check private mux streams and device enumeration. No signing or app installation.</string>
-    <string name="usb_tool_request_label">%1$s · %2$s\nHost-native tool: %3$s\niPhone: %4$s\nOnly the registered tool receives a private mux connector. Your terminal receives no USB FD or pairing material.</string>
 </resources>

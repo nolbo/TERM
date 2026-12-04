@@ -2,12 +2,9 @@
 
 package dev.terminal.app
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Bundle
-import android.os.IBinder
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.runtime.*
@@ -18,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.*
 import dev.terminal.runtime.ipc.IRuntimeService
-import dev.terminal.runtime.lifecycle.VmRuntimeService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,20 +25,17 @@ class SharedFolderEditActivity : TerminalActivity() {
     private var error by mutableStateOf<String?>(null)
     private var saving by mutableStateOf(false)
     private var connected by mutableStateOf(false)
-    private var runtime: IRuntimeService? = null
-    private var bound = false
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            runtime = IRuntimeService.Stub.asInterface(binder)
+    private val binding = RuntimeServiceBinding(this,
+        onConnected = {
             connected = true
             refresh()
-        }
-        override fun onServiceDisconnected(name: ComponentName) {
-            runtime = null
+        },
+        onDisconnected = {
             connected = false
             error = getString(R.string.runtime_disconnected)
-        }
-    }
+        },
+        onBindFailed = { error = getString(R.string.runtime_disconnected) })
+    private val runtime: IRuntimeService? get() = binding.runtime
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,17 +67,8 @@ class SharedFolderEditActivity : TerminalActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        bound = bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
-        if (!bound) error = getString(R.string.runtime_disconnected)
-    }
-
     override fun onStop() {
-        runtime = null
         connected = false
-        if (bound) unbindService(connection)
-        bound = false
         super.onStop()
     }
 

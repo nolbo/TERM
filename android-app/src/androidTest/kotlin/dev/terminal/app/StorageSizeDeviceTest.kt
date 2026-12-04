@@ -81,7 +81,7 @@ class StorageSizeDeviceTest {
                     assertEquals(expected, row.bytes)
                     assertTrue(row.incomplete)
                     val size = Formatter.formatShortFileSize(context, expected).uppercase(Locale.ROOT)
-                    ActivityScenario.launch<StorageDetailActivity>(StorageDetailActivity.intent(context, runtime.wireName, profile.storageId)).use {
+                    ActivityScenario.launch<EnvironmentDetailActivity>(environmentDetailIntent(context, runtime.wireName, profile.storageId)).use {
                         awaitText(context.getString(R.string.storage_size_partial, size))
                     }
                 } finally {
@@ -104,7 +104,7 @@ class StorageSizeDeviceTest {
                     runCatching { service.measureStorageUsageJson(profile.runtime.wireName, profile.storageId) }.exceptionOrNull() is IllegalStateException)
                 assertTrue("The compatibility RPC must deliver a failure instead of zero",
                     runCatching { service.measureStorage(profile.runtime.wireName, profile.storageId) }.exceptionOrNull() is IllegalStateException)
-                ActivityScenario.launch<StorageDetailActivity>(StorageDetailActivity.intent(context, profile.runtime.wireName, profile.storageId)).use {
+                ActivityScenario.launch<EnvironmentDetailActivity>(environmentDetailIntent(context, profile.runtime.wireName, profile.storageId)).use {
                     awaitText(context.getString(R.string.storage_size_unknown))
                 }
             } finally {

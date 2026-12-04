@@ -108,6 +108,8 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
         if (query.isNotEmpty()) delay(180)
         var previous: TerminalHistory? = null
         var revision = -1L
+        // Local reads only; an unchanged view backs off to save wakeups.
+        val backoff = PollBackoff(200, 800)
         while (isActive) {
             val view = currentTerminal()
             if (searchOwner[0] !== view) {
@@ -128,7 +130,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                 attached = emulator != null, searchCount = view?.historySearchMatches?.size ?: 0,
                 searchIndex = view?.historySearchIndex ?: -1, query = query, scope = searchScope,
                 historyRevision = history?.revision ?: -1)
-            delay(200)
+            delay(backoff.next(snapshot))
         }
     }
     val ready = active && snapshot.available && snapshot.query == query && snapshot.scope == searchScope

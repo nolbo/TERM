@@ -57,8 +57,6 @@ internal fun failSessionTermination(
     sessionId: String,
 ): Set<String> = pendingTerminationIds - sessionId
 
-internal fun sessionIdsForUiDetach(sessions: List<SessionUi>): List<String> = sessions.map { it.id }
-
 internal fun reconcileSessionTabs(
     previous: List<SessionUi>,
     activeSessionId: String?,
@@ -82,9 +80,6 @@ internal fun reconcileSessionTabs(
         removedSessionIds = previousIds - updatedIds,
     )
 }
-
-internal fun resolvedSessionTitle(session: SessionUi, applicationTitle: String?): String =
-    sessionWithDisplayTitles(session, applicationTitle).title
 
 internal fun sessionWithDisplayTitles(session: SessionUi, applicationTitle: String?): SessionUi {
     val automaticTitle = applicationTitle?.trim()?.takeIf { it.isNotEmpty() } ?: session.initialTitle
@@ -112,47 +107,6 @@ internal fun parseRuntimeChoices(json: String): List<RuntimeChoiceUi> {
         )
     }
 }
-
-internal enum class RuntimeSelectionAction { CREATE, INSTALL, SETTINGS }
-
-internal const val ROOTLESS_GROUP = "ROOTLESS_GROUP"
-
-internal fun selectableRuntimeChoices(choices: List<RuntimeChoiceUi>) =
-    choices.filter { it.available || it.installable }
-
-internal fun groupedRuntimeChoices(choices: List<RuntimeChoiceUi>): List<RuntimeChoiceUi> = buildList {
-    selectableRuntimeChoices(choices).forEach { choice ->
-        if (choice.id in rootlessRuntimeIds) {
-            if (none { it.id == ROOTLESS_GROUP }) add(RuntimeChoiceUi(ROOTLESS_GROUP, false, ""))
-        } else add(choice)
-    }
-}
-
-internal fun runtimeSelectionAction(choice: RuntimeChoiceUi): RuntimeSelectionAction = when {
-    // An explicit AVF request starts its storage owner; the service checks capabilities.
-    choice.available || choice.id == "AVF" -> RuntimeSelectionAction.CREATE
-    choice.id in rootlessRuntimeIds -> RuntimeSelectionAction.INSTALL
-    else -> RuntimeSelectionAction.SETTINGS
-}
-
-internal enum class RootlessSettingsStatus { CHECKING, SETUP_REQUIRED, ENVIRONMENT_REQUIRED, READY, ERROR, CANCELLED }
-
-internal data class RootlessSettingsState(
-    val status: RootlessSettingsStatus,
-    val detail: String,
-    val installed: Boolean = status == RootlessSettingsStatus.READY || status == RootlessSettingsStatus.ENVIRONMENT_REQUIRED,
-    val progress: RootlessProgressUi? = null,
-    val canMigrateToNative: Boolean = false,
-)
-
-internal fun parseRootlessSettingsState(json: String, runtimeType: String = "ROOTLESS"): RootlessSettingsState = runCatching {
-    val rootless = JSONObject(json).getJSONObject(runtimeType)
-    val status = rootless.optString("state").takeIf { it.isNotBlank() }
-        ?.let(RootlessSettingsStatus::valueOf)
-        ?: if (rootless.optBoolean("available")) RootlessSettingsStatus.READY else RootlessSettingsStatus.SETUP_REQUIRED
-    RootlessSettingsState(status, rootless.optString("detail"), rootless.optBoolean("installed",
-        status == RootlessSettingsStatus.READY || status == RootlessSettingsStatus.ENVIRONMENT_REQUIRED), parseRootlessProgress(rootless), rootless.optBoolean("canMigrateToNative"))
-}.getOrElse { RootlessSettingsState(RootlessSettingsStatus.ERROR, it.message.orEmpty()) }
 
 internal fun validatedIntegerDraft(value: String, range: IntRange): Int? =
     value.trim().toIntOrNull()?.takeIf(range::contains)

@@ -7,7 +7,6 @@ import androidx.compose.runtime.MutableState
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.terminal.app.ui.RuntimeChoiceUi
 import dev.terminal.app.ui.SessionUi
 import dev.terminal.app.ui.TerminalPaneState
 import dev.terminal.runtime.ipc.IRuntimeService
@@ -91,7 +90,6 @@ class AvfProfileLaunchTest {
                 awaitText(loadingDescription, contentDescription = true)
                 assertNull("Loading must not draw a caption", find(automation.rootInActiveWindow, loadingDescription))
                 scenario.onActivity { activity ->
-                    assertNull(state<RuntimeChoiceUi?>(activity, "unavailableChoice").value)
                     val first = state<List<SessionUi>>(activity, "sessions").value.single { it.launchRequestId == requestIds.first() }
                     MainActivity::class.java.getDeclaredMethod("attach", String::class.java)
                         .apply { isAccessible = true }.invoke(activity, first.id)

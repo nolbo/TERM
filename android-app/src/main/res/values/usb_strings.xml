@@ -5,7 +5,6 @@
     <string name="usb_connecting">USB 서비스에 연결 중…</string>
     <string name="usb_unsupported">이 Android 기기는 USB Host를 지원하지 않습니다.</string>
     <string name="usb_no_devices">연결된 USB 디바이스가 없습니다.</string>
-    <string name="usb_no_requests">대기 중인 접근 요청이 없습니다. 요청은 2분 뒤 만료됩니다.</string>
     <string name="usb_waiting_permission">Android USB 권한 승인을 기다리는 중입니다.</string>
     <string name="usb_approve">접근 허용</string>
     <string name="usb_deny">거부</string>
@@ -20,7 +19,6 @@
     <string name="usb_iphone_get">iPhone AFC · 표시된 파일 다운로드 (최대 64 MiB)</string>
     <string name="usb_iphone_put">iPhone AFC · TerminalImports에 새 파일 업로드 (최대 64 MiB)</string>
     <string name="usb_iphone_confirmation">선택한 iPhone 작업만 허용하며 다른 작업은 별도 승인합니다. 인터페이스 -1은 기기 단위 연결로 구성이 바뀔 수 있습니다. 페어링은 잠금 해제·신뢰 승인이 필요하며 해제는 앱의 페어링을 삭제합니다. 인증 정보는 Android에 보관하고 Userspace Linux에 전달하지 않습니다. 세션 종료·분리·접근 해제 시 취소됩니다.</string>
-    <string name="usb_request_label">%1$s\n세션: %2$s\nUSB %3$s · 인터페이스 %4$d\n%5$s</string>
     <string name="usb_confirmation">이 세션이 선택한 USB 인터페이스에서 데이터를 읽고 명령을 보냅니다. 기기 데이터·설정이 바뀔 수 있으며 Raw 명령은 제한하지 않습니다. 세션 종료·연결 해제·접근 해제까지 허용됩니다.</string>
     <string name="usb_add_storage">이동식 저장장치 폴더 선택</string>
     <string name="usb_storage_picker_unavailable">이 기기에서 Android 폴더 선택기를 사용할 수 없습니다.</string>

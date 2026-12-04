@@ -4,7 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.terminal.emulator.TerminalSession
 import dev.terminal.app.ui.SessionUi
-import dev.terminal.app.ui.resolvedSessionTitle
+import dev.terminal.app.ui.sessionWithDisplayTitles
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,8 +25,8 @@ class TerminalTitleDeliveryTest {
             backend.output(bytes.toByteArray())
             instrumentation.waitForIdleSync()
             instrumentation.runOnMainSync {
-                assertEquals(expected, resolvedSessionTitle(session, applicationTitle))
-                assertEquals("Pinned", resolvedSessionTitle(session.copy(title = "Pinned", hasExplicitTabTitle = true), applicationTitle))
+                assertEquals(expected, sessionWithDisplayTitles(session, applicationTitle).title)
+                assertEquals("Pinned", sessionWithDisplayTitles(session.copy(title = "Pinned", hasExplicitTabTitle = true), applicationTitle).title)
             }
         }
         try {

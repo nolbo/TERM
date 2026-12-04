@@ -1,14 +1,11 @@
 package dev.terminal.app
 
-import android.content.*
 import android.os.Bundle
-import android.os.IBinder
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.WorkspacesScreen
 import dev.terminal.runtime.ipc.IRuntimeService
-import dev.terminal.runtime.lifecycle.VmRuntimeService
 import dev.terminal.runtime.workspace.*
 import kotlinx.coroutines.*
 
@@ -21,18 +18,11 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
         private set
     protected var connected by mutableStateOf(false)
         private set
-    private var runtime: IRuntimeService? = null
-    private var bound = false
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            runtime = IRuntimeService.Stub.asInterface(binder); connected = true; refresh()
-        }
-        override fun onServiceDisconnected(name: ComponentName) {
-            runtime = null; connected = false; error = getString(R.string.runtime_disconnected)
-        }
-    }
-    override fun onStart() { super.onStart(); bound = bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE) }
-    override fun onStop() { runtime = null; connected = false; if (bound) unbindService(connection); bound = false; super.onStop() }
+    private val binding = RuntimeServiceBinding(this,
+        onConnected = { connected = true; refresh() },
+        onDisconnected = { connected = false; error = getString(R.string.runtime_disconnected) })
+    private val runtime: IRuntimeService? get() = binding.runtime
+    override fun onStop() { connected = false; super.onStop() }
     protected fun refresh() {
         val service = runtime ?: return
         lifecycleScope.launch {

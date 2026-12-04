@@ -2,13 +2,10 @@
 
 package dev.terminal.app
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Bundle
-import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
@@ -38,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.documentfile.provider.DocumentFile
 import dev.terminal.app.ui.FloatingToolbarAction
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.TerminalActivity
@@ -50,8 +46,6 @@ import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
 import dev.terminal.app.ui.validatedIntegerDraft
 import dev.terminal.runtime.ipc.IRuntimeService
-import dev.terminal.runtime.ipc.IRuntimeStateListener
-import dev.terminal.runtime.lifecycle.VmRuntimeService
 import dev.terminal.runtime.power.WakePolicyStore
 
 class SettingsDetailActivity : TerminalActivity() {
@@ -61,10 +55,8 @@ class SettingsDetailActivity : TerminalActivity() {
     private val taskNotificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) Toast.makeText(this, R.string.session_task_permission_required, Toast.LENGTH_LONG).show()
     }
-    private var runtime: IRuntimeService? = null
-    private var bound = false
-    private var bindingRequested = false
-    private var activityStarted = false
+    private val runtimeBinding = RuntimeServiceBinding(this, onConnected = { syncRuntimeSettings() })
+    private val runtime: IRuntimeService? get() = runtimeBinding.runtime
     private var wakePolicy by mutableStateOf(DEFAULT_WAKE_POLICY)
     private var customFonts by mutableStateOf(emptyList<CustomTerminalFont>())
     private var pendingCustomFontStyle = CustomTerminalFontStyle.REGULAR
@@ -78,42 +70,14 @@ class SettingsDetailActivity : TerminalActivity() {
             Toast.makeText(this, R.string.custom_font_import_error, Toast.LENGTH_LONG).show()
             return@registerForActivityResult
         }
-        val name = DocumentFile.fromSingleUri(this, uri)?.name ?: uri.lastPathSegment ?: uri.toString()
+        val name = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull() ?: uri.lastPathSegment ?: uri.toString()
         customFonts = (customFonts + CustomTerminalFont(uri.toString(), name, pendingCustomFontStyle))
             .distinctBy { it.uri to it.style }
         saveCustomTerminalFonts(terminalPreferences, customFonts)
         TerminalAppearance.invalidateCustomFonts()
-    }
-
-    private val listener = object : IRuntimeStateListener.Stub() {
-        override fun onSessionTaskCompletionsChanged(completionsJson: String) = Unit
-        override fun onRuntimeChoicesChanged() = Unit
-        override fun onSessionFocusRequested(sessionId: String) = Unit
-        override fun onSessionsChanged(revision: Long, sessionsJson: String) = Unit
-        override fun onTerminalOutput(sessionId: String, bytes: ByteArray, replay: Boolean) = Unit
-        override fun onSessionExited(sessionId: String, exitCode: Int) = Unit
-        override fun onSessionTerminationFailed(sessionId: String, message: String) = Unit
-        override fun onRootlessProgress(runtimeType: String, phase: String, detail: String) = Unit
-        override fun onOperationError(operation: String, message: String) = Unit
-    }
-
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            if (!activityStarted) {
-                runCatching { unbindService(this) }
-                bindingRequested = false
-                return
-            }
-            runtime = IRuntimeService.Stub.asInterface(service)
-            bound = true
-            runCatching { runtime?.registerListener(listener) }
-            syncRuntimeSettings()
-        }
-
-        override fun onServiceDisconnected(name: ComponentName) {
-            runtime = null
-            bound = false
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -181,22 +145,6 @@ class SettingsDetailActivity : TerminalActivity() {
             finish()
             return
         }
-        activityStarted = true
-        bindingRequested = runCatching {
-            bindService(Intent(this, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)
-        }.getOrDefault(false)
-    }
-
-    override fun onStop() {
-        activityStarted = false
-        if (bindingRequested) {
-            if (bound) runCatching { runtime?.unregisterListener(listener) }
-            runCatching { unbindService(connection) }
-        }
-        bindingRequested = false
-        bound = false
-        runtime = null
-        super.onStop()
     }
 
     private fun saveRuntimeInt(key: String, value: Int) {
