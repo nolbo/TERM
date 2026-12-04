@@ -1,5 +1,4 @@
 apply plugin: 'com.android.library'
-apply plugin: 'maven-publish'
 
 def isArm64BuildHost = System.getProperty('os.arch').toLowerCase() in ['aarch64', 'arm64']
 def generatedJniDirectory = layout.buildDirectory.dir('generated/terminalJniLibs')
@@ -30,28 +29,16 @@ android {
         }
     }
 
-    // The checked-in binaries are retained only as historical artifacts. Always
-    // package the library built from the reviewed JNI source above.
+    // Always package the library built from the reviewed JNI source above.
     sourceSets.main.jniLibs.srcDirs = isArm64BuildHost ? [generatedJniDirectory] : []
 
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-        }
-    }
-
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     testOptions {
         unitTests.returnDefaultValues = true
-    }
-
-    publishing {
-        singleVariant("release")
     }
 }
 
@@ -62,7 +49,20 @@ if (isArm64BuildHost) {
     def sdkRoot = androidComponents.sdkComponents.sdkDirectory.get().asFile
     def ndkRoot = file("${sdkRoot}/ndk/${project.properties.ndkVersion}")
     def llvmDataRoot = file("${ndkRoot}/toolchains/llvm/prebuilt/linux-x86_64")
-    def clangResourceDirectory = file("${llvmDataRoot}/lib/clang/19")
+    // Use the NDK's own clang resource directory (compiler-rt builtins, headers)
+    // rather than a hard-coded major version.
+    def clangVersions = file("${llvmDataRoot}/lib/clang").listFiles()?.findAll { it.isDirectory() } ?: []
+    if (clangVersions.isEmpty()) throw new GradleException("No clang resource directory in ${llvmDataRoot}/lib/clang")
+    def versionKey = { File directory -> directory.name.tokenize('.').collect { it.isInteger() ? it.toInteger() : 0 } }
+    def clangResourceDirectory = clangVersions.max { a, b ->
+        def left = versionKey(a), right = versionKey(b)
+        for (int i = 0; i < Math.min(left.size(), right.size()); i++)
+            if (left[i] != right[i]) return left[i] <=> right[i]
+        left.size() <=> right.size()
+    }
+    // Match the hardening and warnings of the ndk-build path.
+    def compilerFlags = ['-O2', '-fstack-protector-strong', '-D_FORTIFY_SOURCE=2',
+                         '-Wall', '-Wformat', '-Wformat-security']
     def androidApi = project.properties.minSdkVersion.toString()
     def targets = [
         'arm64-v8a': 'aarch64-linux-android',
@@ -74,16 +74,18 @@ if (isArm64BuildHost) {
         tasks.register("compileTerminalJni${abi.replaceAll('[^A-Za-z0-9]', '').capitalize()}", Exec) {
             def destination = generatedJniDirectory.map { it.dir(abi).file('libterminal-jni.so') }
             inputs.file('src/main/jni/terminal-jni.c')
+            inputs.property('compilerFlags', compilerFlags)
+            inputs.property('clangResourceDirectory', clangResourceDirectory.absolutePath)
             outputs.file(destination)
             doFirst { destination.get().asFile.parentFile.mkdirs() }
-            commandLine 'clang',
+            commandLine(['clang',
                 "--target=${target}${androidApi}",
                 "--sysroot=${llvmDataRoot}/sysroot",
-                "-resource-dir=${clangResourceDirectory}",
+                "-resource-dir=${clangResourceDirectory}"] + compilerFlags + [
                 '-rtlib=compiler-rt', '-fPIC', '-shared',
                 '-Wl,-z,max-page-size=16384', '-Wl,-z,common-page-size=16384',
                 '-o', destination.get().asFile,
-                file('src/main/jni/terminal-jni.c')
+                file('src/main/jni/terminal-jni.c')])
         }
     }
     tasks.named('preBuild').configure { dependsOn(nativeTasks) }
@@ -97,24 +99,4 @@ tasks.withType(Test) {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
-}
-
-task sourceJar(type: Jar) {
-    from android.sourceSets.main.java.srcDirs
-    archiveClassifier.set("sources")
-}
-
-afterEvaluate {
-    publishing {
-        publications {
-            // Creates a Maven publication called "release".
-            release(MavenPublication) {
-                from components.release
-                groupId = 'dev.terminal'
-                artifactId = 'terminal-emulator'
-                version = '0.118.0'
-                artifact(sourceJar)
-            }
-        }
-    }
 }

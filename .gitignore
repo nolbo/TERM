@@ -15,9 +15,6 @@ captures/
 *.zip
 release/
 
-# Required native artifacts outside the ignored app module
-!terminal-emulator/src/main/jniLibs/**/*.so
-
 # Signing and private/local configuration
 .signing/
 *.jks

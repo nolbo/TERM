@@ -193,16 +193,6 @@ JNIEXPORT void JNICALL Java_dev_terminal_emulator_JNI_setPtyWindowSize(JNIEnv* T
     ioctl(fd, TIOCSWINSZ, &sz);
 }
 
-JNIEXPORT void JNICALL Java_dev_terminal_emulator_JNI_setPtyUTF8Mode(JNIEnv* TERMINAL_UNUSED(env), jclass TERMINAL_UNUSED(clazz), jint fd)
-{
-    struct termios tios;
-    tcgetattr(fd, &tios);
-    if ((tios.c_iflag & IUTF8) == 0) {
-        tios.c_iflag |= IUTF8;
-        tcsetattr(fd, TCSANOW, &tios);
-    }
-}
-
 JNIEXPORT jint JNICALL Java_dev_terminal_emulator_JNI_waitFor(JNIEnv* TERMINAL_UNUSED(env), jclass TERMINAL_UNUSED(clazz), jint pid)
 {
     int status;
@@ -215,11 +205,6 @@ JNIEXPORT jint JNICALL Java_dev_terminal_emulator_JNI_waitFor(JNIEnv* TERMINAL_U
         // Should never happen - waitpid(2) says "One of the first three macros will evaluate to a non-zero (true) value".
         return 0;
     }
-}
-
-JNIEXPORT void JNICALL Java_dev_terminal_emulator_JNI_close(JNIEnv* TERMINAL_UNUSED(env), jclass TERMINAL_UNUSED(clazz), jint fileDescriptor)
-{
-    close(fileDescriptor);
 }
 
 /* Graphics media is resolved by the runtime, never by the Android renderer.

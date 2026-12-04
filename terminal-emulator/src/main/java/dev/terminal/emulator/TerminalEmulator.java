@@ -29,8 +29,10 @@ import java.util.Stack;
 public final class TerminalEmulator implements java.io.Serializable {
     private static final long serialVersionUID = 1L;
 
-    /** Log unknown or unimplemented escape sequences received from the shell process. */
-    private static final boolean LOG_ESCAPE_SEQUENCES = false;
+    /** DCS/APC accumulation buffer sizes; larger buffers are released after each string. */
+    private static final int GRAPHICS_STRING_INITIAL_CAPACITY = 256;
+    private static final int GRAPHICS_STRING_RETAINED_CAPACITY = 8192;
+    private static final char[] HEX_DIGITS = "0123456789ABCDEF".toCharArray();
 
     public static final int MOUSE_LEFT_BUTTON = 0;
 
@@ -189,7 +191,9 @@ public final class TerminalEmulator implements java.io.Serializable {
     private TerminalGraphics mAltGraphics = new TerminalGraphics();
     private KittyKeyboard mMainKeyboard = new KittyKeyboard(), mAltKeyboard = new KittyKeyboard();
     public KittyKeyboard getKeyboard() { return isAlternateBufferActive() ? mAltKeyboard : mMainKeyboard; }
-    private StringBuilder mGraphicsString = new StringBuilder();
+    /** DCS/APC payload as UTF-16 code units; only the first {@link #mGraphicsLength} are valid. */
+    private char[] mGraphicsString = new char[GRAPHICS_STRING_INITIAL_CAPACITY];
+    private int mGraphicsLength;
     private boolean mGraphicsStringEscape, mGraphicsStringOverflow, mSixelDisplayMode;
 
     public TerminalGraphics getGraphics() {
@@ -309,8 +313,6 @@ public final class TerminalEmulator implements java.io.Serializable {
     private int mLastEmittedCodePoint = -1;
 
     public TerminalColors mColors = new TerminalColors();
-
-    private static final String LOG_TAG = "TerminalEmulator";
 
     private boolean isDecsetInternalBitSet(int bit) {
         return (mCurrentDecSetFlags & bit) != 0;
@@ -436,6 +438,7 @@ public final class TerminalEmulator implements java.io.Serializable {
         mMainKeyboard = state.mMainKeyboard;
         mAltKeyboard = state.mAltKeyboard;
         mGraphicsString = state.mGraphicsString;
+        mGraphicsLength = state.mGraphicsLength;
         mGraphicsStringEscape = state.mGraphicsStringEscape;
         mGraphicsStringOverflow = state.mGraphicsStringOverflow;
         mSixelDisplayMode = state.mSixelDisplayMode;
@@ -1101,7 +1104,6 @@ public final class TerminalEmulator implements java.io.Serializable {
                                 if (internalBit != -1) {
                                     value = isDecsetInternalBitSet(internalBit) ? 1 : 2; // 1=set, 2=reset.
                                 } else {
-                                    Logger.logError(mClient, LOG_TAG, "Got DECRQM for unrecognized private DEC mode=" + mode);
                                     value = 0; // 0=not recognized, 3=permanently set, 4=permanently reset
                                 }
                             }
@@ -1157,8 +1159,9 @@ public final class TerminalEmulator implements java.io.Serializable {
     }
 
     private void startGraphicsString() {
-        mGraphicsString.setLength(0);
-        if (mGraphicsString.capacity() > 8192) mGraphicsString.trimToSize();
+        mGraphicsLength = 0;
+        if (mGraphicsString.length > GRAPHICS_STRING_RETAINED_CAPACITY)
+            mGraphicsString = new char[GRAPHICS_STRING_INITIAL_CAPACITY];
         mGraphicsStringEscape = mGraphicsStringOverflow = false;
     }
 
@@ -1171,33 +1174,36 @@ public final class TerminalEmulator implements java.io.Serializable {
         }
         if ((mGraphicsStringEscape && b == '\\') || b == 0x9c) {
             int type = mEscapeState;
-            String data = mGraphicsStringOverflow ? null : mGraphicsString.toString();
+            boolean overflow = mGraphicsStringOverflow;
+            // Payloads are copied once, directly from the accumulation buffer.
+            char[] data = mGraphicsString;
+            int length = mGraphicsLength;
             startGraphicsString();
             finishSequence();
-            if (data == null) { getGraphics().cancelTransfer(); return; }
+            if (overflow) { getGraphics().cancelTransfer(); return; }
             if (type == ESC_APC) {
-                if (data.startsWith("G")) {
-                    TerminalGraphics.Result result = getGraphics().kitty(data.substring(1), mCursorCol, mCursorRow,
+                if (length > 0 && data[0] == 'G') {
+                    TerminalGraphics.Result result = getGraphics().kitty(new String(data, 1, length - 1), mCursorCol, mCursorRow,
                         mCellWidthPixels, mCellHeightPixels);
                     if (result.placement != null && result.moveCursor) advanceImageCursor(result.placement, false);
                     if (result.response != null) mSession.write(result.response);
                 }
             } else {
-                int q = data.indexOf('q');
-                if (q >= 0 && q <= 64 && data.substring(0, q).matches("[0-9;]*")) {
+                int q = sixelIntroducer(data, length);
+                if (q >= 0) {
                     try {
-                        String[] args = data.substring(0, q).split(";", 4);
+                        String[] args = new String(data, 0, q).split(";", 4);
                         int background = args.length > 1 && args[1].equals("1") ? 0 : ((mBackColor & 0xff000000) == 0xff000000 ? mBackColor : mColors.mCurrentColors[mBackColor]);
-                        TerminalGraphics.Placement placement = getGraphics().sixel(data.substring(q + 1), background,
+                        TerminalGraphics.Placement placement = getGraphics().sixel(new String(data, q + 1, length - q - 1), background,
                             mSixelDisplayMode ? 0 : mCursorCol, mSixelDisplayMode ? 0 : mCursorRow,
                             mCellWidthPixels, mCellHeightPixels);
                         if (!mSixelDisplayMode) advanceImageCursor(placement, true);
                     } catch (IllegalArgumentException ignored) {
                         // SIXEL has no error reply. The bounded sequence is discarded atomically.
                     }
-                } else if (data.length() <= MAX_OSC_STRING_LENGTH && (data.startsWith("$q") || data.startsWith("+q"))) {
+                } else if (length >= 2 && length <= MAX_OSC_STRING_LENGTH && (data[0] == '$' || data[0] == '+') && data[1] == 'q') {
                     mOSCOrDeviceControlArgs.setLength(0);
-                    mOSCOrDeviceControlArgs.append(data);
+                    mOSCOrDeviceControlArgs.append(data, 0, length);
                     doDeviceControl('\\');
                 }
             }
@@ -1208,13 +1214,32 @@ public final class TerminalEmulator implements java.io.Serializable {
         if (!mGraphicsStringEscape) appendGraphicsCharacter(b);
     }
 
+    /** The index of a SIXEL introducer 'q' preceded only by up to 64 digits and semicolons, else -1. */
+    private static int sixelIntroducer(char[] data, int length) {
+        for (int i = 0; i < length && i <= 64; i++) {
+            char c = data[i];
+            if (c == 'q') return i;
+            if ((c < '0' || c > '9') && c != ';') return -1;
+        }
+        return -1;
+    }
+
     private void appendGraphicsCharacter(int b) {
         int limit = mEscapeState == ESC_APC ? 5120 : TerminalGraphics.MAX_TRANSFER_BYTES;
         if (!mGraphicsStringOverflow) {
-            if (mGraphicsString.length() >= limit) {
-                mGraphicsString.setLength(0);
+            if (mGraphicsLength >= limit) {
+                mGraphicsLength = 0;
+                mGraphicsString = new char[GRAPHICS_STRING_INITIAL_CAPACITY];
                 mGraphicsStringOverflow = true;
-            } else mGraphicsString.appendCodePoint(b);
+            } else {
+                int chars = Character.charCount(b);
+                if (mGraphicsLength + chars > mGraphicsString.length) {
+                    int capacity = (int) Math.min((long) limit + 1, Math.max(mGraphicsLength + chars, 2L * mGraphicsString.length));
+                    mGraphicsString = Arrays.copyOf(mGraphicsString, capacity);
+                }
+                if (chars == 1) mGraphicsString[mGraphicsLength++] = (char) b;
+                else mGraphicsLength += Character.toChars(b, mGraphicsString, mGraphicsLength);
+            }
         }
     }
 
@@ -1239,7 +1264,7 @@ public final class TerminalEmulator implements java.io.Serializable {
                         String csiString = "64;1\"p";
                         mSession.write("\033P1$r" + csiString + "\033\\");
                     } else {
-                        finishSequenceAndLogError("Unrecognized DECRQSS string: '" + dcs + "'");
+                        finishSequence();
                     }
                 } else if (dcs.startsWith("+q")) {
                     // Request Termcap/Terminfo String. The string following the "q" is a list of names encoded in
@@ -1287,7 +1312,6 @@ public final class TerminalEmulator implements java.io.Serializable {
                                 try {
                                     c = (char) Long.decode("0x" + part.charAt(i) + "" + part.charAt(i + 1)).longValue();
                                 } catch (NumberFormatException e) {
-                                    Logger.logStackTraceWithMessage(mClient, LOG_TAG, "Invalid device termcap/terminfo encoded name \"" + part + "\"", e);
                                     continue;
                                 }
                                 transBuffer.append(c);
@@ -1310,29 +1334,19 @@ public final class TerminalEmulator implements java.io.Serializable {
                                     break;
                             }
                             if (responseValue == null) {
-                                switch (trans) {
-                                    case "%1": // Help key - ignore
-                                    case "&8": // Undo key - ignore.
-                                        break;
-                                    default:
-                                        Logger.logWarn(mClient, LOG_TAG, "Unhandled termcap/terminfo name: '" + trans + "'");
-                                }
                                 // Respond with invalid request:
                                 mSession.write("\033P0+r" + part + "\033\\");
                             } else {
                                 StringBuilder hexEncoded = new StringBuilder();
                                 for (int j = 0; j < responseValue.length(); j++) {
-                                    hexEncoded.append(String.format("%02X", (int) responseValue.charAt(j)));
+                                    char value = responseValue.charAt(j);
+                                    if (value > 0xff) hexEncoded.append(Integer.toHexString(value).toUpperCase(Locale.ROOT));
+                                    else hexEncoded.append(HEX_DIGITS[value >> 4]).append(HEX_DIGITS[value & 0xf]);
                                 }
                                 mSession.write("\033P1+r" + part + "=" + hexEncoded + "\033\\");
                             }
-                        } else {
-                            Logger.logError(mClient, LOG_TAG, "Invalid device termcap/terminfo name of odd length: " + part);
                         }
                     }
-                } else {
-                    if (LOG_ESCAPE_SEQUENCES)
-                        Logger.logError(mClient, LOG_TAG, "Unrecognized device control string: " + dcs);
                 }
                 finishSequence();
             }
@@ -1461,9 +1475,7 @@ public final class TerminalEmulator implements java.io.Serializable {
                         continue;
                     }
                     int internalBit = mapDecSetBitToInternalBit(externalBit);
-                    if (internalBit == -1) {
-                        Logger.logWarn(mClient, LOG_TAG, "Ignoring request to save/recall decset bit=" + externalBit);
-                    } else {
+                    if (internalBit != -1) {
                         if (b == 's') {
                             mSavedDecSetFlags = (mSavedDecSetFlags & ~internalBit) | (mCurrentDecSetFlags & internalBit);
                         } else {
@@ -1688,7 +1700,7 @@ public final class TerminalEmulator implements java.io.Serializable {
                 // (1) enables this feature for keys except for those with well-known behavior, e.g., Tab, Backarrow and
                 // some special control character cases, e.g., Control-Space to make a NUL.
                 // (2) enables this feature for keys including the exceptions listed.
-                Logger.logError(mClient, LOG_TAG, "(ignored) CSI > MODIFY RESOURCE: " + getArg0(-1) + " to " + getArg1(-1));
+                // Ignored.
                 break;
             default:
                 parseArg(b);
@@ -2304,15 +2316,13 @@ public final class TerminalEmulator implements java.io.Serializable {
                     if (i + 5 <= mArgIndex && (mArgsSubParamsBitSet & (1 << (i + 5))) != 0 && getArg(i + 2, 0, false) == 0) {
                         i++; // Skip the color-space slot; component indexing below stays shared.
                     }
-                    if (i + 4 > mArgIndex) {
-                        Logger.logWarn(mClient, LOG_TAG, "Too few CSI" + code + ";2 RGB arguments");
-                    } else {
+                    if (i + 4 <= mArgIndex) {
                         int red = getArg(i + 2, 0, false);
                         int green = getArg(i + 3, 0, false);
                         int blue = getArg(i + 4, 0, false);
 
                         if (red < 0 || green < 0 || blue < 0 || red > 255 || green > 255 || blue > 255) {
-                            finishSequenceAndLogError("Invalid RGB: " + red + "," + green + "," + blue);
+                            finishSequence();
                         } else {
                             int argbColor = 0xff_00_00_00 | (red << 16) | (green << 8) | blue;
                             switch (code) {
@@ -2332,11 +2342,9 @@ public final class TerminalEmulator implements java.io.Serializable {
                             case 48: mBackColor = color; break;
                             case 58: mUnderlineColor = color; break;
                         }
-                    } else {
-                        if (LOG_ESCAPE_SEQUENCES) Logger.logWarn(mClient, LOG_TAG, "Invalid color index: " + color);
                     }
                 } else {
-                    finishSequenceAndLogError("Invalid ISO-8613-3 SGR first argument: " + firstArg);
+                    finishSequence();
                 }
             } else if (code == 39) { // Set default foreground color.
                 mForeColor = TextStyle.COLOR_INDEX_FOREGROUND;
@@ -2350,9 +2358,6 @@ public final class TerminalEmulator implements java.io.Serializable {
                 mForeColor = code - 90 + 8;
             } else if (code >= 100 && code <= 107) { // Bright background color (aixterm codes).
                 mBackColor = code - 100 + 8;
-            } else {
-                if (LOG_ESCAPE_SEQUENCES)
-                    Logger.logWarn(mClient, LOG_TAG, String.format("SGR unknown code %d", code));
             }
         }
     }
@@ -2533,7 +2538,7 @@ public final class TerminalEmulator implements java.io.Serializable {
                     String clipboardText = new String(Base64.decode(textParameter.substring(startIndex), 0), StandardCharsets.UTF_8);
                     mSession.onCopyTextToClipboard(clipboardText);
                 } catch (Exception e) {
-                    Logger.logError(mClient, LOG_TAG, "OSC Manipulate selection, invalid string '" + textParameter + "");
+                    // Invalid base64 is ignored.
                 }
                 break;
             case 104:
@@ -2690,8 +2695,6 @@ public final class TerminalEmulator implements java.io.Serializable {
                 if (b == ':') {
                     mArgsSubParamsBitSet |= 1 << mArgIndex;
                 }
-            } else {
-                logError("Too many parameters when in state: " + mEscapeState);
             }
             continueSequence(mEscapeState);
         } else {
@@ -2737,47 +2740,14 @@ public final class TerminalEmulator implements java.io.Serializable {
     }
 
     private void unimplementedSequence(int b) {
-        logError("Unimplemented sequence char '" + (char) b + "' (U+" + String.format("%04x", b) + ")");
         finishSequence();
     }
 
     private void unknownSequence(int b) {
-        logError("Unknown sequence char '" + (char) b + "' (numeric value=" + b + ")");
         finishSequence();
     }
 
     private void unknownParameter(int parameter) {
-        logError("Unknown parameter: " + parameter);
-        finishSequence();
-    }
-
-    private void logError(String errorType) {
-        if (LOG_ESCAPE_SEQUENCES) {
-            StringBuilder buf = new StringBuilder();
-            buf.append(errorType);
-            buf.append(", escapeState=");
-            buf.append(mEscapeState);
-            boolean firstArg = true;
-            if (mArgIndex >= mArgs.length) mArgIndex = mArgs.length - 1;
-            for (int i = 0; i <= mArgIndex; i++) {
-                int value = mArgs[i];
-                if (value >= 0) {
-                    if (firstArg) {
-                        firstArg = false;
-                        buf.append(", args={");
-                    } else {
-                        buf.append(',');
-                    }
-                    buf.append(value);
-                }
-            }
-            if (!firstArg) buf.append('}');
-            finishSequenceAndLogError(buf.toString());
-        }
-    }
-
-    private void finishSequenceAndLogError(String error) {
-        if (LOG_ESCAPE_SEQUENCES) Logger.logWarn(mClient, LOG_TAG, error);
         finishSequence();
     }
 

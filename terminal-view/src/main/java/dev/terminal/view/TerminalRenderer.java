@@ -17,11 +17,11 @@ import dev.terminal.emulator.TerminalRow;
 import dev.terminal.emulator.TextStyle;
 import dev.terminal.emulator.WcWidth;
 
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Renderer of a {@link TerminalEmulator} into a {@link Canvas}.
@@ -37,8 +37,39 @@ public final class TerminalRenderer {
     final TerminalGlyphRenderOptions mGlyphRenderOptions;
     private final Paint mTextPaint = new Paint();
     private int mDrawPass; // 0: ordinary text, 1: backgrounds only, 2: glyphs/cursor only
-    // Cache only visible images, within the same pixel budget as one emulator screen.
-    private final Map<TerminalImage, Bitmap> mImageBitmaps = new LinkedHashMap<>();
+    // Decoded images are immutable, so a bitmap is keyed by image identity and reused across
+    // frames while the image stays visible. Only visible images are retained.
+    private final Map<TerminalImage, Bitmap> mImageBitmaps = new IdentityHashMap<>();
+    private final Map<TerminalImage, Boolean> mVisibleImages = new IdentityHashMap<>();
+    private final Rect mImageSource = new Rect();
+    private final RectF mImageDestination = new RectF();
+    private final Rect mGlyphBounds = new Rect();
+    private final TerminalGlyphPlacement.Result mGlyphPlacement = new TerminalGlyphPlacement.Result();
+
+    /**
+     * One analysed text run of a frame. A frame is analysed once and the runs are then drawn in
+     * a background pass and a glyph pass, so glyphs overhanging their cells are never covered by
+     * a neighbouring cell's background (and graphics can sit between the two layers).
+     */
+    private static final class TextRun {
+        char[] text;
+        float y, measuredWidth;
+        int startColumn, columns, startChar, chars, cursorColor;
+        Typeface typeface;
+        long style;
+        boolean reverseVideo, forceCellWidth, naturalWideGlyph;
+    }
+    private TextRun[] mRuns = new TextRun[0];
+    private int mRunCount;
+
+    // Direct-mapped cache of the fallback typeface and advance of single code points per
+    // bold/italic style. A renderer is recreated on font or size change, which invalidates it.
+    private static final int GLYPH_CACHE_BITS = 12;
+    private final int[] mGlyphKeys = new int[1 << GLYPH_CACHE_BITS];
+    private final Typeface[] mGlyphTypefaces = new Typeface[1 << GLYPH_CACHE_BITS];
+    private final float[] mGlyphAdvances = new float[1 << GLYPH_CACHE_BITS];
+    private Typeface mCachedTypeface;
+    private float mCachedAdvance;
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -50,12 +81,19 @@ public final class TerminalRenderer {
     final int mFontLineSpacingAndAscent;
 
     // One presented display list, not a copy of scrollback or another PTY owner.
+    // The Picture object is reused for every recording; mPresentedFrame is null when no frame
+    // is presented.
+    private final Picture mFrame = new Picture();
     private Picture mPresentedFrame;
     private TerminalEmulator mPresentedEmulator;
     private int mPresentedTopRow, mPresentedColumns, mPresentedRows;
     private float mPresentedScrollOffset;
     private int mPresentedTopInset;
-    public void clearPresentedFrame() { mPresentedFrame = null; mPresentedEmulator = null; mImageBitmaps.clear(); }
+    /** Drop the presented display list. Cached image bitmaps survive while still visible. */
+    public void clearPresentedFrame() { mPresentedFrame = null; mPresentedEmulator = null; }
+
+    /** Drop the presented display list and release every cached image bitmap. */
+    public void releaseResources() { clearPresentedFrame(); mImageBitmaps.clear(); }
 
     private final float[] asciiMeasures = new float[127];
 
@@ -87,6 +125,7 @@ public final class TerminalRenderer {
         mFontAscent = (int) Math.ceil(mTextPaint.ascent());
         mFontLineSpacingAndAscent = mFontLineSpacing + mFontAscent;
         mFontWidth = mTextPaint.measureText("X");
+        Arrays.fill(mGlyphKeys, -1);
 
         StringBuilder sb = new StringBuilder(" ");
         for (int i = 0; i < asciiMeasures.length; i++) {
@@ -133,14 +172,16 @@ public final class TerminalRenderer {
             && mPresentedScrollOffset == scrollOffset && mPresentedTopInset == topInset;
         // A user scroll/viewport change must remain visible during output batching.
         // Freeze only the viewport the presented frame actually represents.
-        if (emulator.getSynchronizedOutputDelayMillis() > 0 &&
-                (sameViewport || mPresentedFrame == null || mPresentedEmulator != emulator)) {
-            if (sameViewport) canvas.drawPicture(mPresentedFrame);
+        if (emulator.getSynchronizedOutputDelayMillis() > 0 && sameViewport) {
+            canvas.drawPicture(mPresentedFrame);
             return;
         }
+        // Without a presented frame for this emulator (first draw, session switch), an opaque
+        // view must still paint: render the current state once rather than leave stale pixels.
         // Record a complete terminal frame so cursor/IME/system invalidations cannot
         // expose a partially received synchronized update between PTY packets.
-        Picture frame = new Picture();
+        Picture frame = mFrame;
+        mPresentedFrame = null; // The shared Picture is re-recorded below.
         Canvas recording = frame.beginRecording(Math.max(1, canvas.getWidth()), Math.max(1, canvas.getHeight()));
         int visibleRows = emulator.mRows + (scrollOffset > 0 && topRow < 0 ? 1 : 0);
         int firstRow = TerminalViewport.firstDrawnRow(topRow, emulator.getScreen().getActiveTranscriptRows(),
@@ -163,23 +204,100 @@ public final class TerminalRenderer {
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2, int visibleRows) {
         List<TerminalGraphics.Placement> images = emulator.getGraphics().getRenderPlacements(
             emulator.getScreen(), topRow, topRow + visibleRows, emulator.mColumns, System.nanoTime() / 1_000_000);
-        Set<TerminalImage> visible = new HashSet<>();
-        for (TerminalGraphics.Placement p : images)
-            if (p.row + p.clipBottom > topRow && p.row + p.clipTop < topRow + visibleRows) visible.add(p.image);
-        mImageBitmaps.keySet().retainAll(visible);
+        retainVisibleImageBitmaps(images, topRow, visibleRows);
+        mRunCount = 0;
         try {
-            drawImages(canvas, images, emulator, topRow, Integer.MIN_VALUE, -1073741825, visibleRows);
+            collectTextRuns(emulator, topRow, selectionY1, selectionY2, selectionX1, selectionX2, visibleRows);
+            boolean hasImages = !images.isEmpty();
+            if (hasImages) drawImages(canvas, images, emulator, topRow, Integer.MIN_VALUE, -1073741825, visibleRows);
             mDrawPass = 1;
-            renderText(emulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2, visibleRows);
-            drawImages(canvas, images, emulator, topRow, -1073741824, -1, visibleRows);
+            drawRuns(canvas, palette(emulator));
+            if (hasImages) drawImages(canvas, images, emulator, topRow, -1073741824, -1, visibleRows);
             mDrawPass = 2;
-            renderText(emulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2, visibleRows);
-            drawImages(canvas, images, emulator, topRow, 0, Integer.MAX_VALUE, visibleRows);
-        } finally { mDrawPass = 0; }
+            drawRuns(canvas, palette(emulator));
+            if (hasImages) drawImages(canvas, images, emulator, topRow, 0, Integer.MAX_VALUE, visibleRows);
+        } finally {
+            mDrawPass = 0;
+            // Do not retain row text arrays between frames.
+            for (int i = 0; i < mRunCount; i++) mRuns[i].text = null;
+            mRunCount = 0;
+        }
     }
 
-    private void renderText(TerminalEmulator mEmulator, Canvas canvas, int topRow,
-                            int selectionY1, int selectionY2, int selectionX1, int selectionX2, int visibleRows) {
+    private void retainVisibleImageBitmaps(List<TerminalGraphics.Placement> images, int topRow, int visibleRows) {
+        if (mImageBitmaps.isEmpty()) return;
+        mVisibleImages.clear();
+        for (int i = 0, n = images.size(); i < n; i++) {
+            TerminalGraphics.Placement p = images.get(i);
+            if (p.row + p.clipBottom > topRow && p.row + p.clipTop < topRow + visibleRows) mVisibleImages.put(p.image, Boolean.TRUE);
+        }
+        for (Iterator<TerminalImage> iterator = mImageBitmaps.keySet().iterator(); iterator.hasNext(); )
+            if (!mVisibleImages.containsKey(iterator.next())) iterator.remove();
+        mVisibleImages.clear();
+    }
+
+    private void drawRuns(Canvas canvas, int[] palette) {
+        for (int i = 0; i < mRunCount; i++) {
+            TextRun run = mRuns[i];
+            drawTextRun(canvas, run.text, palette, run.y, run.startColumn, run.columns, run.startChar, run.chars,
+                run.measuredWidth, run.cursorColor, mRunCursorStyle, run.typeface, run.style, run.reverseVideo,
+                run.forceCellWidth, run.naturalWideGlyph);
+        }
+    }
+
+    private int mRunCursorStyle;
+
+    private void addRun(char[] text, float y, int startColumn, int columns, int startChar, int chars,
+                        float measuredWidth, int cursorColor, Typeface typeface, long style,
+                        boolean reverseVideo, boolean forceCellWidth, boolean naturalWideGlyph) {
+        if (mRunCount == mRuns.length) {
+            mRuns = Arrays.copyOf(mRuns, Math.max(64, mRuns.length * 2));
+            for (int i = mRunCount; i < mRuns.length; i++) mRuns[i] = new TextRun();
+        }
+        TextRun run = mRuns[mRunCount++];
+        run.text = text; run.y = y; run.startColumn = startColumn; run.columns = columns;
+        run.startChar = startChar; run.chars = chars; run.measuredWidth = measuredWidth;
+        run.cursorColor = cursorColor; run.typeface = typeface; run.style = style;
+        run.reverseVideo = reverseVideo; run.forceCellWidth = forceCellWidth; run.naturalWideGlyph = naturalWideGlyph;
+    }
+
+    /** {@link WcWidth#width(int)} with the printable ASCII fast path. */
+    private static int cellWidth(int codePoint) {
+        return codePoint >= 0x20 && codePoint < 0x7f ? 1 : WcWidth.width(codePoint);
+    }
+
+    /** Resolve and measure one code point in its style, filling {@link #mCachedTypeface}/{@link #mCachedAdvance}. */
+    private void resolveGlyph(char[] line, int index, int chars, int codePoint, boolean bold, boolean italic) {
+        if (chars != Character.charCount(codePoint)) {
+            // Clusters with combining marks are rare; resolve them directly.
+            mCachedTypeface = mFontFamily.getTypefaceForText(line, index, chars, bold, italic);
+            mCachedAdvance = measure(line, index, chars, codePoint, bold, italic, mCachedTypeface);
+            return;
+        }
+        int key = codePoint << 2 | (bold ? 1 : 0) | (italic ? 2 : 0);
+        int slot = (key * 0x9E3779B1) >>> (32 - GLYPH_CACHE_BITS);
+        if (mGlyphKeys[slot] != key) {
+            Typeface typeface = mFontFamily.getTypefaceForText(line, index, chars, bold, italic);
+            mGlyphTypefaces[slot] = typeface;
+            mGlyphAdvances[slot] = measure(line, index, chars, codePoint, bold, italic, typeface);
+            mGlyphKeys[slot] = key;
+        }
+        mCachedTypeface = mGlyphTypefaces[slot];
+        mCachedAdvance = mGlyphAdvances[slot];
+    }
+
+    private float measure(char[] line, int index, int chars, int codePoint, boolean bold, boolean italic,
+                          Typeface typeface) {
+        if (!bold && !italic && typeface == mTypeface && chars == 1 && codePoint < asciiMeasures.length)
+            return asciiMeasures[codePoint];
+        mTextPaint.setTypeface(typeface);
+        mTextPaint.setFakeBoldText(false);
+        mTextPaint.setTextSkewX(0.f);
+        return mTextPaint.measureText(line, index, chars);
+    }
+
+    private void collectTextRuns(TerminalEmulator mEmulator, int topRow,
+                                 int selectionY1, int selectionY2, int selectionX1, int selectionX2, int visibleRows) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
         final int endRow = Math.min(mEmulator.mRows, topRow + visibleRows);
         final int columns = mEmulator.mColumns;
@@ -189,6 +307,9 @@ public final class TerminalRenderer {
         final TerminalBuffer screen = mEmulator.getScreen();
         final int[] palette = palette(mEmulator);
         final int cursorShape = mEmulator.getCursorStyle();
+        final int cursorPaletteColor = palette[TextStyle.COLOR_INDEX_CURSOR];
+        final boolean naturalWideGlyphs = mGlyphRenderOptions.naturalWideGlyphs();
+        mRunCursorStyle = cursorShape;
 
         float heightOffset = mFontLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
@@ -222,12 +343,14 @@ public final class TerminalRenderer {
                 final boolean charIsHighsurrogate = Character.isHighSurrogate(charAtIndex);
                 int charsForCodePoint = charIsHighsurrogate ? 2 : 1;
                 final int codePoint = charIsHighsurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
-                final int codePointWcWidth = WcWidth.width(codePoint);
+                final int codePointWcWidth = cellWidth(codePoint);
                 final boolean placeholder = codePoint == KittyPlaceholders.CODE_POINT;
-                while (currentCharIndex + charsForCodePoint < charsUsedInLine &&
-                    WcWidth.width(line, currentCharIndex + charsForCodePoint) <= 0) {
+                while (currentCharIndex + charsForCodePoint < charsUsedInLine) {
                     int combiningIndex = currentCharIndex + charsForCodePoint;
-                    charsForCodePoint += Character.isHighSurrogate(line[combiningIndex]) ? 2 : 1;
+                    char next = line[combiningIndex];
+                    int nextWidth = next >= 0x20 && next < 0x7f ? 1 : WcWidth.width(line, combiningIndex);
+                    if (nextWidth > 0) break;
+                    charsForCodePoint += Character.isHighSurrogate(next) ? 2 : 1;
                 }
                 final boolean insideCursor = (cursorX == column || (codePointWcWidth == 2 && cursorX == column + 1));
                 final boolean insideSelection = TerminalGlyphPlacement.intersectsSelection(
@@ -236,19 +359,15 @@ public final class TerminalRenderer {
                 final int effect = TextStyle.decodeEffect(style);
                 final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
                 final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
-                final Typeface typeface = mFontFamily.getTypefaceForText(line, currentCharIndex, charsForCodePoint, bold, italic);
-                mTextPaint.setTypeface(typeface);
-                mTextPaint.setFakeBoldText(false);
-                mTextPaint.setTextSkewX(0.f);
+                resolveGlyph(line, currentCharIndex, charsForCodePoint, codePoint, bold, italic);
+                final Typeface typeface = mCachedTypeface;
 
                 // Check if the measured text width for this code point is not the same as that expected by wcwidth().
                 // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
                 // smileys which android font renders as wide.
                 // If this is detected, we draw this code point scaled to match what wcwidth() expects.
-                final float measuredCodePointWidth = (!bold && !italic && typeface == mTypeface && charsForCodePoint == 1 && codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
-                    currentCharIndex, charsForCodePoint);
-                final boolean naturalWideGlyph = mGlyphRenderOptions.naturalWideGlyphs() &&
-                    codePointWcWidth == 2;
+                final float measuredCodePointWidth = mCachedAdvance;
+                final boolean naturalWideGlyph = naturalWideGlyphs && codePointWcWidth == 2;
                 final boolean fontWidthMismatch = !naturalWideGlyph && mForceFixedWidth &&
                     Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
@@ -261,14 +380,11 @@ public final class TerminalRenderer {
                     } else {
                         final int columnWidthSinceLastRun = column - lastRunStartColumn;
                         final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-                        int cursorColor = lastRunInsideCursor ? palette(mEmulator)[TextStyle.COLOR_INDEX_CURSOR] : 0;
-                        boolean invertCursorTextColor = false;
-                        if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
-                            invertCursorTextColor = true;
-                        }
-                        drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
+                        int cursorColor = lastRunInsideCursor ? cursorPaletteColor : 0;
+                        boolean invertCursorTextColor = lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
+                        addRun(line, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
                             lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                            cursorColor, cursorShape, lastRunTypeface, lastRunStyle,
+                            cursorColor, lastRunTypeface, lastRunStyle,
                             reverseVideo || invertCursorTextColor || lastRunInsideSelection,
                             mForceFixedWidth || lastRunFontWidthMismatch, lastRunNaturalWideGlyph);
                     }
@@ -290,13 +406,10 @@ public final class TerminalRenderer {
 
             final int columnWidthSinceLastRun = columns - lastRunStartColumn;
             final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-            int cursorColor = lastRunInsideCursor ? palette(mEmulator)[TextStyle.COLOR_INDEX_CURSOR] : 0;
-            boolean invertCursorTextColor = false;
-            if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
-                invertCursorTextColor = true;
-            }
-            drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
-                measuredWidthForRun, cursorColor, cursorShape, lastRunTypeface, lastRunStyle,
+            int cursorColor = lastRunInsideCursor ? cursorPaletteColor : 0;
+            boolean invertCursorTextColor = lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
+            addRun(line, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
+                measuredWidthForRun, cursorColor, lastRunTypeface, lastRunStyle,
                 reverseVideo || invertCursorTextColor || lastRunInsideSelection,
                 mForceFixedWidth || lastRunFontWidthMismatch, lastRunNaturalWideGlyph);
         }
@@ -307,7 +420,8 @@ public final class TerminalRenderer {
         int save = canvas.save();
         canvas.clipRect(0, mFontLineSpacingAndAscent, emulator.mColumns * mFontWidth,
             mFontLineSpacingAndAscent + visibleRows * mFontLineSpacing);
-        for (TerminalGraphics.Placement p : images) {
+        for (int i = 0, n = images.size(); i < n; i++) {
+            TerminalGraphics.Placement p = images.get(i);
             if (p.z < minimumZ || p.z > maximumZ || p.row + p.clipBottom <= topRow ||
                 p.row + p.clipTop >= topRow + visibleRows || p.sourceWidth <= 0 || p.sourceHeight <= 0) continue;
             int imageSave = canvas.save();
@@ -325,8 +439,9 @@ public final class TerminalRenderer {
                 bitmap = Bitmap.createBitmap(p.image.pixels, p.image.width, p.image.height, Bitmap.Config.ARGB_8888);
                 mImageBitmaps.put(p.image, bitmap);
             }
-            canvas.drawBitmap(bitmap, new Rect(p.sourceX, p.sourceY, p.sourceX + p.sourceWidth, p.sourceY + p.sourceHeight),
-                new RectF(left, top, left + drawnWidth, top + drawnHeight), null);
+            mImageSource.set(p.sourceX, p.sourceY, p.sourceX + p.sourceWidth, p.sourceY + p.sourceHeight);
+            mImageDestination.set(left, top, left + drawnWidth, top + drawnHeight);
+            canvas.drawBitmap(bitmap, mImageSource, mImageDestination, null);
             canvas.restoreToCount(imageSave);
         }
         canvas.restoreToCount(save);
@@ -412,14 +527,14 @@ public final class TerminalRenderer {
                 // Text bounds, rather than advance, account for left/right bearings when centering.
                 mTextPaint.setUnderlineText(false);
                 mTextPaint.setStrikeThruText(false);
-                Rect visualBounds = new Rect();
+                Rect visualBounds = mGlyphBounds;
                 mTextPaint.getTextBounds(text, startCharIndex, runWidthChars, visualBounds);
                 TerminalGlyphPlacement.Result placement = TerminalGlyphPlacement.place(
                     left, right - left, y - mFontLineSpacing, y, primaryBaseline,
                     visualBounds.left, visualBounds.top, visualBounds.right, visualBounds.bottom, mes,
                     mGlyphRenderOptions.fallbackScale() * mFontFamily.getScale(typeface),
                     (mGlyphRenderOptions.fallbackBaselineOffsetEm() +
-                        mFontFamily.getBaselineOffsetEm(typeface)) * mTextSize);
+                        mFontFamily.getBaselineOffsetEm(typeface)) * mTextSize, mGlyphPlacement);
 
                 canvas.save();
                 canvas.translate(placement.originX, placement.baselineY);

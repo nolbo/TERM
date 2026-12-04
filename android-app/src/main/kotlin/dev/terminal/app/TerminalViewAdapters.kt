@@ -30,7 +30,6 @@ class TerminalCallbacks(
     override fun onCopyTextToClipboard(s: TerminalSession, t: String) = copyText(t)
     override fun onPasteTextFromClipboard(s: TerminalSession) = Unit; override fun onBell(s: TerminalSession) = Unit; override fun onColorsChanged(s: TerminalSession) = redraw(); override fun onTerminalCursorStateChange(s: Boolean) = redraw()
     override fun getTerminalCursorStyle(): Int? = null
-    override fun logError(a:String,b:String)=Unit; override fun logWarn(a:String,b:String)=Unit; override fun logInfo(a:String,b:String)=Unit; override fun logDebug(a:String,b:String)=Unit; override fun logVerbose(a:String,b:String)=Unit; override fun logStackTraceWithMessage(a:String,b:String,e:Exception)=Unit; override fun logStackTrace(a:String,e:Exception)=Unit
 }
 class TerminalModifierState {
     var controlPressed = false
@@ -78,7 +77,6 @@ class TerminalInputCallbacks(
     }
     fun consumeLatchedModifiers() = consumeModifiersAfterDispatch()
     override fun onEmulatorSet()=Unit
-    override fun logError(a:String,b:String)=Unit; override fun logWarn(a:String,b:String)=Unit; override fun logInfo(a:String,b:String)=Unit; override fun logDebug(a:String,b:String)=Unit; override fun logVerbose(a:String,b:String)=Unit; override fun logStackTraceWithMessage(a:String,b:String,e:Exception)=Unit; override fun logStackTrace(a:String,e:Exception)=Unit
 
     private fun consumeModifiersAfterDispatch() {
         if (!controlPressed && !altPressed && !shiftPressed) return

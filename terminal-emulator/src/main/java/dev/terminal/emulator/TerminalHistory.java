@@ -21,6 +21,10 @@ public final class TerminalHistory implements java.io.Serializable {
     private HistoryAnchor lineEditingStart;
     private HistoryAnchor lineEditingEnd;
     private boolean inferredRunning;
+    // Last line-editing prompt probe. append() calls it after every output chunk; repeat the
+    // bounded text read only when the cursor or editing anchor moved, or editing state changed.
+    private transient HistoryAnchor probedStart;
+    private transient int probedStartRow = Integer.MIN_VALUE, probedStartColumn, probedRow, probedColumn;
 
     TerminalHistory(TerminalBuffer buffer) { this.buffer = buffer; }
 
@@ -87,17 +91,30 @@ public final class TerminalHistory implements java.io.Serializable {
     // Require both that editing boundary and a visible shell prompt; plain output is inert.
     void lineEditingStarted(int row, int column) {
         if (lineEditingStart != null) return;
+        forgetPromptProbe();
         if (prompt == null && inputStart == null) lineEditingStart = at(row, column);
     }
 
     void lineEditingNewline(int row, int column) {
         if (lineEditingStart == null) return;
+        forgetPromptProbe();
         if (lineEditingEnd != null) lineEditingEnd.release();
         lineEditingEnd = at(row, column);
     }
 
     void lineEditingPromptVisible(int row, int column) {
-        String text = lineEditingStart == null ? null : readRange(lineEditingStart, row, column, 4096);
+        // Only an inferred running command can be completed by a visible prompt.
+        if (lineEditingStart == null || running == null) return;
+        Integer startRow = lineEditingStart.getRow();
+        int startRowValue = startRow == null ? Integer.MIN_VALUE + 1 : startRow;
+        if (probedStart == lineEditingStart && probedStartRow == startRowValue &&
+            probedStartColumn == lineEditingStart.getColumn() && probedRow == row && probedColumn == column) return;
+        probedStart = lineEditingStart;
+        probedStartRow = startRowValue;
+        probedStartColumn = lineEditingStart.getColumn();
+        probedRow = row;
+        probedColumn = column;
+        String text = readRange(lineEditingStart, row, column, 4096);
         if (text == null || isContinuationPrompt(text)) return;
         // Selected text trims trailing blank cells, including the space after PS1's delimiter.
         if (LINE_EDITING_PROMPT_END.matcher(text + " ").find()) {
@@ -137,7 +154,13 @@ public final class TerminalHistory implements java.io.Serializable {
 
     private static boolean isContinuationPrompt(String text) { return text.equals(">") || text.startsWith("> "); }
 
+    private void forgetPromptProbe() {
+        probedStart = null;
+        probedStartRow = Integer.MIN_VALUE;
+    }
+
     void cancelLineEditing() {
+        forgetPromptProbe();
         if (lineEditingStart != null) lineEditingStart.release();
         if (lineEditingEnd != null) lineEditingEnd.release();
     }

@@ -13,7 +13,7 @@ final class JNI {
      * Create a subprocess. Differs from {@link ProcessBuilder} in that a pseudoterminal is used to communicate with the
      * subprocess.
      * <p/>
-     * Callers are responsible for calling {@link #close(int)} on the returned file descriptor.
+     * Callers own the returned file descriptor and must close it.
      *
      * @param cmd       The command to execute
      * @param cwd       The current working directory for the executed command
@@ -34,8 +34,5 @@ final class JNI {
      * @return if >= 0, the exit status of the process. If < 0, the signal causing the process to stop negated.
      */
     public static native int waitFor(int processId);
-
-    /** Close a file descriptor through the close(2) system call. */
-    public static native void close(int fileDescriptor);
 
 }

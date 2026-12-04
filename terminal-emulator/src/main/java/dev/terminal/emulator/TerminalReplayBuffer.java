@@ -25,20 +25,57 @@ public final class TerminalReplayBuffer {
 
     public synchronized void append(byte[] data, int count) {
         if (count < 0 || count > data.length) throw new IllegalArgumentException("count");
-        for (int i = 0; i < count; i++) {
-            if (size == bytes.length && bytes.length < limit) grow();
-            int index = (head + size) % bytes.length;
-            bytes[index] = data[i];
-            boundaries.set(index, state == GROUND && utf8Remaining == 0 && !kittyChunks);
-            if (size == bytes.length) head = (head + 1) % bytes.length;
-            else size++;
-            consume(data[i] & 255);
+        if (count == 0) return;
+        if (bytes.length < limit && size + count > bytes.length)
+            grow((int) Math.min(limit, Math.max(2L * bytes.length, (long) size + count)));
+        final int capacity = bytes.length;
+        // Bytes which this call would overwrite itself still advance the parser state.
+        int skip = Math.max(0, count - capacity);
+        for (int i = 0; i < skip; i++) consume(data[i] & 255);
+        final int n = count - skip;
+        final int tail = (head + size) % capacity;
+        int first = Math.min(n, capacity - tail);
+        System.arraycopy(data, skip, bytes, tail, first);
+        if (n > first) System.arraycopy(data, skip + first, bytes, 0, n - first);
+        // A byte may start retention if the parser is at a boundary before consuming it.
+        // Record the flags as ranges, changing only where the parser state does.
+        int runStart = 0;
+        boolean runBoundary = atBoundary();
+        for (int i = 0; i < n; i++) {
+            boolean boundary = atBoundary();
+            if (boundary != runBoundary) {
+                setBoundaries(tail, runStart, i, runBoundary);
+                runStart = i;
+                runBoundary = boundary;
+            }
+            consume(data[skip + i] & 255);
+        }
+        setBoundaries(tail, runStart, n, runBoundary);
+        int evicted = size + n - capacity;
+        if (evicted > 0) {
+            head = (head + evicted) % capacity;
+            size = capacity;
+        } else {
+            size += n;
         }
     }
 
+    private boolean atBoundary() {
+        return state == GROUND && utf8Remaining == 0 && !kittyChunks;
+    }
+
+    /** Set flags for the ring positions of logical offsets [from, to) after {@code tail}. */
+    private void setBoundaries(int tail, int from, int to, boolean value) {
+        int length = to - from;
+        if (length <= 0) return;
+        int start = (tail + from) % bytes.length;
+        int first = Math.min(length, bytes.length - start);
+        boundaries.set(start, start + first, value);
+        if (length > first) boundaries.set(0, length - first, value);
+    }
+
     public synchronized byte[] snapshot() {
-        int start = 0;
-        while (start < size && !boundaries.get((head + start) % bytes.length)) start++;
+        int start = firstBoundary();
         if (start == size) {
             // The entire retained range is an incomplete oversized string. Seed a
             // harmless APC consumer so its live tail is also drained through ST.
@@ -54,18 +91,35 @@ public final class TerminalReplayBuffer {
             return new byte[0];
         }
         byte[] result = new byte[size - start];
-        for (int i = 0; i < result.length; i++) result[i] = bytes[(head + start + i) % bytes.length];
+        int from = (head + start) % bytes.length;
+        int first = Math.min(result.length, bytes.length - from);
+        System.arraycopy(bytes, from, result, 0, first);
+        if (result.length > first) System.arraycopy(bytes, 0, result, first, result.length - first);
         return result;
     }
 
-    private void grow() {
-        byte[] expanded = new byte[Math.min(limit, bytes.length * 2)];
-        BitSet flags = new BitSet();
-        for (int i = 0; i < size; i++) {
-            int old = (head + i) % bytes.length;
-            expanded[i] = bytes[old];
-            flags.set(i, boundaries.get(old));
+    /** The logical offset of the first retained boundary, or {@link #size} if there is none. */
+    private int firstBoundary() {
+        int firstSegment = Math.min(size, bytes.length - head);
+        int index = boundaries.nextSetBit(head);
+        if (index >= 0 && index < head + firstSegment) return index - head;
+        if (size > firstSegment) {
+            index = boundaries.nextSetBit(0);
+            if (index >= 0 && index < size - firstSegment) return firstSegment + index;
         }
+        return size;
+    }
+
+    private void grow(int capacity) {
+        byte[] expanded = new byte[capacity];
+        BitSet flags = new BitSet();
+        int firstSegment = Math.min(size, bytes.length - head);
+        System.arraycopy(bytes, head, expanded, 0, firstSegment);
+        System.arraycopy(bytes, 0, expanded, firstSegment, size - firstSegment);
+        for (int i = boundaries.nextSetBit(head); i >= 0 && i < head + firstSegment; i = boundaries.nextSetBit(i + 1))
+            flags.set(i - head);
+        for (int i = boundaries.nextSetBit(0); i >= 0 && i < size - firstSegment; i = boundaries.nextSetBit(i + 1))
+            flags.set(firstSegment + i);
         bytes = expanded; boundaries = flags; head = 0;
     }
 

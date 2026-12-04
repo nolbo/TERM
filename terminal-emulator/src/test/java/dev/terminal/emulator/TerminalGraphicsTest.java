@@ -88,6 +88,24 @@ public class TerminalGraphicsTest extends TerminalTestCase {
         assertEquals("SAFETEXT", mTerminal.getScreen().getTranscriptText());
     }
 
+    public void testLargeDeviceControlPayloadAccumulatesAndBufferIsReused() {
+        withTerminalSized(20, 8);
+        StringBuilder sixel = new StringBuilder("\033P0;1q");
+        String row = new String(new char[1000]).replace('\0', '~');
+        for (int i = 0; i < 100; i++) sixel.append(row).append('-');
+        byte[] bytes = sixel.append("\033\\").toString().getBytes(StandardCharsets.UTF_8);
+        for (int offset = 0; offset < bytes.length; offset += 4093)
+            mTerminal.append(Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + 4093)),
+                Math.min(4093, bytes.length - offset));
+        assertEquals(1000, first().image.width);
+        assertEquals(600, first().image.height);
+        // DECRQSS still reaches the DCS handler through the reused buffer.
+        assertEnteringStringGivesResponse("\033P$q\"p\033\\", "\033P1$r64;1\"p\033\\");
+        // Introducers beyond the bounded parameter prefix and non-BMP payloads are discarded.
+        enterString("\033P" + new String(new char[65]).replace('\0', '1') + "q~\033\\\033Pq\ud83d\ude00\033\\OK");
+        assertTrue(mTerminal.getScreen().getTranscriptText().endsWith("OK"));
+    }
+
     public void testSixelExpansionBombRejectedWithoutPartialImage() {
         withTerminalSized(20, 8);
         enterString("\033P" + new String(new char[1000]).replace('\0', ';') + "q~\033\\");
