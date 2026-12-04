@@ -16,6 +16,15 @@ class ReconnectBackoffTest {
         assertEquals(2_000L, retry.nextDelayMs())
     }
 
+    @Test fun backedOffReportsOnlyALengthenedRetrySoKeystrokesCanSkipTheReset() {
+        val retry = ReconnectBackoff()
+        assertFalse(retry.backedOff)
+        retry.nextDelayMs()
+        assertTrue(retry.backedOff)
+        retry.reset()
+        assertFalse(retry.backedOff)
+    }
+
     @Test fun explicitWorkInterruptsAnOutstandingLongDelay() = runBlocking {
         val retry = ReconnectBackoff(listOf(60_000))
         var observedDelay = 0L

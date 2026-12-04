@@ -155,13 +155,8 @@ class UnifiedSessionRegistry(
                                 Triple(terminalStates.identity(sessionId), replies, terminalStates.takeActivity(sessionId))
                             }
                             if (state != null) onOutputActivity(sessionId, activity)
-                            if (key.runtime == SessionRuntime.AVF) {
-                                enqueueTerminalReplies(key, registration, sessionId, state, replies)
-                            } else replies.forEach { reply ->
-                                controller.write(sessionId, reply).onFailure {
-                                    android.util.Log.w("TerminalState", "Terminal query reply failed for $sessionId", it)
-                                }
-                            }
+                            // Every runtime: a stalled PTY or transport must not hold this shared collector.
+                            enqueueTerminalReplies(key, registration, sessionId, state, replies)
                             mutableEvents.emit(SessionEvent.Output(sessionId, part.bytes))
                         }
                         else commands.trySend(sessionId to part.command) // Bounded queue; overload cannot stall PTY draining.
@@ -235,9 +230,12 @@ class UnifiedSessionRegistry(
         val admission = registration.terminalReplies.offerResult(target, bytes)
         if (admission == dev.terminal.runtime.lifecycle.OrderedSessionInput.Admission.FULL) {
             dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("terminal.reply.overload")
-            // Fail only this transport so normal owner recovery can run. Do not
+            // AVF: fail only this transport so normal owner recovery can run. Do not
             // leave a TUI silently waiting for a reply or stop its VM/PTY.
-            registration.controller.close()
+            // Native/Rootless own their PTYs in this process; closing the controller would end
+            // every sibling session, so only this session's excess replies are dropped.
+            if (key.runtime == SessionRuntime.AVF) registration.controller.close()
+            else android.util.Log.w("TerminalState", "Dropped terminal query replies for $sessionId; reply queue is full")
         }
     }
 

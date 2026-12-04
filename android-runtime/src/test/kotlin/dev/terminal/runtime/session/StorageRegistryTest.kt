@@ -36,6 +36,31 @@ class StorageRegistryTest {
             assertEquals("Workspace (2)", name(key(duplicate)))
         }
     }
+    @Test fun cachedManifestSeesAnotherProcessCommitAndNeverLeaksUncommittedEdits() {
+        val files = temporary.newFolder()
+        val registry = StorageRegistry(files)
+        val saved = profile()
+        registry.transaction { save(saved, "Original") }
+        val key = StorageRegistry.Key(saved.runtime, saved.storageId)
+        assertEquals("Original", registry.transaction { name(key) })
+
+        // Another process (or another registry instance) commits by atomic replacement.
+        val manifest = File(files, "storage-registry.json")
+        val external = org.json.JSONObject(manifest.readText())
+        external.getJSONObject("storageNames").put("${key.runtime.wireName}:${key.storageId}", "Renamed elsewhere")
+        val staged = File(files, "external.tmp").apply { writeText(external.toString()) }
+        Files.move(staged.toPath(), manifest.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertEquals("Renamed elsewhere", registry.transaction { name(key) })
+
+        // A failed transaction's in-memory edit is not visible to the next transaction.
+        assertTrue(runCatching { registry.transaction { state.getJSONObject("storageNames").put("${key.runtime.wireName}:${key.storageId}", "Leaked"); error("fail") } }.isFailure)
+        assertEquals("Renamed elsewhere", registry.transaction { name(key) })
+        // Neither is a successful transaction's edit that was never persisted.
+        registry.transaction { state.getJSONObject("storageNames").put("${key.runtime.wireName}:${key.storageId}", "Unsaved") }
+        assertEquals("Renamed elsewhere", registry.transaction { name(key) })
+        assertEquals("Renamed elsewhere", StorageRegistry(files).transaction { name(key) })
+    }
     @Test fun generatedNamesAndSuffixesFitTheLimitWithoutSplittingUnicode() {
         val longName = "x".repeat(128)
         val first = StorageRegistry.defaultName(longName)

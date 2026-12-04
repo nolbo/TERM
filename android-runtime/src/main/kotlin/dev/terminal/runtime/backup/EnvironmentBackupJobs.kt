@@ -253,8 +253,8 @@ internal class EnvironmentBackupJobs(
     }
     private fun deletePartialDocument(uri: Uri) { runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) } }
     private fun architecture() = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
-    /** Only builds that include ue2 restore its backups; the engine is resolved when a command runs. */
-    private fun ue2RestoreSupport(): Ue2RestoreSupport? = if (!dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2) null else
+    /** Every build packages ue2; the engine is resolved when a restore command runs. */
+    private fun ue2RestoreSupport(): Ue2RestoreSupport =
         Ue2RestoreSupport({
             RootlessEngine.Ue2(ApkNativeExecutableLoader(context).resolvePackagedExecutable(RootlessEngine.UE2_EXECUTABLE).getOrElse {
                 throw IllegalStateException("APK의 Userspace 엔진 v2(libue2.so)를 실행할 수 없습니다: ${it.message}", it)

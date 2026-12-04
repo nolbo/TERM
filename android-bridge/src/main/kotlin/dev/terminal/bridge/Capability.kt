@@ -7,13 +7,15 @@ enum class Capability(val wireName: String) {
     INTENT_OPEN_URL("intent.openUrl"),
     NOTIFICATION_POST("notification.post"),
     DEVICE_BATTERY("device.battery"),
-    DEVICE_NETWORK("device.network"),
 }
 
 enum class CapabilityGrant {
     DENY,
+    /** Deny-by-default until a host permission UI exists; never silently an allow. */
     ASK,
+    /** One request, then back to [ASK]. */
     ALLOW_ONCE,
+    /** Until the VM stops (or the runtime owner restarts and cannot prove it kept running), then [ASK]. */
     ALLOW_WHILE_VM_RUNNING,
     ALLOW_ALWAYS,
 }
@@ -30,4 +32,8 @@ interface CapabilityGrantStore {
     fun get(vmInstanceId: String, capability: Capability): CapabilityGrant
     fun set(vmInstanceId: String, capability: Capability, grant: CapabilityGrant)
     fun consumeOnce(vmInstanceId: String, capability: Capability): Boolean
+    /** The VM stopped: its [CapabilityGrant.ALLOW_WHILE_VM_RUNNING] grants return to [CapabilityGrant.ASK]. */
+    fun endVmRun(vmInstanceId: String)
+    /** The runtime owner restarted and cannot prove any VM kept running: end every VM-run grant. */
+    fun endAllVmRuns()
 }

@@ -15,7 +15,8 @@ if (workloadRootless && (!acceleratedRootless || !stdioRootless)) {
 }
 // Userspace engine v2 (ue2) ships in every build from the reviewed, committed payload; the
 // property substitutes another directory (absolute path). Either way the pin and ELF checks run.
-// New Environments use it only when the user picks "Userspace Linux (ue2)", revealed in Labs.
+// New Userspace Linux Environments default to ue2 on 4 KiB-page devices (RootlessEnginePolicy);
+// other page sizes keep PRoot and offer ue2 through Labs. Existing Environments keep their engine.
 def engineV2PayloadProperty = providers.gradleProperty('rootlessEngineV2Payload').orNull
 if (engineV2PayloadProperty != null && !new File(engineV2PayloadProperty).isAbsolute()) {
     throw new GradleException('rootlessEngineV2Payload must be an absolute directory containing ue2')
@@ -58,6 +59,14 @@ tasks.register('buildUsbClient', Exec) {
     outputs.file(usbClientAssets.map { it.file('usb/terminal-usb.pyz') })
     commandLine 'python3', rootProject.file('tools/usb/build_client.py'), file('src/main/assets/usb'),
         usbClientAssets.get().file('usb/terminal-usb.pyz').asFile
+}
+
+// src/main/assets/usb holds the client's Python sources (also used by tests/usb). Only the
+// generated terminal-usb.pyz is read at runtime, so the APK receives the other assets without them.
+def runtimeAssets = layout.buildDirectory.dir('generated/runtimeAssets')
+tasks.register('stageRuntimeAssets', Sync) {
+    from('src/main/assets') { exclude 'usb/**' }
+    into runtimeAssets
 }
 
 tasks.register('prepareUsbSerial', Exec) {
@@ -183,6 +192,8 @@ android {
         buildConfigField "boolean", "ROOTLESS_ACCELERATION", acceleratedRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_STDIO_BUFFER", stdioRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_WORKLOAD_ACCELERATION", workloadRootless ? "true" : "false"
+        // Always true: ue2 is in every build. The runtime no longer reads it; kept only until
+        // android-app stops referencing it.
         buildConfigField "boolean", "ROOTLESS_ENGINE_V2", "true"
         buildConfigField "String", "ROOTLESS_ENGINE_V2_SHA256", "\"${engineV2Sha256}\""
         minSdk project.properties.minSdkVersion.toInteger()
@@ -215,6 +226,7 @@ android {
     }
 
     sourceSets.main.jniLibs.srcDirs = [generatedRootlessJniDirectory, iphoneBuildDirectory.get().dir('jniLibs').asFile, iphoneToolsBuildDirectory.get().dir('jniLibs').asFile]
+    sourceSets.main.assets.srcDirs = [runtimeAssets.get().asFile]
     sourceSets.main.assets.srcDir(iphoneToolsBuildDirectory.get().dir('assets').asFile)
     sourceSets.main.assets.srcDir(iphoneBuildDirectory.get().dir('assets').asFile)
     sourceSets.main.java.srcDir(serialBuildDirectory.get().dir('java/java').asFile)
@@ -224,7 +236,7 @@ android {
     sourceSets.main.assets.srcDir(nativeCliBuildDirectory.get().dir('assets').asFile)
 }
 
-tasks.named('preBuild').configure { dependsOn('stageRootlessExecutables', 'verifyRootlessExecutables', 'verifyRootlessEngineV2', 'bundleIphoneWorkerSources', 'prepareUsbSerial', 'buildUsbClient', 'buildIphoneTools', 'buildNativeCli') }
+tasks.named('preBuild').configure { dependsOn('stageRuntimeAssets', 'stageRootlessExecutables', 'verifyRootlessExecutables', 'verifyRootlessEngineV2', 'bundleIphoneWorkerSources', 'prepareUsbSerial', 'buildUsbClient', 'buildIphoneTools', 'buildNativeCli') }
 
 dependencies {
     api project(':protocol')

@@ -87,6 +87,7 @@ class TermBackupArchive(
             val emittedFiles = hashSetOf<String>()
             val symbolic = hashMapOf<String, String>()
             val budget = MetadataBudget(metadataLimit)
+            val buffer = ByteArray(BackupLimits.BUFFER)
             var completed = 0L
             var entries = 0
             require((manifest.engine == RootlessEngine.UE2) == (source.ue2 != null)) { "Backup source does not match its engine" }
@@ -134,7 +135,7 @@ class TermBackupArchive(
                         data.writeLong(size)
                         if (size > 0) readable(contentPath, source.ue2 != null) {
                             Files.newInputStream(contentPath, NOFOLLOW_LINKS).use { input ->
-                                copyExactly(input, data, size) { amount ->
+                                copyExactly(input, data, size, buffer) { amount ->
                                     completed += amount
                                     progress(BackupProgress("WRITING", completed, manifest.bytes, entries))
                                 }
@@ -180,7 +181,13 @@ class TermBackupArchive(
                 val digest = DigestInputStream(compressed, hash)
                 val data = DataInputStream(digest)
                 val manifest = readManifest(data).also { it.checkCompatibility(hostArchitecture) }
-                require(manifest.bytes <= availableBytes(root) - BackupLimits.RESERVE) { "Not enough storage for restore" }
+                // Free space is measured once here and again only every SPACE_CHECK_BYTES written (or when a
+                // file might not fit the conservative estimate), not once per file.
+                var free = availableBytes(root)
+                var writtenSinceCheck = 0L
+                require(manifest.bytes <= free - BackupLimits.RESERVE) { "Not enough storage for restore" }
+                val buffer = ByteArray(BackupLimits.BUFFER)
+                val directories: MutableSet<Path> = linkedSetOf(root)
                 if (manifest.storageFormat == "native-hardlinks-1") probeHardlinks(root)
                 val paths = hashSetOf<String>()
                 val regular = hashSetOf<String>()
@@ -221,23 +228,28 @@ class TermBackupArchive(
                         DIRECTORY -> {
                             require(Files.notExists(target, NOFOLLOW_LINKS) || Files.isDirectory(target, NOFOLLOW_LINKS))
                             Files.createDirectories(target)
+                            directories.add(target)
                             metadata += Metadata(target, plan?.directory(name, mode, described) ?: mode, time)
                             plan?.directories?.add(target to time)
                         }
                         FILE -> {
                             val size = data.readLong()
                             require(size >= 0 && size <= manifest.bytes - completed) { "Expanded backup exceeds its declared size" }
-                            require(size <= availableBytes(root) - BackupLimits.RESERVE) { "Not enough storage for restore" }
+                            if (writtenSinceCheck >= SPACE_CHECK_BYTES || size > free - writtenSinceCheck - BackupLimits.RESERVE) {
+                                free = availableBytes(root); writtenSinceCheck = 0
+                            }
+                            require(size <= free - writtenSinceCheck - BackupLimits.RESERVE) { "Not enough storage for restore" }
                             // ue2 creates device nodes itself; everything else is an ordinary file here.
                             val hostMode = if (plan == null) mode else plan.file(name, mode, size, described)
                             if (hostMode != null) {
+                                // Durability is one batched pass before activation (below), not an fsync per file.
                                 FileOutputStream(Files.createFile(target).toFile()).use { output ->
-                                    copyExactly(data, output, size) { amount ->
+                                    copyExactly(data, output, size, buffer) { amount ->
                                         completed += amount
                                         progress(BackupProgress("EXTRACTING", completed, manifest.bytes, count))
                                     }
-                                    output.fd.sync()
                                 }
+                                writtenSinceCheck += size
                                 regular += name
                                 metadata += Metadata(target, hostMode, time)
                             } else plan?.deviceTimes?.put(name, time)
@@ -309,6 +321,11 @@ class TermBackupArchive(
                 links.filter { !it.hard && it.literal == null && specialLink(it.source) }.forEach {
                     require(it.source.startsWith(root) && Files.exists(it.source, NOFOLLOW_LINKS)) { "Missing emulated hardlink data" }
                 }
+                // Make the staged tree durable before the caller renames it into place: file data,
+                // then every directory's entries (links included). Done while modes are still the
+                // owner-accessible creation defaults; archived modes are applied afterwards.
+                metadata.forEach { if (it.path !in directories) { checkCancellation(); syncPath(it.path) } }
+                directories.sortedByDescending { it.nameCount }.forEach { checkCancellation(); syncPath(it) }
                 metadata.sortedByDescending { it.path.nameCount }.forEach {
                     checkCancellation()
                     Files.setLastModifiedTime(it.path, FileTime.fromMillis(it.time))
@@ -440,8 +457,7 @@ class TermBackupArchive(
             require(!Files.isSymbolicLink(part)) { "Archive path traverses a symlink" }
         }
     }
-    private fun copyExactly(input: InputStream, output: OutputStream, size: Long, copied: (Int) -> Unit) {
-        val buffer = ByteArray(BackupLimits.BUFFER)
+    private fun copyExactly(input: InputStream, output: OutputStream, size: Long, buffer: ByteArray, copied: (Int) -> Unit) {
         var left = size
         while (left > 0) {
             checkCancellation()
@@ -495,6 +511,10 @@ class TermBackupArchive(
         /** ue2 archives only: uid, gid, full st_mode and rdev of the following directory/file record. */
         private const val GUEST = 5
         private const val OWNER_READ = 256 // 0400
+        /** Free space is re-read after this much restored data even when the estimate still fits. */
+        private const val SPACE_CHECK_BYTES = 256L * 1024 * 1024
+
+        private fun syncPath(path: Path) = java.nio.channels.FileChannel.open(path, StandardOpenOption.READ).use { it.force(true) }
 
         /**
          * NIO collapses repeated slashes and drops a trailing one when it parses a path, so a target

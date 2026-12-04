@@ -128,6 +128,8 @@ class VmRuntimeService : Service() {
     private lateinit var usbBroker: dev.terminal.runtime.usb.UsbBroker
     private val guestWorkEnvironments = ConcurrentHashMap.newKeySet<EnvironmentId>()
     private val bridgeObservers = ConcurrentHashMap<EnvironmentId, AvfBridgeObserver>()
+    /** VM identity of each started AVF Environment, for ending its VM-run capability grants. */
+    private val startedVmInstances = ConcurrentHashMap<EnvironmentId, String>()
     private val avfSessionNamespaces by lazy {
         val preferences = getSharedPreferences("avf-session-namespaces", MODE_PRIVATE)
         AvfSessionNamespaces({ preferences.getString(it, null) }, { key, value ->
@@ -156,74 +158,24 @@ class VmRuntimeService : Service() {
     private val pendingAvfLaunches = PendingAvfSessionLaunches()
     private val hostBackgroundOperationCount = AtomicInteger(0)
 
-    private val kittyIdentities = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    private val kittyGrants = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var focusedSession: String? = null
-    private fun nextKittyId(): Int = dev.terminal.runtime.session.KittyWindowIds(
-        getSharedPreferences("kitty-window-identities", MODE_PRIVATE),
-    ).allocate().toInt()
-    private val kittyRemote by lazy {
-        dev.terminal.runtime.session.KittyRemoteControl(object : dev.terminal.runtime.session.KittyRemoteControl.Host {
-            override fun allowed(source: String) = source in kittyGrants &&
-                getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE).getBoolean(KEY_KITTY_REMOTE, false)
-            override fun focused() = focusedSession
-            override suspend fun windows(): List<dev.terminal.runtime.session.KittyRemoteControl.Window> {
-                val registry = sessionClient as? UnifiedSessionRegistry ?: return emptyList()
-                return registry.list().getOrThrow().mapNotNull { session ->
-                    val runtime = registry.runtimeOf(session.id) ?: return@mapNotNull null
-                    val id = kittyIdentities.getOrPut(session.id) { nextKittyId() }
-                    dev.terminal.runtime.session.KittyRemoteControl.Window(id, runtime,
-                        session.copy(title = kittyTitles[session.id] ?: session.title))
-                }
-            }
-            override suspend fun launch(source: dev.terminal.runtime.session.KittyRemoteControl.Window, args: List<String>, cwd: String, env: Map<String, String>, title: String): dev.terminal.runtime.session.KittyRemoteControl.Window {
-                val registry = sessionClient as? UnifiedSessionRegistry ?: error("Runtime unavailable")
-                val id = nextKittyId()
+    private val kitty by lazy {
+        KittyRemoteCoordinator(registry = { sessionClient as? UnifiedSessionRegistry }, snapshots = sessionSnapshots,
+            nextWindowId = { dev.terminal.runtime.session.KittyWindowIds(
+                getSharedPreferences("kitty-window-identities", MODE_PRIVATE)).allocate().toInt() },
+            remoteEnabled = { getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE).getBoolean(KEY_KITTY_REMOTE, false) },
+            focused = { focusedSession },
+            requestFocus = { id -> focusedSession = id; broadcast { it.onSessionFocusRequested(id) } },
+            childEnvironment = { id, env, args ->
                 val preferences = getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE)
-                val childEnv = env.toMutableMap().apply {
+                env.toMutableMap().apply {
                     put("TERM", preferences.getString(KEY_NATIVE_TERM, "xterm-256color").orEmpty())
                     put("DROID_LOGIN_SHELL", preferences.getBoolean(KEY_NATIVE_LOGIN, true).toString())
                     put("KITTY_WINDOW_ID", id.toString())
                     if (args.isNotEmpty()) put("DROID_SESSION_ARGV", dev.terminal.runtime.session.SessionCommand.encode(args))
                 }
-                val result = sessionSnapshots.mutateAndRefresh(registry) {
-                    registry.create(source.runtime, if (source.runtime == SessionRuntime.NATIVE) "/system/bin/sh" else "/bin/sh",
-                        cwd, childEnv, source.session.rows, source.session.cols,
-                        storageId = requireNotNull(registry.storageOf(source.session.id))).onSuccess { kittyIdentities[it.id] = id }
-                }.operation.getOrThrow()
-                // Remote-created children never receive a remote-control grant.
-                val child = dev.terminal.runtime.session.KittyRemoteControl.Window(id, source.runtime, result)
-                sessionSnapshots.setInitialTitle(result.id, title).getOrThrow()
-                kittyTitles[result.id] = title
-                return child
-            }
-            override suspend fun focus(window: dev.terminal.runtime.session.KittyRemoteControl.Window) {
-                focusedSession = window.session.id
-                broadcast { it.onSessionFocusRequested(window.session.id) }
-            }
-            override suspend fun title(window: dev.terminal.runtime.session.KittyRemoteControl.Window, title: String) {
-                sessionSnapshots.rename(window.session.id, title).getOrThrow()
-                kittyTitles[window.session.id] = title
-            }
-            override suspend fun close(window: dev.terminal.runtime.session.KittyRemoteControl.Window) {
-                val client = sessionClient ?: error("Runtime unavailable")
-                sessionSnapshots.mutateAndRefresh(client) { client.terminate(window.session.id, SIGKILL) }.operation.getOrThrow()
-                kittyGrants.remove(window.session.id)
-                kittyIdentities.remove(window.session.id)
-                kittyTitles.remove(window.session.id)
-            }
-            override suspend fun resize(window: dev.terminal.runtime.session.KittyRemoteControl.Window, rows: Int, cols: Int) {
-                val client = sessionClient ?: error("Runtime unavailable")
-                sessionSnapshots.mutateAndRefresh(client) { client.resize(window.session.id, rows.toUShort(), cols.toUShort()) }.operation.getOrThrow()
-            }
-            override suspend fun write(window: dev.terminal.runtime.session.KittyRemoteControl.Window, bytes: ByteArray) {
-                (sessionClient ?: error("Runtime unavailable")).write(window.session.id, bytes).getOrThrow()
-            }
-            override fun keys(window: dev.terminal.runtime.session.KittyRemoteControl.Window, keys: List<String>) =
-                dev.terminal.runtime.session.KittyRemoteKeys.encode(keys, (sessionClient as? UnifiedSessionRegistry)?.keyboardFlags(window.session.id) ?: 0)
-        })
+            })
     }
-    private val kittyTitles = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val storageRegistry by lazy {
         dev.terminal.runtime.session.StorageRegistry(filesDir) {
@@ -238,7 +190,8 @@ class VmRuntimeService : Service() {
             write = { check(preferences.edit().putString("state", it).commit()) { "Workspace save failed" } })
     }
     private val workspaceLaunches = ConcurrentHashMap<String, String>()
-    private val sharedFolderManagement = Any()
+    /** Serializes Shared Directory edits. A coroutine lock: no thread monitor is held while awaiting preparation locks. */
+    private val sharedFolderManagement = Mutex()
     private val avfSharedDirectoryVerifier by lazy {
         ((applicationContext as? RuntimeBackendProvider)?.createAvfBackend(applicationContext)
             as? dev.terminal.runtime.avf.AvfBackend) ?: error("Cannot verify AVF shared directory users")
@@ -354,8 +307,13 @@ class VmRuntimeService : Service() {
                 SessionRuntime.ROOTLESS_ARCH -> "Arch"; SessionRuntime.NATIVE -> "Native"; SessionRuntime.AVF -> "AVF" }, it, "/bin/sh") }
 
     private val binder = object : IRuntimeService.Stub() {
+        // One gate for every interface method; same-process calls never reach onTransact.
+        override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
+            if (code in IBinder.FIRST_CALL_TRANSACTION..IBinder.LAST_CALL_TRANSACTION) enforceHostToolUi()
+            return super.onTransact(code, data, reply, flags)
+        }
+
         override fun getSharedFoldersJson(): String {
-            enforceHostToolUi()
             val environments = environmentRegistry.transaction(storageDefaults()) { all() }
             return JSONObject().put("folders", JSONArray(sharedFolders.all().map { folder -> folder.json().put("hostPath", sharedFolders.path(folder).path) }))
                 .put("environments", JSONArray(environments.filter { it.runtime != EnvironmentRuntime.AVF }.map { it.toJson() }))
@@ -363,8 +321,7 @@ class VmRuntimeService : Service() {
                 .put("operations", JSONArray(sharedFolderJobs.snapshots())).toString()
         }
         override fun saveSharedFolder(folderJson: String): String {
-            enforceHostToolUi()
-            return runCatching { synchronized(sharedFolderManagement) {
+            return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { sharedFolderManagement.withLock {
                 require(folderJson.toByteArray().size <= 16 * 1024)
                 val requested = dev.terminal.runtime.storage.SharedFolder.parse(JSONObject(folderJson))
                 val environments = environmentRegistry.transaction(storageDefaults()) { all() }
@@ -376,21 +333,20 @@ class VmRuntimeService : Service() {
                 if (folder.androidStorage) {
                     check(android.os.Environment.isExternalStorageManager()) { "최신 공유 데이터를 앱 전용 저장소로 복사하려면 모든 파일 접근 권한이 필요합니다." }
                     check(!sharedFolderJobs.hasActive()) { "앱 전용 저장소로 전환하기 전에 파일 작업을 완료하거나 취소하세요." }
-                    kotlinx.coroutines.runBlocking(Dispatchers.IO) { preparationLocks.withAll {
+                    preparationLocks.withAll {
                         verifySharedFolderIdle(folder.id, existing?.let { sharedFolders.directory(it) })
                         sharedFolders.restorePrivateStorage(folder)
-                    } }
+                    }
                 } else {
                     sharedFolderJobs.revokeFolder(folder.id)
                     sharedFolders.save(folder)
                 }
-            }; "" }.exceptionOrNull()?.userMessage().orEmpty()
+            } }; "" }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun deleteSharedFolder(folderId: String): String {
-            enforceHostToolUi()
-            return runCatching { synchronized(sharedFolderManagement) {
+            return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { sharedFolderManagement.withLock {
                 check(!sharedFolderJobs.hasActive()) { "Finish or cancel file operations before deleting a Shared Directory" }
-                kotlinx.coroutines.runBlocking(Dispatchers.IO) { preparationLocks.withAll {
+                preparationLocks.withAll {
                     val registry = ensureSessionRegistry() ?: error("Cannot verify sessions")
                     check(registry.verifiedWorkspaceSessions(workspaces.snapshot().memberships.keys)?.isEmpty() == true) { "Close all sessions before deleting Shared Directory data" }
                     val leases = dev.terminal.runtime.storage.AvfSharedDirectoryLeases(filesDir)
@@ -413,12 +369,9 @@ class VmRuntimeService : Service() {
             }; "" }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun startSharedFolderOperation(requestId: String, requestJson: String): String {
-            enforceHostToolUi()
-            return synchronized(sharedFolderManagement) { sharedFolderJobs.submit(requestId, requestJson) }
+            return kotlinx.coroutines.runBlocking { sharedFolderManagement.withLock { sharedFolderJobs.submit(requestId, requestJson) } }
         }
-        override fun cancelSharedFolderOperation(requestId: String): Boolean { enforceHostToolUi(); return sharedFolderJobs.cancel(requestId) }
         override fun getWorkspacesJson(): String {
-            enforceHostToolUi()
             val snapshot = workspaces.snapshot()
             // All accepted creation requests occupy their Workspace, including Native/Rootless
             // preparation before a real session ID exists. This projection is never persisted.
@@ -428,7 +381,6 @@ class VmRuntimeService : Service() {
                 .filterValues { id -> snapshot.workspaces.any { it.id == id } }).json().toString()
         }
         override fun saveWorkspace(workspaceJson: String): String {
-            enforceHostToolUi()
             return runCatching {
                 require(workspaceJson.toByteArray().size <= 64 * 1024)
                 val workspace = dev.terminal.runtime.workspace.Workspace.parse(JSONObject(workspaceJson))
@@ -439,11 +391,9 @@ class VmRuntimeService : Service() {
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun deleteWorkspace(workspaceId: String): String {
-            enforceHostToolUi()
             return runCatching { workspaces.delete(workspaceId); "" }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun reorderWorkspaces(workspaceIdsJson: String): String {
-            enforceHostToolUi()
             return runCatching {
                 require(workspaceIdsJson.toByteArray().size <= 16 * 1024) { "Workspace order is too large" }
                 val ids = JSONArray(workspaceIdsJson)
@@ -453,7 +403,6 @@ class VmRuntimeService : Service() {
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun deleteEmptyTemporaryWorkspace(workspaceId: String): String {
-            enforceHostToolUi()
             return runCatching {
                 kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                     val registry = sessionClient as? UnifiedSessionRegistry ?: error("Cannot verify sessions")
@@ -464,7 +413,6 @@ class VmRuntimeService : Service() {
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun selectWorkspace(filter: String): String {
-            enforceHostToolUi()
             return runCatching {
                 workspaces.select(filter)
                 scope.launch { collectTemporaryWorkspaces(); sessionSnapshots.republish() }
@@ -472,7 +420,6 @@ class VmRuntimeService : Service() {
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun moveSessionToWorkspace(sessionId: String, workspaceId: String?): String {
-            enforceHostToolUi()
             return runCatching {
                 val registry = sessionClient as? UnifiedSessionRegistry ?: error("Runtime unavailable")
                 check(registry.launchOf(sessionId) != null || registry.storageOf(sessionId) != null) { "Session not found" }
@@ -482,42 +429,23 @@ class VmRuntimeService : Service() {
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun createSessionInWorkspace(launchSpecJson: String, requestId: String, workspaceId: String?, installationConsent: Boolean, rows: Int, cols: Int) {
-            enforceHostToolUi()
             require(java.util.UUID.fromString(requestId).toString() == requestId)
             require(workspaceId == null || workspaces.snapshot().workspaces.any { it.id == workspaceId }) { "Workspace not found" }
             createResolvedSession(launchSpecJson, rows, cols, requestId, installationConsent, workspaceId)
         }
         override fun startEnvironmentBackup(requestId: String, requestJson: String, password: CharArray): String {
-            enforceHostToolUi()
             return backupJobs.submit(requestId, requestJson, password)
         }
         override fun getEnvironmentBackupsJson(): String {
-            enforceHostToolUi()
             return backupJobs.snapshots()
         }
         override fun cancelEnvironmentBackup(operationId: String): Boolean {
-            enforceHostToolUi()
             return backupJobs.cancel(operationId)
         }
-        // Retained Binder adapters for older same-app callers; the domain owner is Environment.
-        override fun getStorageJson(): String = JSONArray(getEnvironmentsJson()).let { array ->
-            for (index in 0 until array.length()) {
-                val row = array.getJSONObject(index)
-                row.put("runtime", row.getString("sessionRuntime"))
-            }
-            array.toString()
-        }
-        override fun renameStorage(runtimeType: String, storageId: String, name: String): String {
-            enforceHostToolUi()
-            return runCatching { renameEnvironment(environmentForStorage(requireNotNull(SessionRuntime.fromWireName(runtimeType)), storageId).id.value, name) }
-                .getOrElse { it.userMessage() }
-        }
         override fun getEnvironmentsJson(): String {
-            enforceHostToolUi()
             return kotlinx.coroutines.runBlocking(Dispatchers.IO) { environmentsJson() }
         }
         override fun getEnvironmentSoftwareJson(environmentId: String): String {
-            enforceHostToolUi()
             return kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 val environment = environmentRegistry.transaction(storageDefaults()) { requireEnvironment(EnvironmentId(environmentId)) }
                 val sessions = (sessionClient as? UnifiedSessionRegistry)?.verifiedSessions(environment)
@@ -549,7 +477,6 @@ class VmRuntimeService : Service() {
             }
         }
         override fun cancelRootlessInstallation(runtimeType: String, storageId: String): Boolean {
-            enforceHostToolUi()
             val selected = requireNotNull(SessionRuntime.fromWireName(runtimeType)) { "Unknown runtime" }
             check(selected in rootlessBackends) { "Only Userspace Linux installations can be cancelled here" }
             dev.terminal.runtime.session.SessionStorage.validate(storageId)
@@ -563,7 +490,6 @@ class VmRuntimeService : Service() {
         }
         override fun initializeAvfImage(storageId: String, requestId: String,
             callback: dev.terminal.runtime.ipc.IAvfImageInitializationCallback) {
-            enforceHostToolUi()
             dev.terminal.runtime.session.SessionStorage.validate(storageId)
             java.util.UUID.fromString(requestId)
             val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -588,12 +514,10 @@ class VmRuntimeService : Service() {
             job.start()
         }
         override fun cancelAvfImageInitialization(requestId: String) {
-            enforceHostToolUi()
             imageInitializationJobs[requestId]?.cancel()
         }
         override fun updateAvfImage(storageId: String, requestId: String, generation: Long, operation: String,
             callback: dev.terminal.runtime.ipc.IAvfImageInitializationCallback) {
-            enforceHostToolUi()
             dev.terminal.runtime.session.SessionStorage.validate(storageId)
             val workId = java.util.UUID.fromString(requestId)
             require(workId.toString() == requestId && operation in setOf("components", "rebase"))
@@ -636,19 +560,16 @@ class VmRuntimeService : Service() {
             job.start()
         }
         override fun measureEnvironmentUsageJson(environmentId: String): String {
-            enforceHostToolUi()
             val environment = environmentRegistry.transaction(storageDefaults()) { requireEnvironment(EnvironmentId(environmentId)) }
             return measureStorageUsageJson(environment.sessionRuntime.wireName, environment.storage.id)
         }
         override fun renameEnvironment(environmentId: String, name: String): String {
-            enforceHostToolUi()
             return runCatching {
                 environmentRegistry.transaction(storageDefaults()) { rename(EnvironmentId(environmentId), name) }
                 ""
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun setEnvironmentInternalStorageAccess(environmentId: String, enabled: Boolean): String {
-            enforceHostToolUi()
             return runCatching {
                 environmentRegistry.transaction(storageDefaults()) {
                     val id = EnvironmentId(environmentId)
@@ -659,14 +580,12 @@ class VmRuntimeService : Service() {
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun deleteEnvironment(environmentId: String): String {
-            enforceHostToolUi()
             return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 trackedEnvironmentOperation { removeEnvironment(EnvironmentId(environmentId)) }
             }; "" }
                 .exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun operateEnvironment(environmentId: String, operation: String): String {
-            enforceHostToolUi()
             return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 trackedEnvironmentOperation {
                     val environment = environmentRegistry.transaction(storageDefaults()) { requireEnvironment(EnvironmentId(environmentId)) }
@@ -733,7 +652,6 @@ class VmRuntimeService : Service() {
         override fun measureStorage(runtimeType: String, storageId: String): Long =
             JSONObject(measureStorageUsageJson(runtimeType, storageId)).getLong("bytes")
         override fun measureStorageUsageJson(runtimeType: String, storageId: String): String {
-            enforceHostToolUi()
             val key = dev.terminal.runtime.session.StorageRegistry.Key(requireNotNull(SessionRuntime.fromWireName(runtimeType)), storageId)
             return kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 preparationLocks.withStorage(key.runtime, key.storageId) {
@@ -749,18 +667,15 @@ class VmRuntimeService : Service() {
             }
         }
         override fun deleteStorage(runtimeType: String, storageId: String): String {
-            enforceHostToolUi()
             return runCatching { deleteEnvironment(environmentForStorage(requireNotNull(SessionRuntime.fromWireName(runtimeType)), storageId).id.value) }
                 .getOrElse { it.userMessage() }
         }
         override fun getSessionMemoryJson(sessionId: String): String {
-            enforceHostToolUi()
             val measured = (sessionClient as? UnifiedSessionRegistry)?.sessionMemory(sessionId)
             return JSONObject().put("rssBytes", measured?.get(sessionId) ?: JSONObject.NULL).toString()
         }
 
         override fun getRuntimeAppMemoryJson(): String {
-            enforceHostToolUi()
             return (dev.terminal.runtime.session.currentAppProcessMemory() ?: JSONObject()).apply {
                 put("avf", (sessionClient as? UnifiedSessionRegistry)?.avfResourceSnapshots() ?: JSONArray())
             }.toString()
@@ -778,28 +693,18 @@ class VmRuntimeService : Service() {
             return pendingAvfLaunches.project(publishedSessions.json)
         }
 
-        override fun getForwardedPortsJson(): String {
-            enforceHostToolUi()
-            // Legacy same-app adapter exposes only successfully bound proxies.
-            return JSONArray(localServices.registry.services.value.filter {
-                it.forwarding == dev.terminal.runtime.forwarding.ForwardingState.ACTIVE
-            }.map { it.toJson().put("guestPort", it.port).put("hostAddress", "127.0.0.1").put("label", it.name) }).toString()
-        }
         override fun getLocalServicesJson(): String {
-            enforceHostToolUi()
             return localServices.snapshot(environmentRegistry.transaction(storageDefaults()) { all() })
         }
         override fun updateLocalServiceForwarding(serviceId: String, hostPort: Int, applicationProtocol: String): String {
-            enforceHostToolUi()
             return localServices.updateForwarding(serviceId, hostPort, applicationProtocol)
         }
         override fun registerLocalServicesListener(listener: dev.terminal.runtime.ipc.ILocalServicesListener) {
-            enforceHostToolUi()
             localServiceListeners.register(listener)
+            pinCaller(listener.asBinder())
             runCatching { listener.onServicesChanged() }
         }
         override fun unregisterLocalServicesListener(listener: dev.terminal.runtime.ipc.ILocalServicesListener) {
-            enforceHostToolUi()
             localServiceListeners.unregister(listener)
         }
 
@@ -816,7 +721,6 @@ class VmRuntimeService : Service() {
             createResolvedSession(launchSpecJson, rows, cols, requestId)
 
         override fun createSessionFromSpecWithInstallationConsent(launchSpecJson: String, requestId: String, rows: Int, cols: Int) {
-            enforceHostToolUi()
             createResolvedSession(launchSpecJson, rows, cols, requestId, installationApproved = true)
         }
 
@@ -850,6 +754,7 @@ class VmRuntimeService : Service() {
                     val client = ensureSessionRegistry()
                         ?: throw IllegalStateException("세션 런타임에 연결할 수 없습니다")
                     migrateLegacyStorages(client)
+                    recoverInterruptedRootlessMigration(client)
                     preparationLocks.withStorage(
                         resolve = { environmentRegistry.transaction(storageDefaults()) { resolveLaunch(parsed.getOrThrow()) } },
                         key = { it.runtime to it.storageId },
@@ -868,7 +773,7 @@ class VmRuntimeService : Service() {
                             return@withStorage
                         }
                         val preferences = getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE)
-                        val kittyId = nextKittyId()
+                        val kittyId = kitty.nextId()
                         val grantKitty = preferences.getBoolean(KEY_KITTY_REMOTE, false)
                         val result = sessionSnapshots.mutateAndRefresh(client) {
                             client.create(
@@ -890,8 +795,7 @@ class VmRuntimeService : Service() {
                                         .putString(it.id, launch.requestId).apply()
                                     pendingAvfLaunches.complete(launch.requestId)
                                 }
-                                kittyIdentities[it.id] = kittyId
-                                if (grantKitty && preferences.getBoolean(KEY_KITTY_REMOTE, false)) kittyGrants.add(it.id)
+                                kitty.created(it.id, kittyId, grant = grantKitty)
                             }
                         }
                         result.operation
@@ -1026,7 +930,8 @@ class VmRuntimeService : Service() {
         }
 
         override fun writeSessionInput(sessionId: String, bytes: ByteArray) {
-            resetReconnectBackoff()
+            // Per keystroke: only touch the service-wide reconnect monitors when a retry is backed off.
+            resetPendingReconnectBackoff()
             val target = (sessionClient as? UnifiedSessionRegistry)?.inputTarget(sessionId)
             val admission = target?.let { orderedSessionInput.offerResult(it, bytes) }
             if (admission != OrderedSessionInput.Admission.ACCEPTED) {
@@ -1049,7 +954,7 @@ class VmRuntimeService : Service() {
 
         override fun renameSession(sessionId: String, title: String) = launchRuntimeOperation {
             sessionSnapshots.rename(sessionId, title)
-                .onSuccess { kittyTitles[sessionId] = title }
+                .onSuccess { kitty.renamed(sessionId, title) }
                 .onFailure { notifyOperationError("세션 이름 변경", it.userMessage()) }
         }
 
@@ -1105,13 +1010,11 @@ class VmRuntimeService : Service() {
         }
 
         override fun getUserspaceLinuxSettingsJson(): String {
-            enforceHostToolUi()
             val policy = dev.terminal.runtime.rootless.RootlessDnsStore(applicationContext).policy()
             return JSONObject().put("dnsMode", policy.mode).put("dnsServers", policy.servers.joinToString("\n")).toString()
         }
 
         override fun setUserspaceLinuxDns(mode: String, servers: String): String {
-            enforceHostToolUi()
             return runCatching {
                 dev.terminal.runtime.rootless.RootlessDnsStore(applicationContext)
                     .save(dev.terminal.runtime.rootless.RootlessDnsPolicy.parse(mode, servers))
@@ -1128,7 +1031,7 @@ class VmRuntimeService : Service() {
 
         override fun setKittyRemoteControl(enabled: Boolean) {
             getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE).edit().putBoolean(KEY_KITTY_REMOTE, enabled).apply()
-            if (!enabled) kittyGrants.clear()
+            if (!enabled) kitty.remoteDisabled()
         }
 
         override fun prepareRootless(runtimeType: String) = launchRuntimeOperation(trackAsWork = true, errorOperation = "$ROOTLESS_SETUP_OPERATION:$runtimeType") {
@@ -1136,6 +1039,7 @@ class VmRuntimeService : Service() {
             val rootless = rootlessBackends[selected]
                 ?: throw IllegalArgumentException("알 수 없는 Rootless 환경: $runtimeType")
             migrateLegacyStorages(ensureSessionRegistry())
+            recoverInterruptedRootlessMigration(sessionClient as? UnifiedSessionRegistry)
             val storageId = legacyStorageId(requireNotNull(selected))
             storageRegistry.transaction { validateConnection(dev.terminal.runtime.session.StorageRegistry.Key(selected, storageId)) }
             if (preparationLocks.isLocked(requireNotNull(selected)) && rootless.status() !is RootlessStatus.Ready) rootless.reportPreparationWaiting()
@@ -1149,17 +1053,6 @@ class VmRuntimeService : Service() {
                     rootless.clearPreparationWaiting()
                     notifyRuntimeChoices()
                 }
-            }
-        }
-
-        override fun migrateRootlessToNative(runtimeType: String) = launchRuntimeOperation(trackAsWork = true, errorOperation = "ROOTLESS_MIGRATE:$runtimeType") {
-            val selected = SessionRuntime.fromWireName(runtimeType)
-                ?: throw IllegalArgumentException("알 수 없는 Rootless 환경")
-            val rootless = rootlessBackends[selected] ?: throw IllegalArgumentException("Rootless 환경이 아닙니다")
-            val registry = ensureSessionRegistry() ?: error("세션 상태를 확인할 수 없습니다")
-            preparationLocks.withAll {
-                try { registry.migrateIfAllIdle(selected, legacyStorageId(selected)) { rootless.migrateToNative().getOrThrow() } }
-                finally { notifyRuntimeChoices() }
             }
         }
 
@@ -1191,6 +1084,7 @@ class VmRuntimeService : Service() {
         }
 
         override fun registerListener(listener: IRuntimeStateListener) {
+            pinCaller(listener.asBinder())
             // Reconcile dead local memberships before the initial session replay.
             awaitSessionRegistry()
             val initialized = java.util.concurrent.CountDownLatch(1)
@@ -1266,6 +1160,8 @@ class VmRuntimeService : Service() {
         scope.launch { localServices.registry.services.collect { notifyLocalServices() } }
         wakePolicies = WakePolicyStore(applicationContext)
         capabilityGrants = SharedPreferencesCapabilityGrantStore(applicationContext)
+        // A new owner cannot prove that a VM kept running across the previous owner's death.
+        capabilityGrants.endAllVmRuns()
         usbBroker = dev.terminal.runtime.usb.UsbBroker(applicationContext) { delta ->
             hostBackgroundOperationCount.addAndGet(delta)
             updateWakeState()
@@ -1286,7 +1182,9 @@ class VmRuntimeService : Service() {
         checkAvfStoragePermission()
         scope.launch {
             try { ensureSessionRegistry(); sessionRegistryReady.complete(Unit) }
-            catch (error: Exception) { sessionRegistryReady.completeExceptionally(error) }
+            catch (error: Exception) { sessionRegistryReady.completeExceptionally(error); return@launch }
+            // A fresh owner has no local PTYs, so an interrupted old conversion can usually be finished now.
+            recoverInterruptedRootlessMigration(sessionClient as? UnifiedSessionRegistry)
         }
     }
 
@@ -1307,12 +1205,22 @@ class VmRuntimeService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun enforceHostToolUi() {
-        val uid = android.os.Binder.getCallingUid(); val pid = android.os.Binder.getCallingPid()
-        val manager = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-        if (uid != android.os.Process.myUid() || manager.runningAppProcesses.orEmpty().none {
-            it.pid == pid && it.uid == uid && it.processName == packageName
-        }) throw SecurityException("UNAUTHORIZED")
+    private val callerVerifier by lazy {
+        val manager = getSystemService(android.app.ActivityManager::class.java)
+        HostUiCallerVerifier(android.os.Process.myUid(), isUiProcess = { pid, uid ->
+            manager.runningAppProcesses.orEmpty().any { it.pid == pid && it.uid == uid && it.processName == packageName }
+        })
+    }
+
+    /** Every IRuntimeService transaction is admitted only from this app's main UI process. */
+    private fun enforceHostToolUi() =
+        callerVerifier.enforce(android.os.Binder.getCallingUid(), android.os.Binder.getCallingPid())
+
+    /** The caller registered [binder]; while it lives, its process (and PID) cannot be replaced. */
+    private fun pinCaller(binder: IBinder) {
+        callerVerifier.pin(android.os.Binder.getCallingPid(), binder::isBinderAlive) { died ->
+            binder.linkToDeath({ died() }, 0)
+        }
     }
     override fun onBind(intent: Intent?): IBinder { recordRuntime("runtime.bind"); return binder }
 
@@ -1498,9 +1406,9 @@ class VmRuntimeService : Service() {
                 getSharedPreferences("session-launches", MODE_PRIVATE).edit().putString(id, spec.toJson().toString()).commit()
             }, beforeCreate = {
                 check(!dev.terminal.runtime.rootless.RootlessNativeMigration.pending(java.io.File(filesDir, "rootless").toPath())) {
-                    "중단된 가속 형식 이전이 있습니다. 설정에서 이전을 다시 실행해 복구하세요"
+                    dev.terminal.runtime.rootless.RootlessNativeMigration.PENDING_MESSAGE
                 }
-            }, remoteCommand = { source, command -> kittyRemote.execute(source, command) },
+            }, remoteCommand = { source, command -> kitty.execute(source, command) },
                 terminalStates = dev.terminal.runtime.session.RuntimeTerminalState(
                     getSharedPreferences("terminal-ui", MODE_PRIVATE).getInt("scrollback-rows", 10_000)),
                 initialPalette = { spec ->
@@ -1533,7 +1441,7 @@ class VmRuntimeService : Service() {
                             recordAvfSession("session.exited", event.sessionId, event.exitCode.toString())
                             workspaces.move(event.sessionId, null)
                             taskNotifications.exited(event.sessionId, event.exitCode, sessionNotificationTitle(event.sessionId))
-                            kittyGrants.remove(event.sessionId)
+                            kitty.exited(event.sessionId)
                             broadcast { it.onSessionExited(event.sessionId, event.exitCode) }
                             exitReconciler.request()
                         }
@@ -1622,6 +1530,8 @@ class VmRuntimeService : Service() {
     private fun clearEnvironmentStart(id: EnvironmentId) {
         avfSessionNamespaces.retire(id)
         bridgeObservers.remove(id)?.close()
+        // Every VM stop, explicit or observed, ends that VM's ALLOW_WHILE_VM_RUNNING grants.
+        startedVmInstances.remove(id)?.let { instance -> runCatching { capabilityGrants.endVmRun(instance) } }
         guestWorkEnvironments.remove(id)
         portObservers.remove(id)?.second?.close()
         localServices.detach(id.value)
@@ -1794,9 +1704,45 @@ class VmRuntimeService : Service() {
             if (client != null) refreshSessions(client)
         }
         // Never invert preparation/environment locks against the shared-folder UI lock.
-        synchronized(sharedFolderManagement) {
+        sharedFolderManagement.withLock {
             sharedFolderJobs.revokeEnvironment(id)
             sharedFolders.disconnectEnvironment(id)
+        }
+    }
+
+    /**
+     * An interrupted old native-hardlink conversion (docs/ROOTLESS_MIGRATION.md) blocks every new
+     * session. Recover it with its journal while all runtimes are idle, under the same exclusion
+     * the conversion used, instead of asking for a settings action that no longer exists. Failure
+     * (for example, a session is still open) leaves the journal for the next attempt.
+     */
+    private suspend fun recoverInterruptedRootlessMigration(registry: UnifiedSessionRegistry?) {
+        val parent = java.io.File(filesDir, "rootless").toPath()
+        val owners = rootlessBackends.mapValues { (_, backend) ->
+            object : dev.terminal.runtime.rootless.InterruptedMigrationRecovery.Owner {
+                override fun hasInterruptedMigration() = backend.hasInterruptedMigration()
+                override suspend fun recover() = backend.recoverInterruptedMigration()
+            }
+        }
+        val outcome = dev.terminal.runtime.rootless.InterruptedMigrationRecovery.run(
+            pending = { dev.terminal.runtime.rootless.RootlessNativeMigration.pending(parent) }, owners = owners,
+            exclusive = { runtime, recover ->
+                preparationLocks.withAll {
+                    if (registry != null) registry.migrateIfAllIdle(runtime, legacyStorageId(runtime), recover) else recover()
+                }
+            },
+            recovered = { runtime ->
+                // Recovery closed this backend's controller; the next launch must start it again.
+                val backend = rootlessBackends.getValue(runtime)
+                environmentBackends.filterValues { it === backend }.keys.forEach(::clearEnvironmentStart)
+                Log.i(TAG, "Recovered interrupted Rootless migration runtime=${runtime.wireName}")
+            },
+            deferred = { Log.w(TAG, "Interrupted Rootless migration recovery deferred: ${it.userMessage()}") })
+        when (outcome) {
+            dev.terminal.runtime.rootless.InterruptedMigrationRecovery.Outcome.NONE -> Unit
+            dev.terminal.runtime.rootless.InterruptedMigrationRecovery.Outcome.UNKNOWN_OWNER ->
+                Log.w(TAG, "Interrupted Rootless migration has no recognizable owner; leaving it for inspection")
+            else -> notifyRuntimeChoices()
         }
     }
 
@@ -1928,6 +1874,7 @@ class VmRuntimeService : Service() {
                 enableNetwork = preferences.getBoolean(KEY_AVF_NETWORK, true),
             )).getOrThrow()
             owner.start().getOrThrow()
+            if (owner is AvfBackend) executionEnvironment.runtimeMetadata.vmInstanceId?.let { startedVmInstances[key] = it }
             if ((owner as? AvfBackend)?.startedNewVm == true) avfConnectionIssues.remove(key)
             startedEnvironmentBackends.add(key)
             startedForInitialization = spec.runtime == SessionRuntime.AVF &&
@@ -1957,6 +1904,10 @@ class VmRuntimeService : Service() {
 
     private fun hasReconnectWork() = reconnectNeeded(publishedSessions.runningCount,
         hostBackgroundOperationCount.get(), guestWorkEnvironments.isNotEmpty(), explicitlyStartedEnvironments.size)
+
+    private fun resetPendingReconnectBackoff() {
+        if (reconnectJobs.values.any { it.first.backedOff } || bridgeObservers.values.any { it.backedOff }) resetReconnectBackoff()
+    }
 
     private fun resetReconnectBackoff() {
         reconnectJobs.values.forEach { it.first.reset() }
@@ -2097,7 +2048,6 @@ class VmRuntimeService : Service() {
     }
 
     private fun capabilityOwner(environmentId: String): String {
-        enforceHostToolUi()
         val environment = environmentRegistry.transaction(storageDefaults()) { requireEnvironment(EnvironmentId(environmentId)) }
         require(environment.sessionRuntime == SessionRuntime.AVF) { "Android guest capabilities require an AVF Environment" }
         return requireNotNull(environment.runtimeMetadata.vmInstanceId)
@@ -2105,7 +2055,9 @@ class VmRuntimeService : Service() {
 
     private fun observeAvfBridge(environment: Environment, owner: RuntimeBackend) {
         if (bridgeObservers.containsKey(environment.id)) return
-        val broker = AndroidCapabilityBroker(applicationContext, requireNotNull(environment.runtimeMetadata.vmInstanceId), capabilityGrants)
+        val instance = requireNotNull(environment.runtimeMetadata.vmInstanceId)
+        val broker = AndroidCapabilityBroker(applicationContext, instance, capabilityGrants)
+        startedVmInstances[environment.id] = instance
         bridgeObservers[environment.id] = AvfBridgeObserver(scope, environment.id.value, owner,
             canReconnect = { hasEnvironmentDemand(environment.id) },
             onWorkChanged = { active ->
@@ -2201,7 +2153,7 @@ class VmRuntimeService : Service() {
     }
 
     private fun sessionNotificationTitle(sessionId: String): String =
-        kittyTitles[sessionId] ?: getSharedPreferences("session-launches", MODE_PRIVATE).getString(sessionId, null)
+        kitty.title(sessionId) ?: getSharedPreferences("session-launches", MODE_PRIVATE).getString(sessionId, null)
             ?.let { runCatching { JSONObject(it).getString("name") }.getOrNull() }
             ?: SessionRuntime.fromSessionId(sessionId)?.wireName.orEmpty()
 
@@ -2210,7 +2162,7 @@ class VmRuntimeService : Service() {
         taskNotifications.forget(sessionId)
         getSharedPreferences("session-launches", MODE_PRIVATE).edit().remove(sessionId).apply()
         getSharedPreferences("session-launch-requests", MODE_PRIVATE).edit().remove(sessionId).apply()
-        kittyGrants.remove(sessionId); kittyIdentities.remove(sessionId); kittyTitles.remove(sessionId)
+        kitty.forget(sessionId)
         latestResizeRequests.forget(sessionId)
         terminalSinks.keys.filter { it.first == sessionId }.forEach { key ->
             terminalSinks.remove(key)?.close()
@@ -2271,9 +2223,7 @@ class VmRuntimeService : Service() {
         terminalDeaths.clear()
         terminalSinks.values.forEach { it.close() }
         terminalSinks.clear()
-        kittyGrants.clear()
-        kittyIdentities.clear()
-        kittyTitles.clear()
+        kitty.clear()
         focusedSession = null
         reconnectJobs.values.forEach { it.second.cancel() }
         reconnectJobs.clear()
@@ -2345,7 +2295,6 @@ class VmRuntimeService : Service() {
         return JSONObject().apply {
             put("hasData", rootlessBackend.hasSoftwareData())
             put("available", rootless is RootlessStatus.Ready)
-            put("canMigrateToNative", rootlessBackend.canMigrateToNative())
             put("installed", rootlessBackend.hasInstalledImage())
             put("installable", rootlessBackend.canInstall())
             put("canCancel", rootlessBackend.canCancelInstallation())

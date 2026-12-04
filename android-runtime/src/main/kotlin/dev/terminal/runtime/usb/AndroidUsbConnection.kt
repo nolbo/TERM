@@ -113,7 +113,7 @@ internal class AndroidUsbConnection(
             val bytes = ByteArray(buffer.position())
             buffer.flip(); buffer.get(bytes)
             pending!!.close(); pending = null; pendingBuffer = null
-            JSONObject().put("pending", false).put("count", bytes.size).put("data", bytes.joinToString("") { "%02x".format(it.toInt() and 255) })
+            JSONObject().put("pending", false).put("count", bytes.size).put("data", Hex.encode(bytes))
         } catch (_: TimeoutException) {
             JSONObject().put("pending", true).put("count", 0).put("data", "")
         }

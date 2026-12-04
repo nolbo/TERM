@@ -30,13 +30,15 @@ internal class AvfBridgeObserver(
     private val stateJob = scope.launch {
         owner.observeState().collect { state ->
             synchronized(this@AvfBridgeObserver) {
-                ready = state is RuntimeState.Ready || state is RuntimeState.Active || state is RuntimeState.Idle
+                ready = state is RuntimeState.Ready
                 if (ready) reconcile() else disconnect()
             }
         }
     }
 
     @Synchronized fun resetBackoff() { retry.reset(); reconcile() }
+    /** Lock-free: whether a reset would shorten a pending retry. */
+    val backedOff: Boolean get() = retry.backedOff
 
     @Synchronized fun reconcile() {
         if (closed || !ready || worker?.isActive == true || !canReconnect()) return

@@ -237,6 +237,22 @@ user's Android notification setting.
 `VmRuntimeService` exposes only typed capability/grant names through local
 AIDL for the future host permission UI. Invalid values are ignored, grants are
 stored per host-selected VM instance, and guest RPC cannot alter its own grant.
+`ALLOW_ONCE` returns to `ASK` after one request. `ALLOW_WHILE_VM_RUNNING`
+returns to `ASK` whenever the service observes that VM stop (explicit stop,
+observed platform stop, removal or update), and every such grant is reset when a
+new runtime owner starts, because it cannot prove a VM kept running across the
+previous owner's death. Only capabilities with a broker operation exist; the
+unused `device.network` name was removed.
+
+Every `IRuntimeService` transaction is admitted in the Binder stub's
+`onTransact` only from this app's main UI process: the caller UID must be the
+app UID and ActivityManager must list the calling PID as the package's own
+process. Native and Rootless guest code runs under the app UID, so the UID alone
+is never sufficient. To avoid an ActivityManager IPC per call, a verified PID is
+remembered only while its identity is provable without one: its `/proc` start time
+is readable and unchanged, or a listener Binder that process registered is still
+alive (a PID cannot be reused while its process lives). Otherwise it is verified
+again. Same-process calls inside `:vmhost` do not cross Binder.
 
 Rootless USB uses the service-owned typed `UsbBroker`, with separate host UI
 approval and Android device permission. Grants are scoped to session, attachment,

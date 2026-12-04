@@ -89,7 +89,7 @@ class RootlessBootstrapper(
     suspend fun installIfNeeded(): Result<Unit> = withContext(Dispatchers.IO) {
         installMutex.withLock {
             if (RootlessNativeMigration.pending(layout.root.parentFile.toPath())) return@withLock Result.failure(
-                IllegalStateException("중단된 가속 형식 이전을 먼저 복구하세요"))
+                IllegalStateException(RootlessNativeMigration.PENDING_MESSAGE))
             layout.validateInstalledRootfs().fold(
                 onSuccess = { Result.success(Unit) },
                 onFailure = { install() },
@@ -100,7 +100,7 @@ class RootlessBootstrapper(
     suspend fun remove(removeHome: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
         installMutex.withLock {
             runCatching {
-                check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) { "중단된 가속 형식 이전을 먼저 복구하세요" }
+                check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) { RootlessNativeMigration.PENDING_MESSAGE }
                 validateRemovalPath(layout.root.toPath(), context.filesDir, "Unsafe environment root")
                 val downloads = layout.downloadDirectory(context.cacheDir).toPath()
                 validateRemovalPath(downloads.parent, context.cacheDir, "Unsafe download cache parent")

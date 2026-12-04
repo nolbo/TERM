@@ -46,8 +46,6 @@ class NativeBackend(context: Context, storageRoot: File? = null) : RuntimeBacken
         state.value = RuntimeState.Ready
     }.onFailure { state.value = RuntimeState.Failed(it.message ?: "Native shell startup failed") }
 
-    override suspend fun suspendRuntime(): Result<Unit> = Result.failure(UnsupportedOperationException("Native sessions cannot be suspended"))
-    override suspend fun resumeRuntime(): Result<Unit> = Result.success(Unit)
     override suspend fun stop(mode: StopMode): Result<Unit> = runCatching { sessions?.close(); sessions = null; state.value = RuntimeState.Stopped }
     override fun observeState(): Flow<RuntimeState> = state.asStateFlow()
     override suspend fun connectGuestAgent(): Result<GuestConnection> = Result.failure(UnsupportedOperationException("Native mode has no guest vsock agent"))

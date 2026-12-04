@@ -286,6 +286,9 @@ internal class RootlessNativeMigration(
     }
 
     companion object {
+        /** Shown while a journal blocks use; the service recovers it once every session is closed. */
+        internal const val PENDING_MESSAGE =
+            "중단된 가속 형식 이전이 있습니다. 앱의 모든 터미널 세션을 닫으면 다음 세션을 시작할 때 자동으로 복구합니다"
         private const val JOURNAL = ".native-migration-state"
         private const val TRANSACTION = ".native-migration-trees"
         fun pendingOwner(rootlessParent: Path): RootlessDistribution? = runCatching {

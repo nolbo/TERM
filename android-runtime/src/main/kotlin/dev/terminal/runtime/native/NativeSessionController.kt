@@ -1,32 +1,18 @@
 package dev.terminal.runtime.native
 
-import android.util.Log
 import dev.terminal.protocol.SessionConnectionState
 import dev.terminal.protocol.SessionController
 import dev.terminal.protocol.SessionDescriptor
 import dev.terminal.protocol.SessionEvent
 import dev.terminal.protocol.SessionStatus
-import dev.terminal.runtime.session.pumpPtyOutput
 import dev.terminal.emulator.PtyProcess
-import dev.terminal.emulator.TerminalReplayBuffer
 import dev.terminal.emulator.KittyGraphicsTransport
 import dev.terminal.runtime.session.GraphicsMediaResolver
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
+import dev.terminal.runtime.session.PtySessionHost
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /** Persistent PTY sessions, owned by the runtime process rather than the Activity. */
 class NativeSessionController(
@@ -35,28 +21,12 @@ class NativeSessionController(
     private val releaseHostCapabilities: (String) -> Unit = {},
     private val tools: Map<String, String> = emptyMap(),
 ) : SessionController, dev.terminal.runtime.session.SessionMemorySource {
-    private class Entry(
-        @Volatile var descriptor: SessionDescriptor,
-        val process: PtyProcess,
-    ) {
-        val memoryIdentity = dev.terminal.runtime.session.awaitProcessMemoryIdentity(process.processId)
-        val outputMutex = Mutex()
-        val inputMutex = Mutex()
-        private val transcript = TerminalReplayBuffer(MAX_TRANSCRIPT_BYTES)
-        fun append(bytes: ByteArray, count: Int) = transcript.append(bytes, count)
-        fun snapshot(): ByteArray = transcript.snapshot()
-    }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val entries = ConcurrentHashMap<String, Entry>()
-    private val output = MutableSharedFlow<SessionEvent>(extraBufferCapacity = 128)
-    private val connection = MutableStateFlow(SessionConnectionState.CONNECTED)
-    override val events: SharedFlow<SessionEvent> = output.asSharedFlow()
-    override val connectionState: StateFlow<SessionConnectionState> = connection.asStateFlow()
+    private val host = PtySessionHost(TAG)
+    override val events: SharedFlow<SessionEvent> get() = host.events
+    override val connectionState: StateFlow<SessionConnectionState> get() = host.connectionState
     override val supportsOrderedResize = true
 
-    override fun memoryRoots() = entries.mapValues { (_, entry) ->
-        entry.memoryIdentity.takeIf { entry.descriptor.state == SessionStatus.RUNNING }
-    }
+    override fun memoryRoots() = host.memoryRoots()
 
     override suspend fun create(shell: String, cwd: String, env: Map<String, String>, rows: UShort, cols: UShort): Result<SessionDescriptor> = runCatching {
         val id = "native-${UUID.randomUUID()}"
@@ -85,110 +55,38 @@ class NativeSessionController(
             rows.toInt(), cols.toInt(), 0, 0,
         ) } catch (failure: Exception) { releaseHostCapabilities(id); throw failure }
         val descriptor = SessionDescriptor(id, "Native shell", command, workingDirectory, System.currentTimeMillis(), rows, cols, SessionStatus.RUNNING)
-        entries[id] = Entry(descriptor, process)
-        val reader = scope.launch {
-            pumpPtyOutput(
-                process.inputStream,
-                onOutput = { bytes ->
-                    entries[id]?.let { entry ->
-                        entry.outputMutex.withLock {
-                            val resolved = transport.accept(bytes)
-                            entry.inputMutex.withLock {
-                                resolved.replies.forEach { process.outputStream.write(it) }
-                            }
-                            resolved.bytes.forEach { frame ->
-                                entry.append(frame, frame.size)
-                                output.emit(SessionEvent.Output(id, frame))
-                            }
-                        }
-                    }
-                },
-                onReadFailure = { error ->
-                    if (entries.containsKey(id)) Log.w(TAG, "PTY output failed for $id", error)
-                },
-            )
-            entries[id]?.let { entry ->
-                entry.outputMutex.withLock {
-                    transport.finish().bytes.forEach { frame ->
-                        entry.append(frame, frame.size)
-                        output.emit(SessionEvent.Output(id, frame))
-                    }
-                }
-            }
-        }
-        scope.launch {
-            val code = process.waitFor()
-            reader.join()
-            releaseHostCapabilities(id)
-            entries[id]?.descriptor = entries[id]?.descriptor?.copy(state = SessionStatus.EXITED, exitCode = code) ?: return@launch
-            output.emit(SessionEvent.Exited(id, code))
-        }
+        host.start(descriptor, process, transport) { releaseHostCapabilities(id) }
         descriptor
     }
 
-    override suspend fun list(): Result<List<SessionDescriptor>> = Result.success(entries.values.map { it.descriptor })
-    override suspend fun attach(sessionId: String): Result<SessionDescriptor> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.outputMutex.withLock {
-            val snapshot = entry.snapshot()
-            output.emit(SessionEvent.Output(sessionId, byteArrayOf(), replay = true))
-            for (offset in snapshot.indices step REPLAY_FRAME_BYTES) {
-                output.emit(SessionEvent.Output(sessionId,
-                    snapshot.copyOfRange(offset, minOf(offset + REPLAY_FRAME_BYTES, snapshot.size)), replay = true))
-            }
-            output.emit(SessionEvent.Output(sessionId, byteArrayOf(), replay = true))
-            entry.descriptor
-        }
-    }
-    override suspend fun detach(sessionId: String): Result<Unit> = if (entries.containsKey(sessionId)) Result.success(Unit) else Result.failure(NoSuchElementException("Session not found"))
-    override suspend fun resize(sessionId: String, rows: UShort, cols: UShort): Result<SessionDescriptor> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.process.resize(rows.toInt(), cols.toInt(), 0, 0)
-        val resized = entry.descriptor.copy(rows = rows, cols = cols)
-        entry.descriptor = resized
-        resized
-    }
-    override suspend fun resizeOrdered(sessionId: String, rows: UShort, cols: UShort, barrier: Any): Result<SessionDescriptor> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.outputMutex.withLock {
-            entry.process.resize(rows.toInt(), cols.toInt(), 0, 0)
-            val resized = entry.descriptor.copy(rows = rows, cols = cols)
-            entry.descriptor = resized
-            output.emit(SessionEvent.Resized(sessionId, rows, cols, barrier))
-            resized
-        }
-    }
-    override suspend fun write(sessionId: String, bytes: ByteArray): Result<Int> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.inputMutex.withLock {
-            entry.process.outputStream.write(bytes)
-            entry.process.outputStream.flush()
-            bytes.size
-        }
-    }
+    override suspend fun list(): Result<List<SessionDescriptor>> = Result.success(host.list())
+    override suspend fun attach(sessionId: String): Result<SessionDescriptor> = runCatching { host.attach(sessionId) }
+    override suspend fun detach(sessionId: String): Result<Unit> = host.detach(sessionId)
+    override suspend fun resize(sessionId: String, rows: UShort, cols: UShort): Result<SessionDescriptor> =
+        runCatching { host.resize(sessionId, rows, cols) }
+    override suspend fun resizeOrdered(sessionId: String, rows: UShort, cols: UShort, barrier: Any): Result<SessionDescriptor> =
+        runCatching { host.resizeOrdered(sessionId, rows, cols, barrier) }
+    override suspend fun write(sessionId: String, bytes: ByteArray): Result<Int> = runCatching { host.write(sessionId, bytes) }
     override suspend fun terminate(sessionId: String, signal: Int): Result<Unit> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
+        val entry = host.entry(sessionId)
         entry.process.terminate(signal)
-        releaseHostCapabilities(sessionId)
-        entries.remove(sessionId, entry)
+        // Host capabilities end with the explicit close, not when the process is finally reaped.
+        entry.release()
+        host.remove(sessionId, entry)
         entry.process.close()
     }
     override fun close() {
-        entries.forEach { (id, entry) ->
+        host.detachAll().forEach { entry ->
             entry.process.terminate(SIGKILL)
-            releaseHostCapabilities(id)
+            entry.release()
             entry.process.close()
         }
-        entries.clear()
-        connection.value = SessionConnectionState.DISCONNECTED
-        scope.cancel()
+        host.shutdown()
     }
 
     private companion object {
         const val TAG = "NativeSessionController"
         const val SIGKILL = 9
-        const val MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024
-        const val REPLAY_FRAME_BYTES = 32 * 1024
     }
 }
 

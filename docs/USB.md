@@ -72,6 +72,13 @@ Rootless terminal-usb → authenticated local socket → UsbBroker
   → raw/HID interface transport / pinned USB serial driver → UsbManager → USB device
 ```
 
+Only the generated `usb/terminal-usb.pyz` asset is packaged; the Python sources in
+`android-runtime/src/main/assets/usb` build it (and serve `tests/usb`) but are excluded
+from the APK. Each service start copies it to one fixed app-private file,
+`terminal-usb-client.pyz`, by staging and atomic rename, and sweeps per-start
+`terminal-usb-*.py` files left by older builds; `:vmhost` death therefore no longer
+leaks a copy. Rootless binds that file read-only at `/usr/local/bin/terminal-usb`.
+
 The alternative of passing USB descriptors directly into Rootless was rejected
 because it bypasses the host capability boundary. Kernel USB drivers and FUSE
 mounts are unavailable in PRoot. Raw/CDC need no native ELF. The iPhone path adds

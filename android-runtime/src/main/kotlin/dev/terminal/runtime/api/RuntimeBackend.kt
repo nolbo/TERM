@@ -11,8 +11,6 @@ import kotlinx.coroutines.flow.Flow
 interface RuntimeBackend {
     suspend fun prepare(config: RuntimeConfig): Result<Unit>
     suspend fun start(): Result<Unit>
-    suspend fun suspendRuntime(): Result<Unit>
-    suspend fun resumeRuntime(): Result<Unit>
     suspend fun stop(mode: StopMode): Result<Unit>
 
     fun observeState(): Flow<RuntimeState>
@@ -25,16 +23,9 @@ interface RuntimeBackend {
     suspend fun connectGuestPortAgent(): Result<GuestConnection> = Result.failure(
         UnsupportedOperationException("Guest port agent is unavailable"),
     )
-    suspend fun openGuestPortForward(port: Int): Result<GuestByteStream> = Result.failure(
-        UnsupportedOperationException("Guest port forwarding is unavailable"),
-    )
     /** Address-aware TCP proxy. Available only after the port agent advertises proxy v1. */
     suspend fun openGuestTcpForward(address: String, port: Int): Result<GuestByteStream> = Result.failure(
         UnsupportedOperationException("Guest TCP proxy is unavailable"),
-    )
-    /** Explicit copy endpoint in the selected VM; it never exports a host directory. */
-    suspend fun openGuestFileTransfer(): Result<GuestByteStream> = Result.failure(
-        UnsupportedOperationException("Guest file transfer is unavailable"),
     )
 }
 
@@ -70,9 +61,6 @@ sealed interface RuntimeState {
     data object Preparing : RuntimeState { override val wireName = "PREPARING" }
     data object Booting : RuntimeState { override val wireName = "BOOTING" }
     data object Ready : RuntimeState { override val wireName = "READY" }
-    data object Active : RuntimeState { override val wireName = "ACTIVE" }
-    data object Idle : RuntimeState { override val wireName = "IDLE" }
-    data object Suspended : RuntimeState { override val wireName = "SUSPENDED" }
     data object Stopping : RuntimeState { override val wireName = "STOPPING" }
     data class Failed(val reason: String) : RuntimeState { override val wireName = "FAILED" }
 }

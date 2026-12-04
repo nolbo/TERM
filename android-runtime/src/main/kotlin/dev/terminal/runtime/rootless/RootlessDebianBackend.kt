@@ -56,7 +56,7 @@ class RootlessDebianBackend(
         checkCancellation = installation::ensureActive,
         // prepare() resolves the engine before installIfNeeded(); a ue2 Environment never uses PRoot.
         ue2Engine = if (engineKind == RootlessEngine.UE2) {
-            { engine as? RootlessEngine.Ue2 ?: error(RootlessEngine.UE2_NOT_INCLUDED) }
+            { engine as? RootlessEngine.Ue2 ?: error(RootlessEngine.UE2_UNAVAILABLE) }
         } else null)
     private val dns = RootlessDnsStore(appContext)
     private val prepareMutex = Mutex()
@@ -66,7 +66,6 @@ class RootlessDebianBackend(
     /** Resolves this Environment's engine from the APK. A ue2 Environment never falls back to PRoot. */
     private fun resolveEngine(): Result<RootlessEngine> = runCatching {
         if (engineKind == RootlessEngine.UE2) {
-            check(dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2) { RootlessEngine.UE2_NOT_INCLUDED }
             RootlessEngine.Ue2(executableLoader.resolvePackagedExecutable(RootlessEngine.UE2_EXECUTABLE).getOrElse {
                 throw IllegalStateException("APK의 Userspace 엔진 v2(libue2.so)를 실행할 수 없습니다: ${it.message}", it)
             })
@@ -84,7 +83,7 @@ class RootlessDebianBackend(
         try {
             installation.run {
                 check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) {
-                    "중단된 가속 형식 이전이 있습니다. 설정에서 중단된 이전 복구를 실행하세요"
+                    RootlessNativeMigration.PENDING_MESSAGE
                 }
                 if (progressTracker.latest?.update?.phase != RootlessPhase.WAITING) progressTracker.reset()
                 state.value = RuntimeState.Preparing
@@ -126,15 +125,17 @@ class RootlessDebianBackend(
         }
     }
 
-    // Kept for IPC compatibility: the button now only recovers an interrupted
-    // old conversion. Acceleration no longer requires changing storage format.
-    fun canMigrateToNative(): Boolean = dev.terminal.runtime.BuildConfig.ROOTLESS_ACCELERATION &&
-        RootlessNativeMigration.pending(layout.root.parentFile.toPath()) &&
+    /** Whether this distribution owns an interrupted old native-hardlink conversion journal. */
+    fun hasInterruptedMigration(): Boolean = RootlessNativeMigration.pending(layout.root.parentFile.toPath()) &&
         RootlessNativeMigration.pendingOwner(layout.root.parentFile.toPath()) == distribution
 
-    suspend fun migrateToNative(): Result<Unit> = prepareMutex.withLock {
+    /**
+     * Completes or rolls back an interrupted old conversion with the journal's own recovery
+     * (STAGING/PUBLISHING restore the originals, COMMITTED finishes cleanup). No new conversion
+     * is started. The service calls this automatically while every runtime is idle.
+     */
+    suspend fun recoverInterruptedMigration(): Result<Unit> = prepareMutex.withLock {
         runCatching {
-            check(dev.terminal.runtime.BuildConfig.ROOTLESS_ACCELERATION) { "가속 기능이 포함된 앱 버전이 필요합니다" }
             check(controller?.list()?.getOrThrow().orEmpty().isEmpty()) { "이 배포판의 세션을 먼저 종료하세요" }
             state.value = RuntimeState.Preparing
             progressTracker.reset()
@@ -181,8 +182,6 @@ class RootlessDebianBackend(
         state.value = RuntimeState.Ready
     }.onFailure { state.value = RuntimeState.Failed(it.message ?: "${distribution.displayName} startup failed") }
 
-    override suspend fun suspendRuntime(): Result<Unit> = Result.failure(UnsupportedOperationException("PRoot cannot suspend a userspace"))
-    override suspend fun resumeRuntime(): Result<Unit> = Result.success(Unit)
     override suspend fun stop(mode: StopMode): Result<Unit> = runCatching {
         controller?.close()
         controller = null
@@ -254,7 +253,7 @@ class RootlessDebianBackend(
                 onFailure = { RootlessStatus.SetupRequired(it.message ?: "${distribution.displayName} rootfs가 필요합니다") },
             )
         },
-        onFailure = { RootlessStatus.SetupRequired(it.message ?: RootlessEngine.UE2_NOT_INCLUDED) },
+        onFailure = { RootlessStatus.SetupRequired(it.message ?: RootlessEngine.UE2_UNAVAILABLE) },
     )
 }
 

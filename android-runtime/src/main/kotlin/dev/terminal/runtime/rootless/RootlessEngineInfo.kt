@@ -44,7 +44,7 @@ data class RootlessEngineInfo(
             android.os.Build.SUPPORTED_ABIS.toList(), ApkNativeExecutableLoader(context),
             File(context.applicationInfo.nativeLibraryDir, "libproot-faststat.so"),
             dev.terminal.runtime.BuildConfig.ROOTLESS_ACCELERATION,
-            engineV2Included = dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2,
+            engineV2Included = true, // Every build packages ue2.
             engineV2Sha256 = dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2_SHA256,
         )
 

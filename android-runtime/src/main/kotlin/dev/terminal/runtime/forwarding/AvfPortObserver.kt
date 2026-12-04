@@ -30,7 +30,7 @@ class AvfPortObserver(
     private val stateJob = scope.launch {
         backend.observeState().collect { state ->
             synchronized(this@AvfPortObserver) {
-                ready = state is RuntimeState.Ready || state is RuntimeState.Active || state is RuntimeState.Idle
+                ready = state is RuntimeState.Ready
                 if (ready) reconcile() else disconnect(state is RuntimeState.Stopped || state is RuntimeState.Stopping)
             }
         }

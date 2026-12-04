@@ -2,33 +2,21 @@ package dev.terminal.runtime.rootless
 
 import android.util.Log
 import dev.terminal.emulator.PtyProcess
-import dev.terminal.emulator.TerminalReplayBuffer
 import dev.terminal.emulator.KittyGraphicsTransport
 import dev.terminal.runtime.session.GraphicsMediaResolver
+import dev.terminal.runtime.session.PtySessionHost
 import dev.terminal.protocol.SessionConnectionState
 import dev.terminal.protocol.SessionController
 import dev.terminal.protocol.SessionDescriptor
 import dev.terminal.protocol.SessionEvent
 import dev.terminal.protocol.SessionStatus
-import dev.terminal.runtime.session.pumpPtyOutput
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** PTY owner for Rootless sessions. Detach never closes the PTY or the engine process. */
 class RootlessSessionController(
@@ -52,20 +40,7 @@ class RootlessSessionController(
         }
     }
 
-    private class Entry(@Volatile var descriptor: SessionDescriptor, val process: PtyProcess,
-        val shares: List<dev.terminal.runtime.storage.ScopedDirectory> = emptyList()) {
-        /** Released once the root process has been reaped. */
-        val exited = java.util.concurrent.CountDownLatch(1)
-        val memoryIdentity = dev.terminal.runtime.session.awaitProcessMemoryIdentity(process.processId)
-        val outputMutex = Mutex()
-        val inputMutex = Mutex()
-        private val transcript = TerminalReplayBuffer(MAX_TRANSCRIPT_BYTES)
-        fun append(bytes: ByteArray, count: Int) = transcript.append(bytes, count)
-        fun snapshot(): ByteArray = transcript.snapshot()
-    }
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val entries = ConcurrentHashMap<String, Entry>()
+    private val host = PtySessionHost(TAG)
     private var nssCache: RootlessNssCache? = null
     private var cacheClosed = false
     @Synchronized private fun cache(): RootlessNssCache? {
@@ -80,14 +55,10 @@ class RootlessSessionController(
         }
         return nssCache
     }
-    private val mutableEvents = MutableSharedFlow<SessionEvent>(extraBufferCapacity = 128)
-    private val mutableConnection = MutableStateFlow(SessionConnectionState.CONNECTED)
-    override val events: SharedFlow<SessionEvent> = mutableEvents.asSharedFlow()
-    override val connectionState: StateFlow<SessionConnectionState> = mutableConnection.asStateFlow()
+    override val events: SharedFlow<SessionEvent> get() = host.events
+    override val connectionState: StateFlow<SessionConnectionState> get() = host.connectionState
 
-    override fun memoryRoots() = entries.mapValues { (_, entry) ->
-        entry.memoryIdentity.takeIf { entry.descriptor.state == SessionStatus.RUNNING }
-    }
+    override fun memoryRoots() = host.memoryRoots()
 
     override suspend fun create(shell: String, cwd: String, env: Map<String, String>, rows: UShort, cols: UShort): Result<SessionDescriptor> = runCatching {
         layout.validateInstalledRootfs().getOrThrow()
@@ -126,7 +97,7 @@ class RootlessSessionController(
             accelerationLibrary = rootlessAccelerationLibrary(engine),
             nssBindings = cache?.bindings.orEmpty(), resolverFile = resolver, shares = shares)
         } catch (error: Exception) { pinnedShares.forEach { it.close() }; usbBroker?.unregister(id); throw error }
-        val (entry, descriptor) = try { synchronized(this) {
+        val descriptor = try { synchronized(this) {
             check(!cacheClosed) { "Rootless controller closed" }
             val process = PtyProcess.start(
             launch.command,
@@ -139,95 +110,26 @@ class RootlessSessionController(
             0,
             )
             val descriptor = SessionDescriptor(id, layout.distribution.displayName, launch.guestShell, launch.guestCwd, System.currentTimeMillis(), rows, cols, SessionStatus.RUNNING)
-            val entry = Entry(descriptor, process, pinnedShares)
-            entries[id] = entry
-            entry to descriptor
-        } } catch (error: Exception) { pinnedShares.forEach { it.close() }; usbBroker?.unregister(id); throw error }
-        val process = entry.process
-        val reader = scope.launch {
-            pumpPtyOutput(
-                process.inputStream,
-                onOutput = { bytes ->
-                    entries[id]?.let { entry ->
-                        entry.outputMutex.withLock {
-                            val resolved = transport.accept(bytes)
-                            entry.inputMutex.withLock {
-                                resolved.replies.forEach { process.outputStream.write(it) }
-                            }
-                            resolved.bytes.forEach { frame ->
-                                entry.append(frame, frame.size)
-                                mutableEvents.emit(SessionEvent.Output(id, frame))
-                            }
-                        }
-                    }
-                },
-                onReadFailure = { error ->
-                    if (entries.containsKey(id)) Log.w(TAG, "PTY output failed for $id", error)
-                },
-            )
-            entries[id]?.let { entry ->
-                entry.outputMutex.withLock {
-                    transport.finish().bytes.forEach { frame ->
-                        entry.append(frame, frame.size)
-                        mutableEvents.emit(SessionEvent.Output(id, frame))
-                    }
-                }
+            host.start(descriptor, process, transport) {
+                pinnedShares.forEach { it.close() }
+                usbBroker?.unregister(id)
             }
-        }
-        scope.launch {
-            val code = process.waitFor()
-            entry.exited.countDown()
-            reader.join()
-            pinnedShares.forEach { it.close() }
-            usbBroker?.unregister(id)
-            entries[id]?.let { it.descriptor = it.descriptor.copy(state = SessionStatus.EXITED, exitCode = code) }
-            mutableEvents.emit(SessionEvent.Exited(id, code))
-        }
+            descriptor
+        } } catch (error: Exception) { pinnedShares.forEach { it.close() }; usbBroker?.unregister(id); throw error }
         descriptor
     }
 
-    override suspend fun list(): Result<List<SessionDescriptor>> = Result.success(entries.values.map { it.descriptor })
-    override suspend fun attach(sessionId: String): Result<SessionDescriptor> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.outputMutex.withLock {
-            val snapshot = entry.snapshot()
-            mutableEvents.emit(SessionEvent.Output(sessionId, byteArrayOf(), replay = true))
-            // Keep Binder payloads small and serialize replay before subsequent live bytes.
-            for (offset in snapshot.indices step REPLAY_FRAME_BYTES) {
-                mutableEvents.emit(SessionEvent.Output(sessionId,
-                    snapshot.copyOfRange(offset, minOf(offset + REPLAY_FRAME_BYTES, snapshot.size)), replay = true))
-            }
-            mutableEvents.emit(SessionEvent.Output(sessionId, byteArrayOf(), replay = true))
-            entry.descriptor
-        }
-    }
-    override suspend fun detach(sessionId: String): Result<Unit> = if (entries.containsKey(sessionId)) Result.success(Unit) else Result.failure(NoSuchElementException("Session not found"))
-    override suspend fun resize(sessionId: String, rows: UShort, cols: UShort): Result<SessionDescriptor> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.process.resize(rows.toInt(), cols.toInt(), 0, 0)
-        entry.descriptor.copy(rows = rows, cols = cols).also { entry.descriptor = it }
-    }
+    override suspend fun list(): Result<List<SessionDescriptor>> = Result.success(host.list())
+    override suspend fun attach(sessionId: String): Result<SessionDescriptor> = runCatching { host.attach(sessionId) }
+    override suspend fun detach(sessionId: String): Result<Unit> = host.detach(sessionId)
+    override suspend fun resize(sessionId: String, rows: UShort, cols: UShort): Result<SessionDescriptor> =
+        runCatching { host.resize(sessionId, rows, cols) }
     override val supportsOrderedResize = true
-    override suspend fun resizeOrdered(sessionId: String, rows: UShort, cols: UShort, barrier: Any): Result<SessionDescriptor> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.outputMutex.withLock {
-            entry.process.resize(rows.toInt(), cols.toInt(), 0, 0)
-            val resized = entry.descriptor.copy(rows = rows, cols = cols)
-            entry.descriptor = resized
-            mutableEvents.emit(SessionEvent.Resized(sessionId, rows, cols, barrier))
-            resized
-        }
-    }
-    override suspend fun write(sessionId: String, bytes: ByteArray): Result<Int> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
-        entry.inputMutex.withLock {
-            entry.process.outputStream.write(bytes)
-            entry.process.outputStream.flush()
-            bytes.size
-        }
-    }
+    override suspend fun resizeOrdered(sessionId: String, rows: UShort, cols: UShort, barrier: Any): Result<SessionDescriptor> =
+        runCatching { host.resizeOrdered(sessionId, rows, cols, barrier) }
+    override suspend fun write(sessionId: String, bytes: ByteArray): Result<Int> = runCatching { host.write(sessionId, bytes) }
     override suspend fun terminate(sessionId: String, signal: Int): Result<Unit> = runCatching {
-        val entry = entries[sessionId] ?: error("Session not found")
+        val entry = host.entry(sessionId)
         if (engine is RootlessEngine.Ue2 && signal == SIGKILL) {
             // The root pid is ue2's --supervise process. SIGKILL would end only its main child
             // and leave adopted daemons behind; SIGTERM is forwarded to the whole session first.
@@ -239,26 +141,38 @@ class RootlessSessionController(
             }
             if (!ended) killUe2Session(entry.process)
         } else entry.process.terminate(signal)
+        // USB access ends with the explicit close; shared folders are released once it is reaped.
         usbBroker?.unregister(sessionId)
-        entries.remove(sessionId, entry)
+        host.remove(sessionId, entry)
         entry.process.close()
     }
+
+    /**
+     * Never blocks its caller (the service may close from the main thread). ue2 sessions get the
+     * same SIGHUP/SIGTERM grace as terminate(); the bounded wait and final kill run on a
+     * teardown thread. Everything else is released immediately.
+     */
     @Synchronized override fun close() {
-        if (engine is RootlessEngine.Ue2) {
-            // Same policy as terminate(): let every supervisor forward SIGHUP and SIGTERM, then force.
-            entries.values.forEach { it.process.terminate(SIGHUP); it.process.terminate(SIGTERM) }
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UE2_TERMINATE_GRACE_MS)
-            entries.values.forEach { it.exited.await(maxOf(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS) }
-        }
-        entries.values.forEach {
-            usbBroker?.unregister(it.descriptor.id)
-            if (engine is RootlessEngine.Ue2) killUe2Session(it.process) else it.process.terminate(SIGKILL)
-            it.process.close(); it.shares.forEach { share -> share.close() }
-        }
-        entries.clear(); mutableConnection.value = SessionConnectionState.DISCONNECTED; scope.cancel()
+        if (cacheClosed) return
         cacheClosed = true
-        nssCache?.close()
-        nssCache = null
+        val closing = host.detachAll()
+        closing.forEach { usbBroker?.unregister(it.descriptor.id) }
+        val cache = nssCache.also { nssCache = null }
+        val finish = {
+            closing.forEach {
+                if (engine is RootlessEngine.Ue2) killUe2Session(it.process) else it.process.terminate(SIGKILL)
+                it.process.close(); it.release()
+            }
+            host.shutdown()
+            cache?.close()
+        }
+        if (engine !is RootlessEngine.Ue2 || closing.isEmpty()) { finish(); return }
+        closing.forEach { it.process.terminate(SIGHUP); it.process.terminate(SIGTERM) }
+        Thread({
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UE2_TERMINATE_GRACE_MS)
+            closing.forEach { runCatching { it.exited.await(maxOf(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS) } }
+            finish()
+        }, "ue2-session-teardown").apply { isDaemon = true }.start()
     }
 
     /**
@@ -279,8 +193,6 @@ class RootlessSessionController(
         const val SIGHUP = 1
         /** Grace for ue2's supervisor to end the session after SIGTERM, as for setup commands. */
         const val UE2_TERMINATE_GRACE_MS = 2_000L
-        const val MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024
-        const val REPLAY_FRAME_BYTES = 32 * 1024
     }
 }
 
@@ -323,7 +235,7 @@ internal fun buildRootlessLaunchSpec(
     debugBuild: Boolean = dev.terminal.runtime.BuildConfig.DEBUG,
 ): RootlessLaunchSpec {
     check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) {
-        "중단된 가속 형식 이전이 있습니다. 설정에서 해당 배포판의 이전을 다시 실행해 복구하세요"
+        RootlessNativeMigration.PENDING_MESSAGE
     }
     val format = RootlessStorageFormat.resolveForLaunch(layout.rootfs.toPath())
     val argv = dev.terminal.runtime.session.SessionCommand.decode(env)

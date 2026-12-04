@@ -254,8 +254,6 @@ class AospAvfPlatformDriver(
     override suspend fun connectImageInitializer(): Result<GuestConnection> = connectGuestPort(40_503)
     override suspend fun connectGuestPortAgent(): Result<GuestConnection> = connectGuestPort(DROID_PORT_AGENT_PORT)
 
-    override suspend fun openGuestFileTransfer(): Result<GuestByteStream> = openGuestStream(40_505)
-
     override suspend fun openGuestTcpForward(address: String, port: Int): Result<GuestByteStream> {
         require(port in 1..65_535 && dev.terminal.protocol.PortPayloadCodec.validAddress(address))
         return connectionResult {
@@ -281,15 +279,6 @@ class AospAvfPlatformDriver(
                 } catch (failure: Throwable) { stream.close(); throw failure }
             }
         }
-    }
-
-    override suspend fun openGuestPortForward(port: Int): Result<GuestByteStream> {
-        require(port in 1024..65_535) { "Invalid guest forwarded port" }
-        return openGuestStream(port.toLong())
-    }
-
-    private suspend fun openGuestStream(port: Long): Result<GuestByteStream> = connectionResult {
-        withActiveMachine { vm -> ParcelFileDescriptorByteStream(connectVsock(vm, port)) }
     }
 
     private suspend fun connectGuestPort(port: Long): Result<GuestConnection> = connectionResult {

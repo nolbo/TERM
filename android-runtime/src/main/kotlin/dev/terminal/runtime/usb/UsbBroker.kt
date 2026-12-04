@@ -38,7 +38,7 @@ class UsbBroker(private val context: Context, bootstrapWorkChanged: (Int) -> Uni
                         val buffer = ByteArray(32768)
                         while (true) { val size = input.read(buffer); if (size < 0) break; hash.update(buffer, 0, size) }
                     }
-                    hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                    Hex.encode(hash.digest())
                 }.getOrDefault("unavailable")
                 result.put(name, digest)
             }
@@ -76,11 +76,8 @@ class UsbBroker(private val context: Context, bootstrapWorkChanged: (Int) -> Uni
         java.util.concurrent.ArrayBlockingQueue(UsbPolicy.MAX_CLIENTS),
         java.util.concurrent.ThreadPoolExecutor.DiscardPolicy())
     // Only this bundled script is bound into Rootless; no host directory or raw descriptor.
-    val clientFile: File = File.createTempFile("terminal-usb-", ".py", context.filesDir).apply {
-        context.assets.open("usb/terminal-usb.pyz").use { input -> outputStream().use(input::copyTo) }
-        setReadable(true, true)
-        setExecutable(true, true)
-    }
+    // One fixed name, atomically replaced at each start: :vmhost often dies without close().
+    val clientFile: File = installClientFile(context)
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             // A detach invalidates the old generation even if the same USB address is reused.
@@ -397,7 +394,7 @@ class UsbBroker(private val context: Context, bootstrapWorkChanged: (Int) -> Uni
                             check(configured) { "SERIAL_CONFIGURE_REQUIRED" }
                             val bytes = ByteArray(request.getInt("length"))
                             val count = stream.read(bytes, request.getInt("timeout"))
-                            JSONObject().put("count", count).put("data", bytes.take(count).joinToString("") { "%02x".format(it.toInt() and 255) })
+                            JSONObject().put("count", count).put("data", Hex.encode(bytes, count))
                         }
                         "write" -> {
                             check(configured) { "SERIAL_CONFIGURE_REQUIRED" }
@@ -562,7 +559,7 @@ class UsbBroker(private val context: Context, bootstrapWorkChanged: (Int) -> Uni
                     val count = if (op == "control") opened.control(request.int("type"), request.int("request"), request.int("value"), request.int("index"), bytes, timeout)
                         else opened.transfer(if (op in setOf("read", "write")) opened.serialEndpoint(input) else request.int("endpoint"), bytes, timeout)
                     check(count in 0..bytes.size) { "INVALID_USB_COUNT" }
-                    JSONObject().put("count", count).also { if (input) it.put("data", bytes.take(count).joinToString("") { b -> "%02x".format(b.toInt() and 255) }) }
+                    JSONObject().put("count", count).also { if (input) it.put("data", Hex.encode(bytes, count)) }
                 }
             } }
             if (op == "close") {
@@ -685,10 +682,37 @@ class UsbBroker(private val context: Context, bootstrapWorkChanged: (Int) -> Uni
         workers.shutdownNow()
         deadlines.shutdownNow()
         providerCancellation.shutdown()
-        clientFile.delete()
+        // The fixed client file stays: a later broker replaces it atomically, and deleting it
+        // here could remove the file a replacement broker in this process already installed.
     }
 
-    companion object { @Volatile internal var active: UsbBroker? = null }
+    companion object {
+        @Volatile internal var active: UsbBroker? = null
+        internal const val CLIENT_FILE = "terminal-usb-client.pyz"
+
+        /** Stages next to the destination, then renames over it; also sweeps files left by older builds. */
+        internal fun installClientFile(context: Context): File = installClientFile(context.filesDir) { output ->
+            context.assets.open("usb/terminal-usb.pyz").use { input -> input.copyTo(output) }
+        }
+
+        internal fun installClientFile(directory: File, write: (java.io.OutputStream) -> Unit): File {
+            // Earlier builds created a random terminal-usb-*.py per start and deleted it only in close().
+            // A staged file is swept only when stale, never while another process may be writing it.
+            val staleBefore = System.currentTimeMillis() - 60_000
+            directory.listFiles { file -> file.isFile && (file.name.startsWith("terminal-usb-") && file.name.endsWith(".py") ||
+                file.name.startsWith(".$CLIENT_FILE.") && file.name.endsWith(".tmp") && file.lastModified() < staleBefore) }
+                ?.forEach { it.delete() }
+            val target = File(directory, CLIENT_FILE)
+            val staged = File.createTempFile(".$CLIENT_FILE.", ".tmp", directory)
+            try {
+                java.io.FileOutputStream(staged).use { output -> write(output); output.fd.sync() }
+                check(staged.setReadable(true, true) && staged.setExecutable(true, true)) { "Cannot prepare the USB client" }
+                java.nio.file.Files.move(staged.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally { staged.delete() }
+            return target
+        }
+    }
 
     private fun tooling(request: JSONObject, socket: LocalSocket): JSONObject {
         val action = request.getString("action")

@@ -145,7 +145,7 @@ internal class DocumentSession(private val context: Context, private val trees: 
                     val count = input.read(bytes, 0, minOf(bytes.size.toLong(), size - offset).toInt())
                     check(count > 0) { "FILE_CHANGED_OR_READ_FAILED" }
                     emit(JSONObject().put("event", "data").put("offset", offset)
-                        .put("data", bytes.take(count).joinToString("") { "%02x".format(it.toInt() and 255) }))
+                        .put("data", Hex.encode(bytes, count)))
                     offset += count
                 }
                 check(input.read() == -1) { "FILE_CHANGED_DURING_READ" }

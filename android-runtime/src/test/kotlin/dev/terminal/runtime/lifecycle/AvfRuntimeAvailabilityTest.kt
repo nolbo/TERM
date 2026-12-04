@@ -72,8 +72,6 @@ class AvfRuntimeAvailabilityTest {
         override suspend fun prepare(config: RuntimeConfig) = Result.success(Unit)
         override suspend fun start() = Result.success(Unit)
         override suspend fun stop(mode: StopMode) = Result.success(Unit)
-        override suspend fun suspendRuntime() = Result.success(Unit)
-        override suspend fun resumeRuntime() = Result.success(Unit)
         override suspend fun connectGuestAgent() = Result.failure<GuestConnection>(UnsupportedOperationException("native"))
     }
 }

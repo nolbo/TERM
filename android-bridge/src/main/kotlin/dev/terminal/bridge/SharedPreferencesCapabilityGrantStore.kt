@@ -22,6 +22,17 @@ class SharedPreferencesCapabilityGrantStore(context: Context) : CapabilityGrantS
         return true
     }
 
+    override fun endVmRun(vmInstanceId: String) = endVmRuns { key -> Capability.entries.any { key == key(vmInstanceId, it) } }
+
+    override fun endAllVmRuns() = endVmRuns { it.startsWith("grant.") }
+
+    private fun endVmRuns(selected: (String) -> Boolean) {
+        val ended = preferences.all.filter { (key, value) -> value == CapabilityGrant.ALLOW_WHILE_VM_RUNNING.name && selected(key) }.keys
+        if (ended.isEmpty()) return
+        // Synchronous: a restarted VM must not observe the previous run's grant.
+        preferences.edit().apply { ended.forEach { putString(it, CapabilityGrant.ASK.name) } }.commit()
+    }
+
     private fun key(vmInstanceId: String, capability: Capability): String = "grant.$vmInstanceId.${capability.wireName}"
 
     private companion object { const val FILE_NAME = "capability-grants" }

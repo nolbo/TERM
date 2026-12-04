@@ -6,12 +6,10 @@ import dev.terminal.runtime.ipc.IAvfImageInitializationCallback;
 import dev.terminal.runtime.ipc.ILocalServicesListener;
 
 interface IRuntimeService {
-    String getStorageJson();
     long measureStorage(String runtimeType, String storageId);
     String deleteStorage(String runtimeType, String storageId);
     String getRuntimeStatusJson();
     String getSessionsJson();
-    String getForwardedPortsJson();
     String getWakePolicy();
     String getCapabilityGrant(String environmentId, String capability);
     void createSessionFromSpec(String launchSpecJson, int rows, int cols);
@@ -42,10 +40,8 @@ interface IRuntimeService {
     void revokeUsbSession(String sessionId);
     String addUsbStorageTree(String uri, int flags);
     void removeUsbStorageTree(String id);
-    void migrateRootlessToNative(String runtimeType);
     void setSessionTaskNotifications(boolean enabled);
     String getSessionMemoryJson(String sessionId);
-    String renameStorage(String runtimeType, String storageId, String name);
     String measureStorageUsageJson(String runtimeType, String storageId);
     void createSessionFromSpecWithRequestId(String launchSpecJson, String requestId, int rows, int cols);
     String getEnvironmentsJson();
@@ -78,7 +74,6 @@ interface IRuntimeService {
     String saveSharedFolder(String folderJson);
     String deleteSharedFolder(String folderId);
     String startSharedFolderOperation(String requestId, String requestJson);
-    boolean cancelSharedFolderOperation(String requestId);
     String reorderWorkspaces(String workspaceIdsJson);
     String deleteEmptyTemporaryWorkspace(String workspaceId);
     String setEnvironmentInternalStorageAccess(String environmentId, boolean enabled);

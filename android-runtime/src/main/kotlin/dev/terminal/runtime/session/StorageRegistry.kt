@@ -34,15 +34,43 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
     private val sizes = ConcurrentHashMap<Key, Size>()
 
     // File locks exclude other processes; this monitor also excludes overlapping JVM locks.
+    // The parsed manifest is reused while the file's identity, size and mtime are unchanged. Every
+    // write replaces the file by rename (new inode), so another process's commit is always seen.
     fun <T> transaction(block: Transaction.() -> T): T = synchronized(locks.computeIfAbsent(lockFile.absolutePath) { Any() }) {
         files.mkdirs()
         RandomAccessFile(lockFile, "rw").use { file -> file.channel.lock().use {
-            val state = if (manifest.exists()) JSONObject(manifest.readText()) else JSONObject()
+            val path = manifest.absolutePath
+            val stamp = ManifestStamp.of(manifest)
+            val reused = manifestCache[path]?.takeIf { stamp != null && it.stamp == stamp }
+            val loadedText = reused?.text ?: if (stamp != null) manifest.readText() else null
+            val state = reused?.state ?: loadedText?.let(::JSONObject) ?: JSONObject()
                 .put("profiles", JSONObject(migrateProfiles())).put("storages", JSONArray()).put("deleted", JSONArray())
-            Transaction(state).block()
+            // Without a usable cache entry, a failed or partial transaction must not leak its
+            // unpersisted edits into the next one.
+            manifestCache.remove(path)
+            val transaction = Transaction(state)
+            val result = transaction.block()
+            // Keep the object only if it is exactly what the manifest now holds.
+            val committed = transaction.persistedText ?: loadedText
+            if (committed != null && state.toString() == committed) ManifestStamp.of(manifest)?.let {
+                manifestCache[path] = CachedManifest(it, committed, state)
+            }
+            result
         } }
     }
+    private data class ManifestStamp(val identity: Any?, val size: Long, val modified: java.nio.file.attribute.FileTime) {
+        companion object {
+            fun of(file: File): ManifestStamp? = runCatching {
+                Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                    .let { ManifestStamp(it.fileKey(), it.size(), it.lastModifiedTime()) }
+            }.getOrNull()
+        }
+    }
+    private class CachedManifest(val stamp: ManifestStamp, val text: String, val state: JSONObject)
     inner class Transaction internal constructor(internal val state: JSONObject) {
+        /** Text of this transaction's latest durable commit, if any. */
+        internal var persistedText: String? = null
+            private set
         // One snapshot per locked transaction; mutations update it before persisting.
         private val deletedKeys = decodeKeys(state.getJSONArray("deleted")).toMutableSet()
         init { migrateAvfHomeDirectory() }
@@ -269,8 +297,10 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
         }
         internal fun persist() {
             val temporary = File(files, "storage-registry.json.tmp")
-            java.io.FileOutputStream(temporary).use { out -> out.write(state.toString().toByteArray()); out.fd.sync() }
+            val text = state.toString()
+            java.io.FileOutputStream(temporary).use { out -> out.write(text.toByteArray()); out.fd.sync() }
             Files.move(temporary.toPath(), manifest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            persistedText = text
         }
     }
     fun root(key: Key): File = SessionStorage.root(files, key.runtime, key.storageId)
@@ -312,6 +342,8 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
             if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it
         }
         private val locks = ConcurrentHashMap<String, Any>()
+        /** Guarded by the per-manifest monitor in [locks]. */
+        private val manifestCache = ConcurrentHashMap<String, CachedManifest>()
         private fun decodeKeys(array: JSONArray) = List(array.length()) { index -> array.getJSONObject(index).let {
             Key(requireNotNull(SessionRuntime.fromWireName(it.getString("runtime"))), it.getString("storageId"))
         } }.toSet()

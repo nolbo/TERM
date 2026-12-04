@@ -12,15 +12,15 @@ import android.system.OsConstants
 object RootlessEnginePolicy {
     const val UE2_DEFAULT_PAGE_SIZE = 4096L
 
-    /** [RootlessEngine.UE2] or null (PRoot). A build without the ue2 payload always defaults to PRoot. */
-    fun defaultEngine(pageSize: Long, ue2Included: Boolean): String? =
-        if (ue2Included && pageSize == UE2_DEFAULT_PAGE_SIZE) RootlessEngine.UE2 else null
+    /** [RootlessEngine.UE2] or null (PRoot). Every build packages ue2; only the page size decides. */
+    fun defaultEngine(pageSize: Long): String? =
+        if (pageSize == UE2_DEFAULT_PAGE_SIZE) RootlessEngine.UE2 else null
 
     /** The running kernel's page size, or 0 when it cannot be read (JVM unit tests), which means PRoot. */
     fun devicePageSize(): Long = runCatching { Os.sysconf(OsConstants._SC_PAGESIZE) }.getOrDefault(0L)
 
     /** This device's default engine for new Userspace Linux Environments. */
     val deviceDefaultEngine: String? by lazy {
-        defaultEngine(devicePageSize(), dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2)
+        defaultEngine(devicePageSize())
     }
 }

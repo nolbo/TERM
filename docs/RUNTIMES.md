@@ -208,8 +208,8 @@ names ue2.
   `lib/arm64-v8a/libue2.so` (unstripped by AGP) and always checks its SHA-256 against the
   committed pin `android-runtime/rootless-engine-v2.sha256`. It also requires an ARM64
   little-endian position-independent ELF without `PT_INTERP` whose LOAD segments are
-  aligned to at least 16 KiB. `BuildConfig.ROOTLESS_ENGINE_V2` (true) and
-  `ROOTLESS_ENGINE_V2_SHA256` describe the result. There is no build-time default
+  aligned to at least 16 KiB. `ROOTLESS_ENGINE_V2_SHA256` describes the result; the runtime no longer reads
+  the always-true `BuildConfig.ROOTLESS_ENGINE_V2`. There is no build-time default
   engine: packaging ue2 never changes which engine a new Environment records. To replace
   the payload, run `python3 tools/rootless/prepare-engine-v2.py --output
   android-runtime/src/main/rootless/ue2` and write the new `sha256` from its

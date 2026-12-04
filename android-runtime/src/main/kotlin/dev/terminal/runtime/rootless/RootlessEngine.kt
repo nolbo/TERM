@@ -26,9 +26,9 @@ sealed interface RootlessEngine {
         /** APK executable name resolved through the NativeExecutableLoader allow-list. */
         internal const val UE2_EXECUTABLE = "ue2"
 
-        /** Builds without the payload cannot open an Environment created for ue2. */
-        internal const val UE2_NOT_INCLUDED =
-            "이 실행환경은 Userspace 엔진 v2(ue2)로 만들어졌습니다. ue2가 포함된 앱 빌드에서만 열 수 있습니다"
+        /** Fallback reason when this Environment's ue2 engine could not be resolved from the APK. */
+        internal const val UE2_UNAVAILABLE =
+            "이 실행환경의 Userspace 엔진 v2(ue2)를 준비하지 못했습니다. 실행환경을 다시 확인하세요"
 
         fun isKnown(engine: String?): Boolean = engine == null || engine == UE2
     }
