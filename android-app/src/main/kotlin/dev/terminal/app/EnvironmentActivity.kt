@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import dev.terminal.app.ui.PollBackoff
 import dev.terminal.app.ui.ProfileIcon
 import dev.terminal.app.ui.FloatingToolbarAction
 import dev.terminal.app.ui.SettingsPageScaffold
@@ -27,6 +26,7 @@ import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.settingsItemSurface
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
+import dev.terminal.runtime.ipc.IRuntimeChangeListener
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.session.StorageRegistry
 import dev.terminal.runtime.session.Environment
@@ -34,6 +34,7 @@ import dev.terminal.runtime.session.EnvironmentId
 import dev.terminal.runtime.session.EnvironmentRuntime
 import dev.terminal.runtime.session.EnvironmentDistribution
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -43,9 +44,6 @@ import org.json.JSONObject
 import java.util.Locale
 
 private val storageSizeUnit = Regex("(?<![\\p{L}])[kmgtpe]?b(?![\\p{L}])", RegexOption.IGNORE_CASE)
-
-/** Runtime states that change without user input and deserve fast refreshes. */
-private val ENVIRONMENT_TRANSITION_STATES = setOf("PREPARING", "BOOTING", "STOPPING")
 
 internal data class EnvironmentItem(val environment: Environment, val bytes: Long?,
     val profiles: List<Pair<String, String>>, val sessions: List<Pair<String, String>>,
@@ -102,8 +100,18 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
     private var runtime by mutableStateOf<IRuntimeService?>(null)
     private var imageInstallations by mutableStateOf(emptyList<dev.terminal.runtime.image.AvfImageInstallSnapshot>())
     private var installingImage by mutableStateOf<EnvironmentItem?>(null)
+    // Refresh requests: runtime change notifications (the first follows each registration in
+    // onStart), local operations and image-work transitions. Conflated and read by one consumer
+    // each, so at most one snapshot read is in flight and one more is pending per screen.
+    private val environmentRefreshes = Channel<Unit>(Channel.CONFLATED)
+    private val softwareRefreshes = Channel<Unit>(Channel.CONFLATED)
     @Suppress("unused") private val runtimeBinding = RuntimeServiceBinding(this,
-        onConnected = { runtime = it }, onDisconnected = { runtime = null })
+        onConnected = { runtime = it }, onDisconnected = { runtime = null },
+        changeTopics = IRuntimeChangeListener.TOPIC_ENVIRONMENTS or IRuntimeChangeListener.TOPIC_ENVIRONMENT_SOFTWARE,
+        onRuntimeChanged = { topics ->
+            if (topics and IRuntimeChangeListener.TOPIC_ENVIRONMENTS != 0) environmentRefreshes.trySend(Unit)
+            if (topics and IRuntimeChangeListener.TOPIC_ENVIRONMENT_SOFTWARE != 0) softwareRefreshes.trySend(Unit)
+        })
     private var storagePermissionGranted by mutableStateOf(false)
     override fun onResume() {
         super.onResume()
@@ -146,16 +154,18 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         var revision by remember { mutableIntStateOf(0) }
         val measurement = remember { Semaphore(1) }
         val scrollState = rememberLazyListState()
-        LaunchedEffect(runtime, revision) {
-            val service = runtime ?: return@LaunchedEffect
-            // No environment-change callback exists; slow down while the list is unchanged.
-            val backoff = PollBackoff(2_000, 8_000)
-            while (true) {
+        // AVF image work runs in WorkManager in this process; the runtime cannot report its transitions.
+        val imageInstallKey = imageInstallations.map { it.workId to it.state }
+        LaunchedEffect(revision, imageInstallKey) {
+            environmentRefreshes.trySend(Unit)
+            softwareRefreshes.trySend(Unit)
+        }
+        LaunchedEffect(Unit) {
+            for (request in environmentRefreshes) {
+                val service = runtime ?: continue
                 runStorageOperation { withContext(Dispatchers.IO) { EnvironmentItem.parse(service.environmentsJson) } }
-                    .onSuccess { rows ->
-                        entries = rows
-                    }.onFailure { entries = null; error = it.message }
-                delay(backoff.next(entries, busy = entries?.any { it.runtimeState in ENVIRONMENT_TRANSITION_STATES } == true))
+                    .onSuccess { rows -> entries = rows }
+                    .onFailure { entries = null; error = it.message }
             }
         }
         LaunchedEffect(installingImage) {
@@ -215,16 +225,19 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             cancellingInstallation = null
         }
         val detail = entries?.firstOrNull { it.key == selectedKey }
-        LaunchedEffect(runtime, detail?.id, revision) {
-            software = null
-            val service = runtime ?: return@LaunchedEffect
-            val row = detail?.takeUnless { it.environment.runtime == EnvironmentRuntime.NATIVE } ?: return@LaunchedEffect
-            val backoff = PollBackoff(1_000, 8_000)
-            while (true) {
+        val currentDetail by rememberUpdatedState(detail)
+        LaunchedEffect(detail?.id) {
+            // Keep the current status while refreshing the same Environment; never show another's.
+            if (software?.optString("environmentId") != detail?.id) software = null
+            softwareRefreshes.trySend(Unit)
+        }
+        LaunchedEffect(Unit) {
+            for (request in softwareRefreshes) {
+                val service = runtime ?: continue
+                val row = currentDetail?.takeUnless { it.environment.runtime == EnvironmentRuntime.NATIVE } ?: continue
                 runStorageOperation { withContext(Dispatchers.IO) { JSONObject(service.getEnvironmentSoftwareJson(row.id)) } }
-                    .onSuccess { software = it }.onFailure { software = null }
-                // Fast only while an installation or update is running.
-                delay(backoff.next(software?.toString(), busy = software?.optBoolean("busy") == true))
+                    .onSuccess { status -> if (currentDetail?.id == row.id) software = status }
+                    .onFailure { if (currentDetail?.id == row.id) software = null }
             }
         }
         val softwareBusy = software?.optBoolean("busy") == true

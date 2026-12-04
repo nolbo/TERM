@@ -4,6 +4,7 @@ import dev.terminal.runtime.ipc.IRuntimeStateListener;
 import dev.terminal.runtime.ipc.ITerminalStateListener;
 import dev.terminal.runtime.ipc.IAvfImageInitializationCallback;
 import dev.terminal.runtime.ipc.ILocalServicesListener;
+import dev.terminal.runtime.ipc.IRuntimeChangeListener;
 
 interface IRuntimeService {
     long measureStorage(String runtimeType, String storageId);
@@ -80,4 +81,6 @@ interface IRuntimeService {
     String getRuntimeAppMemoryJson();
     void updateAvfImage(String storageId, String requestId, long generation, String operation, IAvfImageInitializationCallback callback);
     void acknowledgeSessionTaskCompletion(long completionId);
+    void registerChangeListener(int topics, IRuntimeChangeListener listener);
+    void unregisterChangeListener(IRuntimeChangeListener listener);
 }

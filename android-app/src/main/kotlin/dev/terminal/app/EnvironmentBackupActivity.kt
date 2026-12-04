@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.*
 import dev.terminal.runtime.backup.*
+import dev.terminal.runtime.ipc.IRuntimeChangeListener
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.session.*
 import kotlinx.coroutines.*
@@ -38,8 +39,17 @@ import java.util.UUID
 /** SAF and presentation only. All archive IO, cancellation and activation belong to :vmhost. */
 class EnvironmentBackupActivity : TerminalActivity() {
     private var runtime by mutableStateOf<IRuntimeService?>(null)
+    // Refresh requests from runtime change notifications; the first follows each registration in
+    // onStart, which also re-checks the local workspace directory. Conflated, one consumer each.
+    private val environmentRefreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private val backupRefreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     @Suppress("unused") private val runtimeBinding = RuntimeServiceBinding(this,
-        onConnected = { runtime = it }, onDisconnected = { runtime = null })
+        onConnected = { runtime = it }, onDisconnected = { runtime = null },
+        changeTopics = IRuntimeChangeListener.TOPIC_ENVIRONMENTS or IRuntimeChangeListener.TOPIC_BACKUP_JOBS,
+        onRuntimeChanged = { topics ->
+            if (topics and IRuntimeChangeListener.TOPIC_ENVIRONMENTS != 0) environmentRefreshes.trySend(Unit)
+            if (topics and IRuntimeChangeListener.TOPIC_BACKUP_JOBS != 0) backupRefreshes.trySend(Unit)
+        })
     private var selectedUri by mutableStateOf<String?>(null)
     private var selectedName by mutableStateOf("")
     private var operationId by mutableStateOf<String?>(null)
@@ -85,37 +95,35 @@ class EnvironmentBackupActivity : TerminalActivity() {
             var importProfiles by rememberSaveable { mutableStateOf(false) }
             var trusted by rememberSaveable { mutableStateOf(false) }
             var restoredName by rememberSaveable { mutableStateOf("") }
-            // A submission restarts polling so a new job appears without the idle delay.
-            LaunchedEffect(runtime, submitting) {
-                val service = runtime ?: return@LaunchedEffect
-                // Fast while a backup or restore runs; otherwise back off while nothing changes.
-                val backoff = PollBackoff(750, 5_000)
-                while (isActive) {
-                    runStorageOperation { withContext(Dispatchers.IO) {
-                        if (environmentId != null) {
-                            val row = EnvironmentItem.parse(service.environmentsJson).firstOrNull { it.id == environmentId }
-                            val available = row?.let {
-                                val root = SessionStorage.root(filesDir.canonicalFile, it.environment.sessionRuntime, it.storageId).toPath()
-                                val shared = it.environment.runtime == EnvironmentRuntime.ROOTLESS && (it.storageId == "legacy" || it.migratedLegacy)
-                                Files.isDirectory(if (shared) filesDir.canonicalFile.toPath().resolve("workspace") else root.resolve("workspace"), NOFOLLOW_LINKS)
-                            } == true
-                            row to available
-                        } else null to false
-                    } }.onSuccess { (row, available) -> environment = row; workspaceAvailable = available }.onFailure { error = it.message }
-                    runStorageOperation { withContext(Dispatchers.IO) { JSONArray(service.environmentBackupsJson).let { array ->
-                        List(array.length()) { array.getJSONObject(it) }
-                    } } }.onSuccess { loaded ->
-                        records = loaded
-                        if (!adopted) {
-                            operationId = loaded.firstOrNull { it.getJSONObject("request").optString("environmentId") == environmentId.orEmpty() ||
-                                environmentId == null }?.getString("id")
-                            adopted = true
-                        }
-                    }.onFailure { error = it.message }
-                    delay(backoff.next(records.map { it.toString() } to environment,
-                        busy = submitting || records.any { it.optString("state") == "RUNNING" }))
-                }
-            }
+            LaunchedEffect(Unit) { for (request in environmentRefreshes) {
+                val service = runtime ?: continue
+                runStorageOperation { withContext(Dispatchers.IO) {
+                    if (environmentId != null) {
+                        val row = EnvironmentItem.parse(service.environmentsJson).firstOrNull { it.id == environmentId }
+                        val available = row?.let {
+                            val root = SessionStorage.root(filesDir.canonicalFile, it.environment.sessionRuntime, it.storageId).toPath()
+                            val shared = it.environment.runtime == EnvironmentRuntime.ROOTLESS && (it.storageId == "legacy" || it.migratedLegacy)
+                            Files.isDirectory(if (shared) filesDir.canonicalFile.toPath().resolve("workspace") else root.resolve("workspace"), NOFOLLOW_LINKS)
+                        } == true
+                        row to available
+                    } else null to false
+                } }.onSuccess { (row, available) -> environment = row; workspaceAvailable = available }.onFailure { error = it.message }
+            } }
+            // A submission also requests a read so its job appears without waiting for a notification.
+            LaunchedEffect(submitting) { backupRefreshes.trySend(Unit) }
+            LaunchedEffect(Unit) { for (request in backupRefreshes) {
+                val service = runtime ?: continue
+                runStorageOperation { withContext(Dispatchers.IO) { JSONArray(service.environmentBackupsJson).let { array ->
+                    List(array.length()) { array.getJSONObject(it) }
+                } } }.onSuccess { loaded ->
+                    records = loaded
+                    if (!adopted) {
+                        operationId = loaded.firstOrNull { it.getJSONObject("request").optString("environmentId") == environmentId.orEmpty() ||
+                            environmentId == null }?.getString("id")
+                        adopted = true
+                    }
+                }.onFailure { error = it.message }
+            } }
             val operation = records.firstOrNull { it.getString("id") == operationId }
             val running = submitting || records.any { it.optString("state") == "RUNNING" }
             val row = environment

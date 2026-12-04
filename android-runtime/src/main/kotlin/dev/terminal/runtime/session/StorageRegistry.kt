@@ -16,7 +16,9 @@ import org.json.JSONObject
  * The atomic manifest and process-shared lock serialize profile reference changes with deletion.
  * Call filesystem operations from an IO dispatcher, never from a composable.
  */
-class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String, String> = { emptyMap() }) {
+/** [onCommit] runs, still under the manifest lock, after a transaction durably changed the manifest; it must not block. */
+class StorageRegistry(files: File, private val onCommit: () -> Unit = {},
+    private val migrateProfiles: () -> Map<String, String> = { emptyMap() }) {
     private val files = files.canonicalFile
     data class Key(val runtime: SessionRuntime, val storageId: String) {
         init { SessionStorage.validate(storageId) }
@@ -49,12 +51,17 @@ class StorageRegistry(files: File, private val migrateProfiles: () -> Map<String
             // unpersisted edits into the next one.
             manifestCache.remove(path)
             val transaction = Transaction(state)
-            val result = transaction.block()
+            fun committedChange() = transaction.persistedText.let { it != null && it != loadedText }
+            val result = try { transaction.block() } catch (failure: Throwable) {
+                if (committedChange()) onCommit()
+                throw failure
+            }
             // Keep the object only if it is exactly what the manifest now holds.
             val committed = transaction.persistedText ?: loadedText
             if (committed != null && state.toString() == committed) ManifestStamp.of(manifest)?.let {
                 manifestCache[path] = CachedManifest(it, committed, state)
             }
+            if (committedChange()) onCommit()
             result
         } }
     }

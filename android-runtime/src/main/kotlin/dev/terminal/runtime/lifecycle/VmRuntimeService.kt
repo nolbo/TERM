@@ -41,6 +41,7 @@ import dev.terminal.runtime.forwarding.LocalhostPortForwarder
 import dev.terminal.runtime.power.RuntimeWakeController
 import dev.terminal.runtime.power.WakePolicyStore
 import dev.terminal.runtime.ipc.IRuntimeService
+import dev.terminal.runtime.ipc.IRuntimeChangeListener
 import dev.terminal.runtime.ipc.IRuntimeStateListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +91,18 @@ class VmRuntimeService : Service() {
         { task -> Thread(null, task, "terminal-callback", 256 * 1024).apply { isDaemon = true } })
         .apply { allowCoreThreadTimeOut(true) }
     private val listenerDeliveries = ConcurrentHashMap<IBinder, BoundedCallbackQueue>()
+    /** Invalidation-only observers: the registered topic mask is the callback cookie. */
+    private val changeListeners = object : RemoteCallbackList<IRuntimeChangeListener>() {
+        override fun onCallbackDied(callback: IRuntimeChangeListener) {
+            changeDeliveries.remove(callback.asBinder())?.close()
+        }
+    }
+    private val changeDeliveries = ConcurrentHashMap<IBinder, BoundedCallbackQueue>()
+    private val stateChanges = RuntimeStateChanges(
+        schedule = { delayMs, flush -> scope.launch { kotlinx.coroutines.delay(delayMs); flush() } },
+        now = android.os.SystemClock::elapsedRealtime, publish = ::publishStateChanges)
+    private fun stateChanged(topics: Int) { if (!destroying) stateChanges.signal(topics) }
+    private val backendStateWatchers = ConcurrentHashMap<EnvironmentId, Pair<RuntimeBackend, Job>>()
     private lateinit var rootlessBackends: Map<SessionRuntime, RootlessDebianBackend>
     private val environmentBackends = java.util.concurrent.ConcurrentHashMap<EnvironmentId, dev.terminal.runtime.api.RuntimeBackend>()
     private val startedEnvironmentBackends = java.util.concurrent.ConcurrentHashMap.newKeySet<EnvironmentId>()
@@ -97,6 +110,8 @@ class VmRuntimeService : Service() {
     private val explicitlyStartedEnvironments = java.util.concurrent.ConcurrentHashMap.newKeySet<EnvironmentId>()
     private val imageInitializationJobs = ConcurrentHashMap<String, Job>()
     private val sessionClientMutex = Mutex()
+    // Not a change source by itself: reads (size measurement, status checks) take these locks too.
+    // Busy transitions are reported by tracked operations, progress and backend state instead.
     private val preparationLocks = StoragePreparationLocks()
     private val terminalSinks = java.util.concurrent.ConcurrentHashMap<Pair<String, android.os.IBinder>, dev.terminal.runtime.session.QueuedTerminalSink>()
     private val terminalDeaths = java.util.concurrent.ConcurrentHashMap<Pair<String, android.os.IBinder>, android.os.IBinder.DeathRecipient>()
@@ -178,7 +193,7 @@ class VmRuntimeService : Service() {
     }
 
     private val storageRegistry by lazy {
-        dev.terminal.runtime.session.StorageRegistry(filesDir) {
+        dev.terminal.runtime.session.StorageRegistry(filesDir, onCommit = { stateChanged(ENVIRONMENT_TOPICS) }) {
             getSharedPreferences("session-profiles", MODE_PRIVATE).all.mapValues { it.value as String }
         }
     }
@@ -294,7 +309,8 @@ class VmRuntimeService : Service() {
     }
     private val backupJobs by lazy {
         dev.terminal.runtime.backup.EnvironmentBackupJobs(applicationContext, environmentRegistry, ::storageDefaults, scope,
-            tracked = { work -> trackedEnvironmentOperation { work() } }, withLease = ::withEnvironmentBackupLease)
+            tracked = { work -> trackedEnvironmentOperation { work() } }, withLease = ::withEnvironmentBackupLease,
+            changed = { stateChanged(IRuntimeChangeListener.TOPIC_BACKUP_JOBS) })
     }
     private fun environmentForStorage(runtime: SessionRuntime, storageId: String): Environment =
         environmentRegistry.transaction(storageDefaults()) { forStorage(dev.terminal.runtime.session.StorageRegistry.Key(runtime, storageId)) }
@@ -708,6 +724,37 @@ class VmRuntimeService : Service() {
             localServiceListeners.unregister(listener)
         }
 
+        override fun registerChangeListener(topics: Int, listener: IRuntimeChangeListener) {
+            require(topics != 0 && topics and ALL_CHANGE_TOPICS.inv() == 0) { "Unknown change topics" }
+            pinCaller(listener.asBinder())
+            synchronized(listenerLock) {
+                val key = listener.asBinder()
+                check(changeDeliveries.containsKey(key) || observerCount() < 64) { "Too many runtime observers" }
+                lateinit var delivery: BoundedCallbackQueue
+                delivery = BoundedCallbackQueue(callbackWorkers, { error ->
+                    ConnectionDiagnostics.record("runtime.change.delivery.failed", code = error.javaClass.simpleName)
+                    if (changeDeliveries.remove(key, delivery)) {
+                        synchronized(listenerLock) { changeListeners.unregister(listener) }
+                        runCatching { listener.onStateChanged(topics or IRuntimeChangeListener.RESYNC_REQUIRED) }
+                    }
+                })
+                changeDeliveries.put(key, delivery)?.close()
+                // Re-registration replaces the topic mask (the RemoteCallbackList cookie).
+                changeListeners.unregister(listener)
+                changeListeners.register(listener, topics)
+                // The client reads its snapshot after this first notification, so no change is lost
+                // between registration and the read.
+                delivery.offer { listener.onStateChanged(topics) }
+            }
+        }
+
+        override fun unregisterChangeListener(listener: IRuntimeChangeListener) {
+            synchronized(listenerLock) {
+                changeDeliveries.remove(listener.asBinder())?.close()
+                changeListeners.unregister(listener)
+            }
+        }
+
         override fun getWakePolicy(): String = wakePolicies.get().name
 
         override fun getCapabilityGrant(environmentId: String, capability: String): String = runCatching {
@@ -854,7 +901,7 @@ class VmRuntimeService : Service() {
                     }
                 }
                 val previous = synchronized(listenerLock) {
-                    check(terminalSinks.containsKey(key) || terminalSinks.size + listenerDeliveries.size < 64) { "Too many terminal observers" }
+                    check(terminalSinks.containsKey(key) || observerCount() < 64) { "Too many terminal observers" }
                     terminalSinks.put(key, sink)
                 }
                 previous?.let { old ->
@@ -1090,7 +1137,7 @@ class VmRuntimeService : Service() {
             val initialized = java.util.concurrent.CountDownLatch(1)
             synchronized(listenerLock) {
                 val key = listener.asBinder()
-                check(listenerDeliveries.containsKey(key) || terminalSinks.size + listenerDeliveries.size < 64) { "Too many runtime observers" }
+                check(listenerDeliveries.containsKey(key) || observerCount() < 64) { "Too many runtime observers" }
                 lateinit var delivery: BoundedCallbackQueue
                 delivery = BoundedCallbackQueue(callbackWorkers, { error ->
                     ConnectionDiagnostics.record("runtime.delivery.failed", code = error.javaClass.simpleName)
@@ -1173,6 +1220,7 @@ class VmRuntimeService : Service() {
                 sharedFolders = { sharedFolders.bindings(environmentForStorage(distribution.runtime, legacyStorageId(distribution.runtime)).id) }) { phase, detail ->
                 Log.i(TAG, "rootless distribution=${distribution.directory} phase=${phase.name}")
                 broadcast { it.onRootlessProgress(distribution.runtime.wireName, phase.displayName, detail) }
+                stateChanged(ENVIRONMENT_TOPICS)
                 val id = legacyStorageId(distribution.runtime)
                 if (id != "legacy") broadcast { it.onRootlessProgress("${distribution.runtime.wireName}:$id", phase.displayName, detail) }
             }
@@ -1247,6 +1295,10 @@ class VmRuntimeService : Service() {
         listenerDeliveries.values.forEach { it.close() }
         listenerDeliveries.clear()
         listeners.kill()
+        changeDeliveries.values.forEach { it.close() }
+        changeDeliveries.clear()
+        changeListeners.kill()
+        synchronized(backendStateWatchers) { backendStateWatchers.values.forEach { it.second.cancel() }; backendStateWatchers.clear() }
         closeSessionClient()
         localServiceListeners.kill()
         wakeController.release()
@@ -1344,12 +1396,14 @@ class VmRuntimeService : Service() {
             updateWakeState()
             updateServiceLifetime()
         }
+        stateChanged(ENVIRONMENT_TOPICS)
         return try { block() } finally {
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
                 hostBackgroundOperationCount.decrementAndGet()
                 updateWakeState()
                 updateServiceLifetime()
             }
+            stateChanged(ENVIRONMENT_TOPICS)
         }
     }
 
@@ -1378,6 +1432,7 @@ class VmRuntimeService : Service() {
 
     private fun notifyRuntimeChoices() {
         broadcast { it.onRuntimeChoicesChanged() }
+        stateChanged(ENVIRONMENT_TOPICS)
     }
 
     private suspend fun ensureSessionRegistry(): UnifiedSessionRegistry? = sessionClientMutex.withLock {
@@ -1386,6 +1441,7 @@ class VmRuntimeService : Service() {
         }
         run {
             val registry = UnifiedSessionRegistry(onDisconnected = { runtime, storageId ->
+                stateChanged(ENVIRONMENT_TOPICS)
                 if (runtime == SessionRuntime.AVF) {
                     recordRuntime("session.owner.disconnected", storageId)
                     runCatching { portObservers[environmentForStorage(runtime, storageId).id]?.second?.invalidate() }
@@ -1511,6 +1567,7 @@ class VmRuntimeService : Service() {
             // Immutable per Environment; a ue2 Environment never falls back to PRoot.
             engineKind = environment.runtimeMetadata.engine) { phase, detail ->
             broadcast { it.onRootlessProgress("${environment.sessionRuntime.wireName}:${environment.storage.id}", phase.displayName, detail) }
+            stateChanged(ENVIRONMENT_TOPICS)
         }
 
     /** The per-distribution legacy backends have no engine choice: they only serve PRoot Environments. */
@@ -1521,10 +1578,10 @@ class VmRuntimeService : Service() {
 
     private fun rootlessEnvironmentBackend(environment: Environment): RootlessDebianBackend {
         check(environment.runtime == dev.terminal.runtime.session.EnvironmentRuntime.ROOTLESS)
-        return environmentBackends.getOrPut(environment.id) {
+        return (environmentBackends.getOrPut(environment.id) {
             if (environment.storage.id == legacyStorageId(environment.sessionRuntime)) legacyRootlessBackend(environment)
             else newRootlessEnvironmentBackend(environment)
-        } as RootlessDebianBackend
+        } as RootlessDebianBackend).also { watchBackendState(environment.id, it) }
     }
 
     private fun clearEnvironmentStart(id: EnvironmentId) {
@@ -1780,7 +1837,10 @@ class VmRuntimeService : Service() {
                     val id = legacyStorageId(runtime)
                     if (id != "legacy" && storageRegistry.transaction { dev.terminal.runtime.session.StorageRegistry.Key(runtime, id) in keys() }) {
                         val migrated = environmentForStorage(runtime, id)
-                        if (migrated.runtimeMetadata.engine == null) rootlessBackends[runtime]?.let { environmentBackends[migrated.id] = it }
+                        if (migrated.runtimeMetadata.engine == null) rootlessBackends[runtime]?.let {
+                            environmentBackends[migrated.id] = it
+                            watchBackendState(migrated.id, it)
+                        }
                     }
                 } catch (failure: Exception) {
                     if (failure is kotlinx.coroutines.CancellationException) throw failure
@@ -1852,6 +1912,7 @@ class VmRuntimeService : Service() {
                 }
             }
         }
+        watchBackendState(key, owner)
         if (owner is AvfBackend) observeAvfOwner(executionEnvironment, owner)
         if (spec.runtime == SessionRuntime.AVF && key !in startedEnvironmentBackends) {
             RuntimeSetupCoordinator(applicationContext).awaitInstalledImage(root.toPath(), spec.storageId)
@@ -2150,6 +2211,7 @@ class VmRuntimeService : Service() {
         updateServiceLifetime()
         Log.d(TAG, "session.snapshot revision=${published.revision} count=${snapshot.sessions.size}")
         broadcast { it.onSessionsChanged(published.revision, published.json) }
+        stateChanged(ENVIRONMENT_TOPICS)
     }
 
     private fun sessionNotificationTitle(sessionId: String): String =
@@ -2193,6 +2255,33 @@ class VmRuntimeService : Service() {
         try { List(count) { listeners.getBroadcastItem(it) }.mapNotNull { target ->
             listenerDeliveries[target.asBinder()]?.let { target to it }
         } } finally { listeners.finishBroadcast() }
+    }
+
+    private fun observerCount() = terminalSinks.size + listenerDeliveries.size + changeDeliveries.size
+
+    /** Runs on a coalescing flush, never under a producer's lock. */
+    private fun publishStateChanges(topics: Int) {
+        val targets = synchronized(listenerLock) {
+            val count = changeListeners.beginBroadcast()
+            try { List(count) { changeListeners.getBroadcastItem(it) to changeListeners.getBroadcastCookie(it) as Int } }
+            finally { changeListeners.finishBroadcast() }
+        }
+        targets.forEach { (target, mask) ->
+            val selected = topics and mask
+            if (selected != 0) changeDeliveries[target.asBinder()]?.offer { target.onStateChanged(selected) }
+        }
+    }
+
+    /** Backend state transitions (preparing, booting, ready, stopping, stopped) change the Environment projection. */
+    private fun watchBackendState(id: EnvironmentId, owner: RuntimeBackend) {
+        synchronized(backendStateWatchers) {
+            if (destroying || backendStateWatchers[id]?.first === owner) return
+            backendStateWatchers.remove(id)?.second?.cancel()
+            backendStateWatchers.entries.removeAll { (environment, watcher) ->
+                (environmentBackends[environment] !== watcher.first).also { stale -> if (stale) watcher.second.cancel() }
+            }
+            backendStateWatchers[id] = owner to scope.launch { owner.observeState().collect { stateChanged(ENVIRONMENT_TOPICS) } }
+        }
     }
 
     private fun broadcast(action: (IRuntimeStateListener) -> Unit) {
@@ -2479,6 +2568,9 @@ class VmRuntimeService : Service() {
         const val KEY_KITTY_GRAPHICS = "kitty-graphics-compatibility"
         const val DEFAULT_TERMINAL_TYPE = "xterm-256color"
         const val ROOTLESS_SETUP_OPERATION = "ROOTLESS_SETUP"
+        /** Environment projections derive install/busy state, so both topics change together. */
+        const val ENVIRONMENT_TOPICS = IRuntimeChangeListener.TOPIC_ENVIRONMENTS or IRuntimeChangeListener.TOPIC_ENVIRONMENT_SOFTWARE
+        const val ALL_CHANGE_TOPICS = ENVIRONMENT_TOPICS or IRuntimeChangeListener.TOPIC_BACKUP_JOBS
         val SUPPORTED_TERMINAL_TYPES = setOf("xterm-256color", "xterm", "screen-256color")
     }
 

@@ -16,7 +16,7 @@ class EnvironmentRegistry(
     private val freshRootlessEngine: () -> String? = { RootlessEnginePolicy.deviceDefaultEngine },
 ) {
     constructor(files: File, migrateProfiles: () -> Map<String, String> = { emptyMap() }) :
-        this(StorageRegistry(files, migrateProfiles))
+        this(StorageRegistry(files, migrateProfiles = migrateProfiles))
 
     fun <T> transaction(defaults: List<SessionProfile> = emptyList(), block: Transaction.() -> T): T =
         storage.transaction { Transaction(this, defaults).apply { migrate() }.block() }

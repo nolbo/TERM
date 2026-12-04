@@ -4,10 +4,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import dev.terminal.runtime.ipc.IRuntimeChangeListener
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.lifecycle.VmRuntimeService
 
@@ -17,6 +20,11 @@ import dev.terminal.runtime.lifecycle.VmRuntimeService
  * Leaving a screen only detaches this client; it never stops a runtime, VM or session. The
  * connection is always released, including after a failed `bindService`, as Android requires.
  * Callbacks run on the main thread.
+ *
+ * With [changeTopics], the binding also keeps an [IRuntimeChangeListener] registered while
+ * connected (registration and unregistration run off the main thread) and calls
+ * [onRuntimeChanged] with the changed topics: once after each registration, then whenever the
+ * runtime reports a change. Screens read their snapshot there instead of polling.
  */
 internal class RuntimeServiceBinding(
     private val activity: ComponentActivity,
@@ -24,7 +32,18 @@ internal class RuntimeServiceBinding(
     private val onDisconnected: () -> Unit = {},
     private val onBindFailed: () -> Unit = {},
     private val flags: Int = Context.BIND_AUTO_CREATE,
+    changeTopics: Int = 0,
+    onRuntimeChanged: (Int) -> Unit = {},
 ) : DefaultLifecycleObserver {
+    private val main = Handler(Looper.getMainLooper())
+    private val changes = if (changeTopics == 0) null else RuntimeChangeSubscription<IRuntimeService, IRuntimeChangeListener>(
+        changeTopics,
+        newListener = { deliver -> object : IRuntimeChangeListener.Stub() {
+            override fun onStateChanged(topics: Int) = deliver(topics)
+        } },
+        register = { service, topics, listener -> service.registerChangeListener(topics, listener) },
+        unregister = { service, listener -> service.unregisterChangeListener(listener) },
+        background = RuntimeCalls::execute, main = { main.post(it) }, onChanged = onRuntimeChanged)
     var runtime: IRuntimeService? = null
         private set
     private var requested = false
@@ -39,9 +58,11 @@ internal class RuntimeServiceBinding(
             val service = IRuntimeService.Stub.asInterface(binder)
             runtime = service
             onConnected(service)
+            changes?.connect(service)
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
+            changes?.disconnect()
             runtime = null
             onDisconnected()
         }
@@ -70,6 +91,7 @@ internal class RuntimeServiceBinding(
     }
 
     private fun release() {
+        changes?.disconnect()
         if (requested) runCatching { activity.unbindService(connection) }
         requested = false
         runtime = null

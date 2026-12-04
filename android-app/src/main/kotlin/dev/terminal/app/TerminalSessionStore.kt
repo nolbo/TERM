@@ -265,17 +265,27 @@ internal class TerminalSessionStore(context: Context) {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val runtime = IRuntimeService.Stub.asInterface(binder)
-            service = runtime
             retry.reset()
-            val current = createListener(++generation)
+            val epoch = ++generation
+            val current = createListener(epoch)
             listener = current
             revision = -1L
-            runCatching {
-                runtime.registerListener(current)
-                sessions.keys.toList().forEach { id ->
-                    attachWhenReady(id)
+            // Registration waits for the runtime's session registry: never on the main thread.
+            // Mirrors attach only after it, as before; until then the store is not yet connected.
+            RuntimeCalls.execute {
+                val registered = runCatching { runtime.registerListener(current) }
+                main.post {
+                    if (epoch != generation) {
+                        // Released or replaced while registering: the store never published this listener.
+                        if (registered.isSuccess) RuntimeCalls.execute { runtime.unregisterListener(current) }
+                        return@post
+                    }
+                    registered.onSuccess {
+                        service = runtime
+                        runCatching { sessions.keys.toList().forEach(::attachWhenReady) }.onFailure { disconnected() }
+                    }.onFailure { disconnected() }
                 }
-            }.onFailure { disconnected() }
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName) = disconnected()
@@ -288,7 +298,8 @@ internal class TerminalSessionStore(context: Context) {
     private fun releaseUnusedBinding() {
         if (observer != null || sessions.isNotEmpty()) return
         generation++
-        listener?.let { current -> runCatching { service?.unregisterListener(current) } }
+        val runtime = service
+        listener?.let { current -> runtime?.let { RuntimeCalls.execute { runtime.unregisterListener(current) } } }
         service = null
         listener = null
         if (binding) runCatching { context.unbindService(connection) }

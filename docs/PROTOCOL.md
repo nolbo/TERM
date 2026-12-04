@@ -311,6 +311,25 @@ invalidation. Runtime-listener registration still waits at most five seconds for
 its initial ordered replay, outside runtime/terminal locks, preserving UI selection
 restoration ordering. Guest protocol-v1 framing remains unchanged.
 
+The appended app-private `registerChangeListener(topics, listener)` /
+`unregisterChangeListener(listener)` methods carry a separate one-way
+`IRuntimeChangeListener.onStateChanged(int topics)` invalidation callback. Topic bits
+are `TOPIC_ENVIRONMENTS` (1: list, runtime state, busy flags, linked profiles and
+sessions), `TOPIC_ENVIRONMENT_SOFTWARE` (2: install/repair/removal state and
+progress) and `TOPIC_BACKUP_JOBS` (4); unknown bits are rejected. The callback
+carries no state: clients reread `getEnvironmentsJson`, `getEnvironmentSoftwareJson`
+or `getEnvironmentBackupsJson`. Registration (re)sets the listener's topic mask and
+immediately notifies those topics once, so a snapshot read after that notification
+cannot miss an earlier change. The service coalesces every change source into one
+pending topic mask and publishes the first change after a quiet period at once and
+later ones at most every 250 ms; reads never produce a notification. Each change
+listener has its own bounded ordered queue with the same limits as runtime
+listeners and counts toward the 64-observer limit. On overflow the registration is
+dropped and a final `onStateChanged(topics | RESYNC_REQUIRED)` (`0x40000000`) asks
+the client to register again. Like every interface method, both calls require the
+application UID and the verified main UI process; the listener is pinned like
+other registrations.
+
 The AVF guest streams every running PTY while the host is connected, independent
 of selected renderer attachment. Protocol v1 frame types and session IDs remain
 unchanged; deploying an older single-selected-PTY guest cannot provide the same

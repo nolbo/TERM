@@ -30,6 +30,8 @@ internal class EnvironmentBackupJobs(
     private val scope: CoroutineScope,
     private val tracked: suspend (suspend () -> Unit) -> Unit,
     private val withLease: suspend (Environment, BackupWorkspace, suspend (() -> Unit) -> Unit) -> Unit,
+    /** Runs after every persisted record change (progress is already limited to 4 Hz); must not block. */
+    private val changed: () -> Unit = {},
 ) {
     private val files = context.filesDir.canonicalFile
     private val journal = File(context.noBackupFilesDir, "environment-backups")
@@ -245,6 +247,7 @@ internal class EnvironmentBackupJobs(
         val temporary = File(journal, "$id.tmp")
         FileOutputStream(temporary).use { output -> output.write(record.toString().toByteArray()); output.fd.sync() }
         Files.move(temporary.toPath(), File(journal, "$id.json").toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        changed()
     }
     private inline fun <T : java.io.Closeable, R> withResource(resource: T?, block: (T) -> R): R {
         requireNotNull(resource) { "Cannot open the selected document" }

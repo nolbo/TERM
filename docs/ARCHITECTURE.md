@@ -387,6 +387,27 @@ android-runtime :vmhost (session owner)
 `stopWithTask="false"`. The Activity unregisters its callback and unbinds in
 `onStop`; it never sends a stop request as a lifecycle side effect.
 
+UI screens observe runtime-owned state through invalidation instead of polling.
+The Environment list/detail, backup/restore and new-session profile-picker screens
+register an `IRuntimeChangeListener` for the topics they show (Environments,
+Environment software, backup jobs) and reread the authoritative JSON snapshot on
+`Dispatchers.IO` after each notification. The runtime signals registry commits,
+session-list publications, backend state transitions, tracked Environment
+operations, installation progress and backup-job record changes; it coalesces
+them per service (at most one notification per 250 ms) and never signals on reads.
+Each screen keeps at most one snapshot read in flight plus one conflated pending
+request. AVF image downloads run in WorkManager in the UI process, so those screens
+also refresh on local WorkManager state transitions. Only storage-size measurement
+keeps a slow (60 s) refresh, because guest processes change disk usage without the
+runtime knowing. Listener registration and other connection-time Binder calls run
+on one serial background thread in the UI process: an unregistration queued on stop
+always follows a pending registration, so no stale observer survives in `:vmhost`.
+The terminal screen's connect sequence (Workspace read, listener registration with
+its replay, runtime status) also runs there; the Workspace state is posted to the
+main thread before registration, replayed callbacks are posted before registration
+returns, and the completion is posted last with the binding-generation check, so
+main-thread ordering matches the former synchronous sequence.
+
 Task notifications are opt-in and runtime-owned, independently of the ongoing
 foreground-service notification. The live terminal parser supplies OSC 133 command
 boundaries for work tracking and BEL / explicit OSC 9/777 attention requests for

@@ -95,6 +95,7 @@ import dev.terminal.app.ui.reconcileSessionTabs
 import dev.terminal.app.ui.requestSessionTermination
 import dev.terminal.app.ui.validatedSessionTitle
 import dev.terminal.runtime.ipc.IRuntimeService
+import dev.terminal.runtime.ipc.IRuntimeChangeListener
 import dev.terminal.runtime.ipc.IRuntimeStateListener
 import dev.terminal.runtime.lifecycle.VmRuntimeService
 import java.util.UUID
@@ -120,7 +121,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import dev.terminal.app.ui.AvfImageInstallationUi
 import dev.terminal.app.ui.AvfSessionLaunchPane
 import dev.terminal.app.ui.LocalTerminalHaptics
-import dev.terminal.app.ui.PollBackoff
 import dev.terminal.app.ui.TerminalChromeColors
 import dev.terminal.app.ui.TerminalSheetBackdrop
 import dev.terminal.app.ui.ToolbarTaskCompletion
@@ -421,6 +421,29 @@ class MainActivity : TerminalActivity() {
     private var workspaceSessionStateKnown by mutableStateOf(false)
     private var listener: IRuntimeStateListener? = null
     private val mainHandler by lazy { Handler(mainLooper) }
+    /** Profile-picker status reads: conflated, consumed by one loop, so at most one read is in flight. */
+    private val profileStatusRefreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private val softwareChangeSubscription by lazy {
+        RuntimeChangeSubscription<IRuntimeService, IRuntimeChangeListener>(IRuntimeChangeListener.TOPIC_ENVIRONMENT_SOFTWARE,
+            newListener = { deliver -> object : IRuntimeChangeListener.Stub() {
+                override fun onStateChanged(topics: Int) = deliver(topics)
+            } },
+            register = { service, topics, listener -> service.registerChangeListener(topics, listener) },
+            unregister = { service, listener -> service.unregisterChangeListener(listener) },
+            background = RuntimeCalls::execute, main = { mainHandler.post(it) },
+            onChanged = { profileStatusRefreshes.trySend(Unit) })
+    }
+
+    /**
+     * Queues unregistration behind any pending registration on [RuntimeCalls], so a screen that
+     * stops while connecting never leaves its observers registered. Never blocks the main thread.
+     */
+    private fun releaseRuntimeListeners(service: IRuntimeService?) {
+        softwareChangeSubscription.disconnect()
+        val current = listener ?: return
+        service ?: return
+        RuntimeCalls.execute { runCatching { service.unregisterListener(current) } }
+    }
     private val terminalStore by lazy { (application as TerminalApplication).terminalSessions }
     /** Stateless facade over the profile registry; one instance serves the whole Activity. */
     private val sessionProfiles by lazy { SessionProfiles(this) }
@@ -554,34 +577,47 @@ class MainActivity : TerminalActivity() {
                 return
             }
             runtimeRetry.reset()
-            runtime = IRuntimeService.Stub.asInterface(service)
+            val connected = IRuntimeService.Stub.asInterface(service)
+            runtime = connected
             bound = true
             workspaceStartupConnected = true
-            runCatching {
-                val connected = checkNotNull(runtime)
+            val currentListener = checkNotNull(listener)
+            val notificationTarget = notificationSessionId
+            ignoreInitialRuntimeFocus = notificationTarget == null && activeSessionId != null
+            val connectedGeneration = bindingGeneration
+            // The connect sequence runs on the serial runtime-call thread; registration waits for the
+            // runtime's session registry. Main-thread ordering is preserved by posting: the Workspace
+            // state is posted before registration starts, every replayed callback is posted (via
+            // runOnUiThread) before registerListener returns, and the completion is posted last.
+            RuntimeCalls.execute {
                 // The runtime registry retains the selected Workspace across UI lifetime.
-                // Read it before listener replay; ordinary app entry must not reset it.
-                refreshWorkspaces()
-                val currentListener = checkNotNull(listener)
-                val notificationTarget = notificationSessionId
-                ignoreInitialRuntimeFocus = notificationTarget == null && activeSessionId != null
-                val connectedGeneration = bindingGeneration
-                connected.registerListener(currentListener)
-                updateSessionNotificationFocus()
-                if (ignoreInitialRuntimeFocus) mainHandler.post { ignoreInitialRuntimeFocus = false }
-                // Registration also replays the service's last focused tab. An explicit
-                // notification target wins after those initial callbacks have drained.
-                if (notificationTarget != null) mainHandler.post {
-                    if (connectedGeneration == bindingGeneration && sessions.any { it.id == notificationTarget }) {
-                        notificationSessionId = null
-                        attach(notificationTarget)
-                    }
+                // Apply it before listener replay; ordinary app entry must not reset it.
+                val workspaces = runCatching { WorkspaceRegistry.State.parse(connected.workspacesJson) }
+                mainHandler.post { if (connectedGeneration == bindingGeneration) applyWorkspaces(workspaces) }
+                val connectedState = runCatching {
+                    connected.registerListener(currentListener)
+                    connected.runtimeStatusJson
                 }
-                updateRuntimeChoices(connected.runtimeStatusJson)
-                runtimeMessage = ""
-                submitPendingAvfLaunches()
-                handleLaunchIntent(intent)
-            }.onFailure { handleRuntimeDisconnect() }
+                mainHandler.post {
+                    if (connectedGeneration != bindingGeneration) return@post
+                    connectedState.onSuccess { runtimeStatus ->
+                        // Registration also replayed the service's last focused tab; those initial
+                        // callbacks have drained before this runnable.
+                        ignoreInitialRuntimeFocus = false
+                        updateSessionNotificationFocus()
+                        // An explicit notification target wins after the replay.
+                        if (notificationTarget != null && sessions.any { it.id == notificationTarget }) {
+                            notificationSessionId = null
+                            attach(notificationTarget)
+                        }
+                        softwareChangeSubscription.connect(connected)
+                        updateRuntimeChoices(runtimeStatus)
+                        runtimeMessage = ""
+                        submitPendingAvfLaunches()
+                        handleLaunchIntent(intent)
+                    }.onFailure { handleRuntimeDisconnect() }
+                }
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -768,7 +804,7 @@ class MainActivity : TerminalActivity() {
         taskCompletions = emptyList() // The runtime replays unread items on the next binding.
         // The store keeps the mirror for a short grace period; runtime ownership is unchanged.
         if (bindingRequested) {
-            listener?.let { current -> runCatching { runtime?.unregisterListener(current) } }
+            releaseRuntimeListeners(runtime)
             runCatching { unbindService(connection) }
         }
         bindingGeneration++
@@ -789,9 +825,7 @@ class MainActivity : TerminalActivity() {
         bindingGeneration++
         mainHandler.removeCallbacks(reconnectRuntime)
         if (bindingRequested) {
-            if (bound) {
-                listener?.let { current -> runCatching { runtime?.unregisterListener(current) } }
-            }
+            if (bound) releaseRuntimeListeners(runtime)
             runCatching { unbindService(connection) }
         }
         applicationTerminalTitles = emptyMap()
@@ -832,24 +866,24 @@ class MainActivity : TerminalActivity() {
                 feedbackMessage = null
             }
         }
-        LaunchedEffect(sessionProfilePickerVisible, profiles) {
-            if (!sessionProfilePickerVisible) return@LaunchedEffect
-            val environmentIds = profiles.filter { it.runtime != SessionRuntime.NATIVE }
-                .mapNotNull { it.environmentId }.distinct()
-            // No status callback exists: fast while something installs, slower while unchanged.
-            val backoff = PollBackoff(2_000, 8_000)
-            while (isActive) {
-                runtime?.takeIf { activityStarted }?.let { service ->
-                    val statuses = withContext(Dispatchers.IO) {
-                        environmentIds.associateWith { id ->
-                            runCatching { ProfileInstallationStatus.fromJson(service.getEnvironmentSoftwareJson(id.value)) }
-                                .getOrElse { ProfileInstallationStatus(ProfileInstallationState.UNKNOWN) }
-                        }
+        // AVF image work runs in WorkManager in this process; the runtime cannot report its transitions.
+        val avfImageWorkKey = avfImageInstallations.map { it.workId to it.state }
+        // Read on open and after each runtime software notification or image-work transition.
+        LaunchedEffect(sessionProfilePickerVisible, profiles, avfImageWorkKey) {
+            if (sessionProfilePickerVisible) profileStatusRefreshes.trySend(Unit)
+        }
+        LaunchedEffect(Unit) {
+            for (request in profileStatusRefreshes) {
+                if (!sessionProfilePickerVisible) continue
+                val service = runtime?.takeIf { activityStarted } ?: continue
+                val environmentIds = profiles.filter { it.runtime != SessionRuntime.NATIVE }
+                    .mapNotNull { it.environmentId }.distinct()
+                profileInstallationStatuses = withContext(Dispatchers.IO) {
+                    environmentIds.associateWith { id ->
+                        runCatching { ProfileInstallationStatus.fromJson(service.getEnvironmentSoftwareJson(id.value)) }
+                            .getOrElse { ProfileInstallationStatus(ProfileInstallationState.UNKNOWN) }
                     }
-                    profileInstallationStatuses = statuses
                 }
-                delay(backoff.next(profileInstallationStatuses,
-                    busy = profileInstallationStatuses.values.any { it.state == ProfileInstallationState.INSTALLING }))
             }
         }
         LaunchedEffect(profileLaunchToCheck, profileLaunchCheckRevision) {
@@ -1471,7 +1505,9 @@ class MainActivity : TerminalActivity() {
         val focused = activeSessionId?.takeIf { id ->
             activityResumed && hasWindowFocus && sessions.any { it.id == id && !it.pendingLaunch }
         }
-        runCatching { runtime?.setSessionNotificationFocus(focused, currentListener) }
+        val service = runtime ?: return
+        // Serialized after this binding's listener registration; the runtime ignores unregistered listeners.
+        RuntimeCalls.execute { service.setSessionNotificationFocus(focused, currentListener) }
     }
 
     private val showTerminalKeyboard = Runnable {
@@ -1756,7 +1792,7 @@ class MainActivity : TerminalActivity() {
             rootlessError = getString(R.string.rootless_progress_disconnected)
         }
         if (bindingRequested) {
-            listener?.let { current -> runCatching { disconnected?.unregisterListener(current) } }
+            releaseRuntimeListeners(disconnected)
             runCatching { unbindService(connection) }
         }
         bindingGeneration++

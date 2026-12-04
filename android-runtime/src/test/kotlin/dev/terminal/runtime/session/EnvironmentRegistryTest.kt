@@ -462,4 +462,20 @@ class EnvironmentRegistryTest {
         assertEquals(live.toSet(), migrated.keys)
         assertEquals(migrated, EnvironmentRegistry(files).transaction { all().associateBy { it.storageKey } })
     }
+
+    @Test fun onlyDurableManifestChangesReportACommit() {
+        var commits = 0
+        val registry = EnvironmentRegistry(StorageRegistry(temporary.newFolder(), onCommit = { commits++ }))
+        val saved = registry.transaction { save(profile()) }
+        assertTrue(commits > 0)
+        commits = 0
+        // Reads, including the idempotent migration of every transaction, never report a change.
+        repeat(3) { registry.transaction { all(); profiles() } }
+        assertEquals(0, commits)
+        val id = requireNotNull(saved.environmentId)
+        registry.transaction { rename(id, "Renamed") }
+        assertEquals(1, commits)
+        runCatching { registry.transaction { rename(id, "Again"); error("late failure") } }
+        assertEquals("A committed change is reported even when the transaction then fails", 2, commits)
+    }
 }
