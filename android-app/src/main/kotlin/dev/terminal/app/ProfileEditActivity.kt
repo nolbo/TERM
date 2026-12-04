@@ -51,8 +51,7 @@ class ProfileEditActivity : TerminalActivity() {
     /** The device's default engine for a new Userspace Linux Environment (ue2 on 4 KiB-page devices). */
     private val defaultEngine = dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine
     private fun refreshUe2Available() {
-        ue2Available = NewEnvironmentRuntime.ue2Available(LabsSettings.ue2Enabled(LabsSettings.preferences(this)),
-            dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2)
+        ue2Available = NewEnvironmentRuntime.ue2Available(LabsSettings.ue2Enabled(LabsSettings.preferences(this)))
     }
     override fun onResume() {
         super.onResume()

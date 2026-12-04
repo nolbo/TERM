@@ -130,6 +130,7 @@ import dev.terminal.app.ui.avfLaunchTabReplacements
 import dev.terminal.runtime.image.AvfImageInstallMonitor
 import dev.terminal.runtime.image.AvfImageInstallSnapshot
 import dev.terminal.runtime.lifecycle.BoundedCallbackQueue
+import dev.terminal.runtime.lifecycle.RuntimeOperations
 import dev.terminal.runtime.lifecycle.ReconnectBackoff
 import dev.terminal.runtime.notifications.SessionNotificationSettings
 import dev.terminal.runtime.rootless.RootlessPhase
@@ -521,7 +522,8 @@ class MainActivity : TerminalActivity() {
                 handleRuntimeDisconnect()
                 return@runOnUiThread
             }
-            if (operation.substringBefore(':') == "세션 생성" &&
+            val operationCode = operation.substringBefore(':')
+            if (operationCode == RuntimeOperations.SESSION_CREATE &&
                 operation.substringAfter(':', "").substringBefore(':') == "AVF") {
                 val requestId = operation.split(':').getOrNull(3)
                     ?: sessions.lastOrNull { it.runtime == "AVF" && it.pendingLaunch && it.launchError == message }
@@ -529,7 +531,8 @@ class MainActivity : TerminalActivity() {
                 showAvfLaunchFailure(message, requestId)
                 return@runOnUiThread
             }
-            val feedback = getString(R.string.operation_failed, operation.substringBefore(':'), message)
+            val feedback = getString(R.string.operation_failed,
+                if (operationCode == RuntimeOperations.SESSION_CREATE) getString(R.string.operation_session_create) else operationCode, message)
             runtimeMessage = getString(R.string.runtime_error_prompt, feedback)
             feedbackMessage = feedback
             if ((rootlessInstallInFlight || rootlessVisible) && operation.substringAfter(':', "").substringBefore(':') == rootlessInstallRuntime &&

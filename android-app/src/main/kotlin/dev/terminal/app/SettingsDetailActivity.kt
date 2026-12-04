@@ -251,11 +251,8 @@ class SettingsDetailActivity : TerminalActivity() {
         if (!LabsSettings.ue2SwitchVisible(dev.terminal.runtime.rootless.RootlessEnginePolicy.deviceDefaultEngine)) return
         item {
             SettingsSection(R.string.settings_userspace_title) {
-                // Without the engine in this build the choice can never appear; say so instead.
-                val included = dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2
-                BooleanSetting(R.string.labs_ue2_engine,
-                    if (included) R.string.labs_ue2_engine_support else R.string.labs_ue2_engine_not_included,
-                    LabsSettings.ue2Enabled(terminalPreferences), enabled = included) {
+                BooleanSetting(R.string.labs_ue2_engine, R.string.labs_ue2_engine_support,
+                    LabsSettings.ue2Enabled(terminalPreferences)) {
                     LabsSettings.setUe2Enabled(terminalPreferences, it)
                 }
             }

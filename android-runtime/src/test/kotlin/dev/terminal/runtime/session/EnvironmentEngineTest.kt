@@ -62,8 +62,7 @@ class EnvironmentEngineTest {
     }
 
     @Test fun everyBuildShipsTheEnginePinnedInTheRepository() {
-        // The committed payload is the default source, so BuildConfig reports ue2 without any Gradle property.
-        assertTrue(dev.terminal.runtime.BuildConfig.ROOTLESS_ENGINE_V2)
+        // The committed payload is the default source: its pin reaches BuildConfig without any Gradle property.
         fun repositoryFile(path: String) = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
             .map { java.io.File(it, "android-runtime/$path") }.firstOrNull { it.exists() }
             ?: java.io.File(path).absoluteFile

@@ -192,9 +192,6 @@ android {
         buildConfigField "boolean", "ROOTLESS_ACCELERATION", acceleratedRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_STDIO_BUFFER", stdioRootless ? "true" : "false"
         buildConfigField "boolean", "ROOTLESS_WORKLOAD_ACCELERATION", workloadRootless ? "true" : "false"
-        // Always true: ue2 is in every build. The runtime no longer reads it; kept only until
-        // android-app stops referencing it.
-        buildConfigField "boolean", "ROOTLESS_ENGINE_V2", "true"
         buildConfigField "String", "ROOTLESS_ENGINE_V2_SHA256", "\"${engineV2Sha256}\""
         minSdk project.properties.minSdkVersion.toInteger()
         targetSdk project.properties.targetSdkVersion.toInteger()

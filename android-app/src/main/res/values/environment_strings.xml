@@ -5,7 +5,6 @@
     <string name="environment_stopped">중지됨</string>
     <string name="environment_active">세션 실행 중</string>
     <string name="environment_ready">실행환경 준비됨</string>
-    <string name="environment_suspended">일시 중지됨</string>
     <string name="environment_preparing">런타임 작업 중</string>
     <string name="environment_unknown">상태 확인 불가</string>
     <string name="environment_start">실행환경 시작</string>

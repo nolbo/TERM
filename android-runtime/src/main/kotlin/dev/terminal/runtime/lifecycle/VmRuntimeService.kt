@@ -746,7 +746,7 @@ class VmRuntimeService : Service() {
             if (launch != null && !pendingAvfLaunches.begin(launch)) return
             val workspaceRequest = requestId ?: java.util.UUID.randomUUID().toString()
             if (workspaceId != null) workspaceLaunches[workspaceRequest] = workspaceId
-            val operation = "세션 생성:${parsed.getOrNull()?.runtime?.wireName ?: "UNKNOWN"}:${parsed.getOrNull()?.storageId ?: "legacy"}" +
+            val operation = "${RuntimeOperations.SESSION_CREATE}:${parsed.getOrNull()?.runtime?.wireName ?: "UNKNOWN"}:${parsed.getOrNull()?.storageId ?: "legacy"}" +
                 (launch?.let { ":${it.requestId}" } ?: "")
             launchRuntimeOperation(trackAsWork = true, errorOperation = operation) {
                 try {
@@ -769,7 +769,7 @@ class VmRuntimeService : Service() {
                                 pendingAvfLaunches.fail(launch, runtimeUnavailableReason(requestedRuntime))
                                 sessionSnapshots.republish()
                             }
-                            notifyOperationError("세션 생성:${requestedRuntime.wireName}:${spec.storageId}", runtimeUnavailableReason(requestedRuntime))
+                            notifyOperationError("${RuntimeOperations.SESSION_CREATE}:${requestedRuntime.wireName}:${spec.storageId}", runtimeUnavailableReason(requestedRuntime))
                             return@withStorage
                         }
                         val preferences = getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE)
@@ -816,7 +816,7 @@ class VmRuntimeService : Service() {
                                     sessionSnapshots.republish()
                                 }
                                 Log.e(TAG, "session.create failed runtime=${requestedRuntime.wireName} cause=${it.javaClass.simpleName}: ${it.userMessage()}")
-                                notifyOperationError(if (launch != null) operation else "세션 생성:${requestedRuntime.wireName}:${spec.storageId}", it.userMessage())
+                                notifyOperationError(if (launch != null) operation else "${RuntimeOperations.SESSION_CREATE}:${requestedRuntime.wireName}:${spec.storageId}", it.userMessage())
                             }
                         result.snapshot?.onFailure {
                             if (launch != null) {

@@ -19,7 +19,7 @@ internal object NewEnvironmentRuntime {
     private val rootlessRuntimes = setOf(SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH)
 
     /** The Labs switch reveals the choice; a build without the engine never offers it. */
-    fun ue2Available(labsEnabled: Boolean, engineIncluded: Boolean): Boolean = labsEnabled && engineIncluded
+    fun ue2Available(labsEnabled: Boolean): Boolean = labsEnabled
 
     /** A new draft starts on the device's default engine. */
     fun initialUe2(defaultEngine: String?): Boolean = defaultEngine == RootlessEngine.UE2

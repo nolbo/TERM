@@ -188,7 +188,7 @@ class AvfProfileLaunchTest {
                     .get(activity) as IRuntimeStateListener
                 state<String?>(activity, "feedbackMessage").value = null
                 render(activity, snapshot)
-                listener.onOperationError("세션 생성:AVF:legacy:$requestId", message)
+                listener.onOperationError("SESSION_CREATE:AVF:legacy:$requestId", message)
                 assertNull(state<String?>(activity, "feedbackMessage").value)
                 assertFalse(state<String>(activity, "runtimeMessage").value.contains(message))
             }
@@ -198,12 +198,12 @@ class AvfProfileLaunchTest {
                 awaitGone(message)
                 scenario.onActivity { activity ->
                     render(activity, snapshot)
-                    listener.onOperationError("세션 생성:AVF:legacy:$requestId", message)
-                    listener.onOperationError("세션 생성:AVF:legacy", message)
+                    listener.onOperationError("SESSION_CREATE:AVF:legacy:$requestId", message)
+                    listener.onOperationError("SESSION_CREATE:AVF:legacy", message)
                     assertNull(state<String?>(activity, "avfLaunchFailure").value)
                     assertNull(state<String?>(activity, "feedbackMessage").value)
                     // Other runtimes retain their existing error feedback.
-                    listener.onOperationError("세션 생성:NATIVE:legacy", "Fixture native failure")
+                    listener.onOperationError("SESSION_CREATE:NATIVE:legacy", "Fixture native failure")
                     assertTrue(state<String?>(activity, "feedbackMessage").value!!.contains("Fixture native failure"))
                     assertNull(state<String?>(activity, "avfLaunchFailure").value)
                 }

@@ -138,8 +138,7 @@ internal fun UserspaceLinuxDiagnosticsScreen(info: RootlessEngineInfo?, loading:
             DiagnosticRow(R.string.userspace_abi, info?.abis?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: unknown),
             DiagnosticRow(R.string.userspace_storage_links, if (info == null) unknown else stringResource(R.string.userspace_storage_bind)),
             DiagnosticRow(R.string.userspace_engine_v2,
-                if (info?.engineV2Included == false) stringResource(R.string.userspace_engine_v2_not_included)
-                else observed(info?.engineV2Available),
+                observed(info?.engineV2Available),
                 info?.engineV2Sha256?.let { stringResource(R.string.userspace_engine_v2_digest, it) }),
         ), stringResource(R.string.userspace_limitations_note))))
 }

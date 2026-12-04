@@ -12,9 +12,8 @@ class NewEnvironmentRuntimeTest {
     private val ue2 = NewEnvironmentRuntime.UE2
 
     @Test fun ue2ChoiceNeedsTheLabsSwitchAndTheEngineInTheBuild() {
-        assertFalse(NewEnvironmentRuntime.ue2Available(labsEnabled = false, engineIncluded = true))
-        assertFalse(NewEnvironmentRuntime.ue2Available(labsEnabled = true, engineIncluded = false))
-        assertTrue(NewEnvironmentRuntime.ue2Available(labsEnabled = true, engineIncluded = true))
+        assertFalse(NewEnvironmentRuntime.ue2Available(labsEnabled = false))
+        assertTrue(NewEnvironmentRuntime.ue2Available(labsEnabled = true))
     }
 
     @Test fun choicesWithoutLabsHaveNoUe2() {

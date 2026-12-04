@@ -56,7 +56,7 @@ internal data class EnvironmentItem(val environment: Environment, val bytes: Lon
     val name get() = environment.name
     val key get() = id
     val used get() = profiles.isNotEmpty() || sessions.isNotEmpty()
-    val canStop get() = sessions.isEmpty() && runtimeState in setOf("READY", "IDLE", "ACTIVE")
+    val canStop get() = sessions.isEmpty() && runtimeState in setOf("READY", "ACTIVE")
     val canStart get() = runtimeState in setOf("STOPPED", "UNKNOWN")
     companion object {
         fun parse(encoded: String): List<EnvironmentItem> = JSONArray(encoded).let { array ->
@@ -88,8 +88,7 @@ internal data class EnvironmentItem(val environment: Environment, val bytes: Lon
 @Composable private fun environmentState(state: String): String = stringResource(when (state) {
     "STOPPED" -> R.string.environment_stopped
     "ACTIVE" -> R.string.environment_active
-    "READY", "IDLE" -> R.string.environment_ready
-    "SUSPENDED" -> R.string.environment_suspended
+    "READY" -> R.string.environment_ready
     "PREPARING", "BOOTING", "STOPPING" -> R.string.environment_preparing
     else -> R.string.environment_unknown
 })
