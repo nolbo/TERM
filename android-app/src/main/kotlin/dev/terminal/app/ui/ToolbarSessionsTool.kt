@@ -520,7 +520,7 @@ private fun SessionToolTab(
                         }
                     }
                 }
-                if (horizontal || !selected || groupedPosition != null) SessionWorkspaceMenu(
+                if (horizontal || groupedPosition != null) SessionWorkspaceMenu(
                     expanded = menuExpanded && menuEnabled,
                     onRename = { menuExpanded = false; onRename(session) },
                     onMove = { menuExpanded = false; onMove(session) },
@@ -532,7 +532,8 @@ private fun SessionToolTab(
                         onDirection = { menuExpanded = false; onSplitDirection(it) }) },
                 )
             }
-            if (selected && !horizontal && groupedPosition == null) Box {
+            // Every expanded tab offers its menu; opening it does not select the tab.
+            if (!horizontal && groupedPosition == null) Box {
                 IconButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)

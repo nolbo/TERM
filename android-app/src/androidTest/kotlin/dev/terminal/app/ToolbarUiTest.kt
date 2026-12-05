@@ -508,8 +508,11 @@ class ToolbarUiTest {
             click(description(context.getString(R.string.terminate_session_description, "Second shell")))
             assertEquals("second", terminated)
             assertEquals("first", selected.value)
-            assertNull(find { it.contentDescription?.toString() ==
-                context.getString(R.string.workspace_session_menu, "Second shell") })
+            click(description(context.getString(R.string.workspace_session_menu, "Second shell")))
+            click(text(label(R.string.rename_session_action)))
+            assertEquals("An unfocused tab's menu acts on that tab", "second", renamed)
+            assertEquals("Opening an unfocused tab's menu does not select it", "first", selected.value)
+            renamed = null
             click(description(context.getString(R.string.workspace_session_menu, "First shell")))
             assertNull("Opening the menu must not rename the session", renamed)
             click(text(label(R.string.rename_session_action)))
@@ -520,7 +523,7 @@ class ToolbarUiTest {
             assertEquals("first", selected.value)
             click(tabText("Second shell"))
             assertEquals("second", selected.value)
-            assertNull(find { it.contentDescription?.toString() ==
+            assertNotNull("The now unfocused tab keeps its menu button", find { it.contentDescription?.toString() ==
                 context.getString(R.string.workspace_session_menu, "First shell") })
             click(description(context.getString(R.string.workspace_session_menu, "Second shell")))
             click(text(label(R.string.rename_session_action)))
