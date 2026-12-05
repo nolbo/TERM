@@ -76,7 +76,7 @@ internal fun settingsEditIcon(editing: Boolean) =
 /** Stable composition and measured slots support multiline settings rows without losing a drag. */
 @Composable
 internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
-    scroll: ScrollableState, viewport: () -> Rect?, onReorder: (List<String>) -> Unit, onEdit: (T) -> Unit,
+    scroll: ScrollableState, viewport: () -> Rect?, onReorder: (List<String>) -> Unit, onEdit: ((T) -> Unit)?,
     itemId: (T) -> String, itemName: (T) -> String, leadingIcon: (@Composable (T) -> Unit)?,
     supportingContent: @Composable (T) -> Unit, enabled: Boolean = true,
     trailingContent: (@Composable (T) -> Unit)? = null, hasSupportingContent: (T) -> Boolean = { true }) {
@@ -161,64 +161,69 @@ internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
             val moveLabel = stringResource(R.string.toolbar_move, itemName(item))
             val upLabel = stringResource(R.string.toolbar_move_up)
             val downLabel = stringResource(R.string.toolbar_move_down)
-            ListItem(onClick = { if (!editing) onEdit(item) }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().wrapContentHeight(unbounded = true)
-                    .offset { IntOffset(0, top.roundToInt()) }.zIndex(if (lifted) 1f else 0f)
-                    .onGloballyPositioned { heights[id] = it.size.height.toFloat() }
-                    .graphicsLayer {
-                        scaleX = scale; scaleY = scale; shadowElevation = elevation.toPx()
-                        this.shape = shape; clip = true
-                    }.semantics { traversalIndex = index.toFloat() },
-                shapes = ListItemDefaults.shapes(shape = shape, selectedShape = shape, pressedShape = shape,
-                    focusedShape = shape, hoveredShape = shape, draggedShape = shape),
-                colors = ListItemDefaults.colors(containerColor = color),
-                contentPadding = PaddingValues(start = startPadding, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                leadingContent = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(handleWidth.coerceAtLeast(0.dp)).height(48.dp).clipToBounds()) {
-                            if (editing || handleWidth > 0.5.dp) {
-                                var origin by remember { mutableFloatStateOf(0f) }
-                                Box(Modifier.size(48.dp).graphicsLayer { alpha = editAlpha }
-                                    .onGloballyPositioned { origin = it.localToRoot(Offset.Zero).y }
-                                    .pointerInput(id, editing, enabled) {
-                                        if (!editing || !enabled) return@pointerInput
-                                        detectDragGestures(onDragStart = { local ->
-                                            preview = currentIds
-                                            pointer = origin + local.y
-                                            grabOffset = pointer - gridTop - currentSlots.getValue(id)
-                                            dragging = id
-                                        }, onDrag = { change, delta ->
-                                            change.consume(); pointer += delta.y; reorder()
-                                        }, onDragCancel = { cancel() }, onDragEnd = {
-                                            val result = preview
-                                            cancel()
-                                            if (result != null && result != currentIds) update(result)
+            val rowModifier = Modifier.fillMaxWidth().wrapContentHeight(unbounded = true)
+                .offset { IntOffset(0, top.roundToInt()) }.zIndex(if (lifted) 1f else 0f)
+                .onGloballyPositioned { heights[id] = it.size.height.toFloat() }
+                .graphicsLayer {
+                    scaleX = scale; scaleY = scale; shadowElevation = elevation.toPx()
+                    this.shape = shape; clip = true
+                }.semantics { traversalIndex = index.toFloat() }
+            val rowShapes = ListItemDefaults.shapes(shape = shape, selectedShape = shape, pressedShape = shape,
+                focusedShape = shape, hoveredShape = shape, draggedShape = shape)
+            val rowColors = ListItemDefaults.colors(containerColor = color)
+            val rowPadding = PaddingValues(start = startPadding, end = 16.dp)
+            val leading: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(handleWidth.coerceAtLeast(0.dp)).height(48.dp).clipToBounds()) {
+                        if (editing || handleWidth > 0.5.dp) {
+                            var origin by remember { mutableFloatStateOf(0f) }
+                            Box(Modifier.size(48.dp).graphicsLayer { alpha = editAlpha }
+                                .onGloballyPositioned { origin = it.localToRoot(Offset.Zero).y }
+                                .pointerInput(id, editing, enabled) {
+                                    if (!editing || !enabled) return@pointerInput
+                                    detectDragGestures(onDragStart = { local ->
+                                        preview = currentIds
+                                        pointer = origin + local.y
+                                        grabOffset = pointer - gridTop - currentSlots.getValue(id)
+                                        dragging = id
+                                    }, onDrag = { change, delta ->
+                                        change.consume(); pointer += delta.y; reorder()
+                                    }, onDragCancel = { cancel() }, onDragEnd = {
+                                        val result = preview
+                                        cancel()
+                                        if (result != null && result != currentIds) update(result)
+                                    })
+                                }.semantics {
+                                    contentDescription = moveLabel
+                                    customActions = if (!editing || !enabled || dragging != null) emptyList() else buildList {
+                                        if (index > 0) add(CustomAccessibilityAction(upLabel) {
+                                            update(ids.toMutableList().apply { add(index - 1, removeAt(index)) }); true
                                         })
-                                    }.semantics {
-                                        contentDescription = moveLabel
-                                        customActions = if (!editing || !enabled || dragging != null) emptyList() else buildList {
-                                            if (index > 0) add(CustomAccessibilityAction(upLabel) {
-                                                update(ids.toMutableList().apply { add(index - 1, removeAt(index)) }); true
-                                            })
-                                            if (index < ids.lastIndex) add(CustomAccessibilityAction(downLabel) {
-                                                update(ids.toMutableList().apply { add(index + 1, removeAt(index)) }); true
-                                            })
-                                        }
-                                    }, contentAlignment = Alignment.Center) {
-                                    Icon(painterResource(R.drawable.ic_toolbar_drag), null, Modifier.size(20.dp))
-                                }
+                                        if (index < ids.lastIndex) add(CustomAccessibilityAction(downLabel) {
+                                            update(ids.toMutableList().apply { add(index + 1, removeAt(index)) }); true
+                                        })
+                                    }
+                                }, contentAlignment = Alignment.Center) {
+                                Icon(painterResource(R.drawable.ic_toolbar_drag), null, Modifier.size(20.dp))
                             }
                         }
-                        leadingIcon?.invoke(item)
                     }
-                },
-                supportingContent = if (hasSupportingContent(item)) { { supportingContent(item) } } else null,
-                trailingContent = {
-                    Box(Modifier.graphicsLayer { alpha = 1f - editAlpha }) {
-                        trailingContent?.invoke(item) ?: Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
-                    }
-                }) { Text(itemName(item)) }
+                    leadingIcon?.invoke(item)
+                }
+            }
+            val supporting: (@Composable () -> Unit)? = if (hasSupportingContent(item)) { { supportingContent(item) } } else null
+            val trailing: @Composable () -> Unit = {
+                Box(Modifier.graphicsLayer { alpha = 1f - editAlpha }) {
+                    trailingContent?.invoke(item) ?: Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
+                }
+            }
+            // Items without a detail screen (for example fonts) are not announced as clickable.
+            if (onEdit != null) ListItem(onClick = { if (!editing) onEdit(item) }, enabled = enabled, modifier = rowModifier,
+                shapes = rowShapes, colors = rowColors, contentPadding = rowPadding, verticalAlignment = Alignment.CenterVertically,
+                leadingContent = leading, supportingContent = supporting, trailingContent = trailing) { Text(itemName(item)) }
+            else ListItem(modifier = rowModifier, enabled = enabled,
+                shapes = rowShapes, colors = rowColors, contentPadding = rowPadding, verticalAlignment = Alignment.CenterVertically,
+                leadingContent = leading, supportingContent = supporting, trailingContent = trailing) { Text(itemName(item)) }
         } }
     }
 }

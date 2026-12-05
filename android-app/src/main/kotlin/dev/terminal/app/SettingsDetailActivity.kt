@@ -23,6 +23,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,16 +67,16 @@ class SettingsDetailActivity : TerminalActivity() {
 
     private val customFontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
-        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        if (runCatching { CustomTerminalFontStore(this).import(uri) }.isFailure) {
+        // The app keeps its own copy; no lasting grant to the source document is needed.
+        val id = runCatching { CustomTerminalFontStore(this).import(uri) }.getOrElse {
             Toast.makeText(this, R.string.custom_font_import_error, Toast.LENGTH_LONG).show()
             return@registerForActivityResult
         }
         val name = runCatching {
             contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        }.getOrNull() ?: uri.lastPathSegment ?: uri.toString()
-        customFonts = (customFonts + CustomTerminalFont(uri.toString(), name, pendingCustomFontStyle))
+        }.getOrNull() ?: uri.lastPathSegment ?: id
+        customFonts = (customFonts + CustomTerminalFont(id, name, pendingCustomFontStyle))
             .distinctBy { it.uri to it.style }
         saveCustomTerminalFonts(terminalPreferences, customFonts)
         TerminalAppearance.invalidateCustomFonts()
@@ -108,7 +110,7 @@ class SettingsDetailActivity : TerminalActivity() {
             return
         }
         wakePolicy = runtimePreferences.getString(KEY_WAKE_POLICY, DEFAULT_WAKE_POLICY) ?: DEFAULT_WAKE_POLICY
-        customFonts = customTerminalFonts(terminalPreferences)
+        customFonts = CustomTerminalFontStore(this).migrated(terminalPreferences)
         compose {
             when (category) {
                 TOOLBAR -> ToolbarSettings(terminalPreferences, { finish() }) { screen ->
@@ -199,12 +201,25 @@ class SettingsDetailActivity : TerminalActivity() {
                 else -> R.string.settings_terminal_description
             },
         )
-        SettingsPageScaffold(title, { finish() }) { padding ->
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex =
+            intent.getIntExtra(EXTRA_SECTION_INDEX, 0).coerceAtLeast(0))
+        var fontStyle by rememberSaveable { mutableStateOf(CustomTerminalFontStyle.REGULAR) }
+        var editingFonts by rememberSaveable { mutableStateOf(false) }
+        var viewport by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        val fontListVisible by remember {
+            derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == CUSTOM_FONTS_ITEM } }
+        }
+        // The font list sits among other sections: offer its Edit FAB while that section is on screen.
+        val fontEditAvailable = category == APPEARANCE &&
+            (editingFonts || fontListVisible && customFonts.any { it.style == fontStyle })
+        SettingsPageScaffold(title, { finish() }, floatingActionButton = {
+            if (fontEditAvailable) SettingsEditFab(editingFonts, { editingFonts = it })
+        }) { padding ->
             LazyColumn(
-                Modifier.fillMaxSize().padding(padding),
-                state = rememberLazyListState(initialFirstVisibleItemIndex =
-                    intent.getIntExtra(EXTRA_SECTION_INDEX, 0).coerceAtLeast(0)),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() },
+                state = listState,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
+                    bottom = if (category == APPEARANCE) 100.dp else 8.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 item {
@@ -217,7 +232,7 @@ class SettingsDetailActivity : TerminalActivity() {
                 }
                 when (category) {
                     LANGUAGE -> languageItems()
-                    APPEARANCE -> appearanceItems()
+                    APPEARANCE -> appearanceItems(fontStyle, { fontStyle = it }, editingFonts, listState, { viewport })
                     AVF -> avfItems()
                     AVF_IMAGE -> avfImageItems()
                     LABS -> labsItems()
@@ -259,7 +274,13 @@ class SettingsDetailActivity : TerminalActivity() {
         }
     }
 
-    private fun androidx.compose.foundation.lazy.LazyListScope.appearanceItems() {
+    private fun androidx.compose.foundation.lazy.LazyListScope.appearanceItems(
+        selectedStyle: CustomTerminalFontStyle,
+        onStyle: (CustomTerminalFontStyle) -> Unit,
+        editingFonts: Boolean,
+        listState: androidx.compose.foundation.lazy.LazyListState,
+        viewport: () -> androidx.compose.ui.geometry.Rect?,
+    ) {
         item {
             SettingsSection(R.string.section_terminal_layout) {
                 IntegerSetting(
@@ -288,44 +309,49 @@ class SettingsDetailActivity : TerminalActivity() {
                 }
             }
         }
-        item {
-            var selectedStyle by rememberSaveable { mutableStateOf(CustomTerminalFontStyle.REGULAR) }
-            val visibleFonts = customFonts.withIndex().filter { it.value.style == selectedStyle }
-            SettingsSection(R.string.section_custom_fonts) {
-                SecondaryTabRow(
-                    selectedTabIndex = CustomTerminalFontStyle.entries.indexOf(selectedStyle),
-                    modifier = Modifier.fillMaxWidth().settingsItemSurface(),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    divider = {},
-                ) {
-                    CustomTerminalFontStyle.entries.forEach { style ->
-                        Tab(
-                            selected = selectedStyle == style,
-                            onClick = { selectedStyle = style },
-                            text = {
-                                Text(stringResource(if (style == CustomTerminalFontStyle.ITALIC) R.string.custom_font_style_italic else R.string.custom_font_style_regular))
-                            },
-                        )
+        item(key = CUSTOM_FONTS_ITEM) {
+            val visibleFonts = customFonts.filter { it.style == selectedStyle }
+            val styleLabel = stringResource(if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.custom_font_style_italic else R.string.custom_font_style_regular)
+            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                SettingsSection(R.string.section_custom_fonts) {
+                    SecondaryTabRow(
+                        selectedTabIndex = CustomTerminalFontStyle.entries.indexOf(selectedStyle),
+                        modifier = Modifier.fillMaxWidth().settingsItemSurface(),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        divider = {},
+                    ) {
+                        CustomTerminalFontStyle.entries.forEach { style ->
+                            Tab(
+                                selected = selectedStyle == style,
+                                onClick = { onStyle(style) },
+                                text = {
+                                    Text(stringResource(if (style == CustomTerminalFontStyle.ITALIC) R.string.custom_font_style_italic else R.string.custom_font_style_regular))
+                                },
+                            )
+                        }
                     }
+                    ActionSetting(
+                        if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.add_italic_font else R.string.add_custom_font,
+                        if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.add_italic_font_support else R.string.add_custom_font_support,
+                    ) { openCustomFontPicker(selectedStyle) }
+                    if (visibleFonts.isEmpty()) InfoSetting(R.string.no_custom_fonts, R.string.no_custom_fonts_support)
                 }
-                ActionSetting(
-                    if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.add_italic_font else R.string.add_custom_font,
-                    if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.add_italic_font_support else R.string.add_custom_font_support,
-                ) { openCustomFontPicker(selectedStyle) }
-                if (visibleFonts.isNotEmpty()) {
-                    visibleFonts.forEachIndexed { visibleIndex, (index, font) ->
-                        CustomFontSetting(
-                            font = font,
-                            priority = visibleIndex + 1,
-                            canMoveUp = previousFontIndex(index, font.style) != -1,
-                            canMoveDown = nextFontIndex(index, font.style) != -1,
-                            onMoveUp = { moveCustomFont(index, previousFontIndex(index, font.style)) },
-                            onMoveDown = { moveCustomFont(index, nextFontIndex(index, font.style)) },
-                            onRemove = { removeCustomFont(font) },
-                        )
-                    }
-                } else {
-                    InfoSetting(R.string.no_custom_fonts, R.string.no_custom_fonts_support)
+                if (visibleFonts.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.custom_font_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (editingFonts) Text(stringResource(R.string.custom_fonts_edit_summary), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsReorderList(visibleFonts, editingFonts, listState, viewport,
+                        onReorder = { ids -> reorderCustomFonts(selectedStyle, ids) }, onEdit = null,
+                        itemId = { it.uri }, itemName = { it.name }, leadingIcon = null,
+                        supportingContent = { font ->
+                            Text(stringResource(R.string.custom_font_priority, styleLabel, visibleFonts.indexOf(font) + 1))
+                        },
+                        trailingContent = { font ->
+                            IconButton(onClick = { removeCustomFont(font) }, shapes = IconButtonDefaults.shapes(), enabled = !editingFonts) {
+                                Icon(painterResource(R.drawable.ic_material_symbol_delete_24), stringResource(R.string.remove_custom_font, font.name))
+                            }
+                        })
                 }
             }
         }
@@ -526,23 +552,14 @@ class SettingsDetailActivity : TerminalActivity() {
         customFontPicker.launch(arrayOf("font/*", "application/font-sfnt", "application/x-font-ttf", "application/x-font-opentype"))
     }
 
-    private fun previousFontIndex(index: Int, style: CustomTerminalFontStyle): Int =
-        (index - 1 downTo 0).firstOrNull { customFonts[it].style == style } ?: -1
-
-    private fun nextFontIndex(index: Int, style: CustomTerminalFontStyle): Int =
-        (index + 1..customFonts.lastIndex).firstOrNull { customFonts[it].style == style } ?: -1
-
-    private fun moveCustomFont(index: Int, destination: Int) {
-        if (destination != -1) updateCustomFonts(moveCustomTerminalFont(customFonts, index, destination))
+    private fun reorderCustomFonts(style: CustomTerminalFontStyle, ids: List<String>) {
+        updateCustomFonts(reorderCustomTerminalFonts(customFonts, style, ids))
     }
 
     private fun removeCustomFont(font: CustomTerminalFont) {
         updateCustomFonts(customFonts.filterNot { it.uri == font.uri && it.style == font.style })
         if (customFonts.any { it.uri == font.uri }) return
         CustomTerminalFontStore(this).remove(font.uri)
-        runCatching {
-            contentResolver.releasePersistableUriPermission(Uri.parse(font.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
     }
 
     @Composable
@@ -666,41 +683,6 @@ class SettingsDetailActivity : TerminalActivity() {
     }
 
     @Composable
-    private fun CustomFontSetting(
-        font: CustomTerminalFont,
-        priority: Int,
-        canMoveUp: Boolean,
-        canMoveDown: Boolean,
-        onMoveUp: () -> Unit,
-        onMoveDown: () -> Unit,
-        onRemove: () -> Unit,
-    ) {
-        ListItem(
-            supportingContent = {
-                val style = if (font.style == CustomTerminalFontStyle.ITALIC) R.string.custom_font_style_italic else R.string.custom_font_style_regular
-                Text(stringResource(R.string.custom_font_priority, stringResource(style), priority))
-            },
-            trailingContent = {
-                Row {
-                    IconButton(onClick = onMoveUp, shapes = IconButtonDefaults.shapes(), enabled = canMoveUp) {
-                        Icon(painterResource(R.drawable.ic_material_symbol_arrow_upward_24), stringResource(R.string.move_font_up))
-                    }
-                    IconButton(onClick = onMoveDown, shapes = IconButtonDefaults.shapes(), enabled = canMoveDown) {
-                        Icon(painterResource(R.drawable.ic_material_symbol_arrow_downward_24), stringResource(R.string.move_font_down))
-                    }
-                    IconButton(onClick = onRemove, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(R.drawable.ic_material_symbol_delete_24), stringResource(R.string.remove_custom_font, font.name))
-                    }
-                }
-            },
-            verticalAlignment = Alignment.CenterVertically,
-            shapes = terminalListItemShapes(),
-            colors = preferenceListItemColors(),
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(font.name, maxLines = 1) }
-    }
-
-    @Composable
     private fun PreferenceListItem(
         @StringRes title: Int,
         @StringRes supporting: Int,
@@ -727,6 +709,7 @@ class SettingsDetailActivity : TerminalActivity() {
     companion object {
         const val EXTRA_CATEGORY = "category"
         const val EXTRA_SECTION_INDEX = "section-index"
+        private const val CUSTOM_FONTS_ITEM = "custom-fonts"
         const val HOTKEYS = "hotkeys"
         const val TOOLBAR = "toolbar"
         const val LANGUAGE = "language"

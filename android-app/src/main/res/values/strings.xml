@@ -130,10 +130,10 @@
     <string name="no_custom_fonts">추가한 글꼴 없음</string>
     <string name="no_custom_fonts_support">글꼴을 추가하면 목록 순서대로 터미널에 적용됩니다.</string>
     <string name="custom_font_priority">%1$s 우선순위 %2$d</string>
+    <string name="custom_font_list">적용 순서</string>
+    <string name="custom_fonts_edit_summary">핸들을 드래그해 순서를 바꾸세요. 즉시 적용됩니다.</string>
     <string name="custom_font_style_regular">일반</string>
     <string name="custom_font_style_italic">이탤릭</string>
-    <string name="move_font_up">글꼴 우선순위 올리기</string>
-    <string name="move_font_down">글꼴 우선순위 내리기</string>
     <string name="remove_custom_font">%1$s 글꼴 제거</string>
     <string name="color_palette">색상 팔레트</string>
     <string name="follow_tui_background">전체 화면 TUI 배경색 따르기</string>

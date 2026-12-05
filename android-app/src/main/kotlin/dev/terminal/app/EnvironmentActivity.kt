@@ -403,7 +403,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                                     listOrder.reorder(current.map { it.id }, ids)
                                     entries = listOrder.apply(current) { it.id }
                                 },
-                                onEdit = {}, itemId = { it.id }, itemName = { it.name ?: titles.getValue(it.id) },
+                                onEdit = null, itemId = { it.id }, itemName = { it.name ?: titles.getValue(it.id) },
                                 leadingIcon = null, supportingContent = { Text(titles.getValue(it.id)) })
                         } else itemsIndexed(group, key = { _, row -> row.key }) { index, row ->
                             EnvironmentGroupCard(index == 0, index == group.lastIndex) {

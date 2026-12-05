@@ -31,14 +31,20 @@ class CustomTerminalFontsTest {
         assertEquals(CustomTerminalFontStyle.REGULAR, parseCustomTerminalFonts("""[{"uri":"content://fonts/old","name":"Old.ttf"}]""").single().style)
     }
 
-    @Test fun moveChangesOnlyTheRequestedPriority() {
+    @Test fun reorderChangesOnlyTheEditedStyle() {
+        val italic = CustomTerminalFontStyle.ITALIC
         val fonts = listOf(
             CustomTerminalFont("a", "A"),
+            CustomTerminalFont("x", "X", italic),
             CustomTerminalFont("b", "B"),
             CustomTerminalFont("c", "C"),
+            CustomTerminalFont("y", "Y", italic),
         )
 
-        assertEquals(listOf("b", "a", "c"), moveCustomTerminalFont(fonts, 1, 0).map { it.uri })
-        assertTrue(moveCustomTerminalFont(fonts, -1, 1) === fonts)
+        assertEquals(listOf("c", "x", "a", "b", "y"),
+            reorderCustomTerminalFonts(fonts, CustomTerminalFontStyle.REGULAR, listOf("c", "a", "b")).map { it.uri })
+        assertEquals(listOf("a", "y", "b", "c", "x"), reorderCustomTerminalFonts(fonts, italic, listOf("y", "x")).map { it.uri })
+        assertTrue("A stale or partial order is ignored",
+            reorderCustomTerminalFonts(fonts, CustomTerminalFontStyle.REGULAR, listOf("b", "a")) === fonts)
     }
 }

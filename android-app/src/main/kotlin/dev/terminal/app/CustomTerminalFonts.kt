@@ -47,13 +47,18 @@ internal fun serializeCustomTerminalFonts(fonts: List<CustomTerminalFont>): Stri
         }
     }.toString()
 
-internal fun moveCustomTerminalFont(
+/** Applies a new order for one style; the other style keeps its positions in the shared list. */
+internal fun reorderCustomTerminalFonts(
     fonts: List<CustomTerminalFont>,
-    fromIndex: Int,
-    toIndex: Int,
+    style: CustomTerminalFontStyle,
+    ids: List<String>,
 ): List<CustomTerminalFont> {
-    if (fromIndex !in fonts.indices || toIndex !in fonts.indices || fromIndex == toIndex) return fonts
-    return fonts.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+    val current = fonts.filter { it.style == style }
+    val byId = current.associateBy { it.uri }
+    val requested = ids.distinct().mapNotNull(byId::get)
+    if (requested.size != current.size) return fonts
+    val next = requested.iterator()
+    return fonts.map { if (it.style == style) next.next() else it }
 }
 
 internal const val KEY_CUSTOM_FONTS = "custom-fonts"

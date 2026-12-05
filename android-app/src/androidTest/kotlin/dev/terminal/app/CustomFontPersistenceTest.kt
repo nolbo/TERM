@@ -30,15 +30,17 @@ class CustomFontPersistenceTest {
                 outputStream().use { input.copyTo(it) }
             }
         }
+        val store = CustomTerminalFontStore(context)
+        // Entries name the app-owned copy, never the selected document.
         val fonts = listOf(
-            CustomTerminalFont(Uri.fromFile(regular).toString(), "Regular"),
-            CustomTerminalFont(Uri.fromFile(italic).toString(), "Italic", CustomTerminalFontStyle.ITALIC),
+            CustomTerminalFont(store.import(Uri.fromFile(regular)), "Regular"),
+            CustomTerminalFont(store.import(Uri.fromFile(italic)), "Italic", CustomTerminalFontStyle.ITALIC),
         )
         val preferencesName = "font-persistence-${UUID.randomUUID()}"
         val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
         try {
-            val store = CustomTerminalFontStore(context)
-            fonts.forEach { store.import(Uri.parse(it.uri)) }
+            assertTrue(fonts.all { CustomTerminalFontStore.isAppFont(it.uri) })
+            assertFalse(fonts.any { it.uri.contains(regular.name) || it.uri.contains(italic.name) })
             saveCustomTerminalFonts(preferences, fonts)
             val before = TerminalAppearance.fontFamily(preferences, context)
             val regularPixels = pixels(face(before, false))
@@ -62,7 +64,7 @@ class CustomFontPersistenceTest {
         }
     }
 
-    @Test fun legacyUriEntriesAreImportedWithoutChangingOrderOrStyle() {
+    @Test fun legacyUriEntriesMoveToAppFontsWithoutChangingOrderOrStyle() {
         val source = sourceFont()
         val uri = Uri.fromFile(source).toString()
         val fonts = listOf(
@@ -75,11 +77,16 @@ class CustomFontPersistenceTest {
             val before = TerminalAppearance.fontFamily(preferences, context)
             val expected = pixels(before.primaryTypeface)
             assertNotSame(BundledFonts.googleSansCode(context), before.primaryTypeface)
+            val migrated = customTerminalFonts(preferences)
+            assertEquals(fonts.map { it.name to it.style }, migrated.map { it.name to it.style })
+            assertTrue(migrated.all { CustomTerminalFontStore.isAppFont(it.uri) })
+            assertEquals("Both styles share one copy", 1, migrated.map { it.uri }.distinct().size)
             assertTrue(source.delete())
             val after = TerminalAppearance.fontFamily(preferences, context)
-            assertEquals(fonts, customTerminalFonts(preferences))
+            assertEquals(migrated, customTerminalFonts(preferences))
             assertArrayEquals(expected, pixels(after.primaryTypeface))
         } finally {
+            customTerminalFonts(preferences).forEach { CustomTerminalFontStore(context).remove(it.uri) }
             CustomTerminalFontStore(context).remove(uri)
             source.delete()
             preferences.edit().clear().commit()
@@ -90,16 +97,17 @@ class CustomFontPersistenceTest {
         val source = sourceFont()
         val uri = Uri.fromFile(source)
         val store = CustomTerminalFontStore(context)
+        var id: String? = null
         try {
-            val stored = store.import(uri)
-            val expected = stored.readBytes()
+            id = store.import(uri)
+            val expected = bytes(store.load(id))
             source.writeText("not a font")
             assertTrue(runCatching { store.import(uri) }.isFailure)
-            assertArrayEquals(expected, stored.readBytes())
+            assertArrayEquals(expected, bytes(store.load(id)))
             assertTrue(source.delete())
-            assertTrue(CustomTerminalFontStore(context).load(uri.toString()).buffer.remaining() > 0)
+            assertArrayEquals(expected, bytes(CustomTerminalFontStore(context).load(id)))
         } finally {
-            store.remove(uri.toString())
+            id?.let(store::remove)
             source.delete()
         }
     }
@@ -123,16 +131,22 @@ class CustomFontPersistenceTest {
                 val recoveredRenderer = rendererField.get(view)
                 assertNotSame(fallbackRenderer, recoveredRenderer)
                 assertNotSame(BundledFonts.googleSansCode(context), typefaceField.get(recoveredRenderer))
-                assertEquals(listOf(font), customTerminalFonts(preferences))
+                val recovered = customTerminalFonts(preferences).single()
+                assertEquals(font.name, recovered.name)
+                assertTrue("A readable legacy entry is moved to an app copy", CustomTerminalFontStore.isAppFont(recovered.uri))
                 TerminalAppearance.apply(preferences, view)
                 assertSame("Successful fonts must still reuse the renderer", recoveredRenderer, rendererField.get(view))
             }
         } finally {
+            customTerminalFonts(preferences).forEach { CustomTerminalFontStore(context).remove(it.uri) }
             CustomTerminalFontStore(context).remove(font.uri)
             source.delete()
             preferences.edit().clear().commit()
         }
     }
+
+    private fun bytes(font: android.graphics.fonts.Font): ByteArray =
+        font.buffer.duplicate().let { buffer -> ByteArray(buffer.remaining()).also { buffer.get(it) } }
 
     private fun sourceFont(): File = File.createTempFile("custom-font-", ".ttf", context.cacheDir).apply {
         File("/system/fonts/Roboto-Regular.ttf").copyTo(this, overwrite = true)

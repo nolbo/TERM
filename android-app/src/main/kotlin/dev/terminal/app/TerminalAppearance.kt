@@ -63,7 +63,7 @@ object TerminalAppearance {
                 TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, terminalView.resources.displayMetrics)
             },
         )
-        val fonts = customTerminalFonts(preferences)
+        val fonts = CustomTerminalFontStore(terminalView.context).migrated(preferences)
         if (appliedFonts[terminalView] != fonts) {
             val loaded = loadFontFamily(fonts, terminalView.context)
             terminalView.setTypefaceFamily(loaded.family)
@@ -121,7 +121,7 @@ object TerminalAppearance {
     internal fun fontFamily(
         preferences: SharedPreferences,
         context: Context,
-    ): TerminalFontFamily = loadFontFamily(customTerminalFonts(preferences), context).family
+    ): TerminalFontFamily = loadFontFamily(CustomTerminalFontStore(context).migrated(preferences), context).family
 
     private data class LoadedFontFamily(val family: TerminalFontFamily, val complete: Boolean)
 

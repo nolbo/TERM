@@ -22,6 +22,7 @@ import dev.terminal.runtime.storage.SharedFolder
 import dev.terminal.runtime.workspace.Workspace
 import dev.terminal.runtime.workspace.WorkspaceLaunch
 import dev.terminal.runtime.workspace.WorkspaceRegistry
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -127,6 +128,36 @@ class SettingsEditModeUiTest {
                 await("Save applies the new launch order") { savedLaunches() == listOf(launches[1].id, launches[0].id) }
             }
         } finally { runtime.deleteWorkspace(workspace.id) }
+    }
+
+    @Test fun customFontOrderUsesEditHandlesAndBackOnlyLeavesEditMode() {
+        val preferences = context.getSharedPreferences(SettingsDetailActivity.TERMINAL_PREFERENCES, Context.MODE_PRIVATE)
+        val previous = preferences.getString(KEY_CUSTOM_FONTS, null)
+        val store = CustomTerminalFontStore(context)
+        val sources = listOf("/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSerif-Regular.ttf")
+            .map(::File).filter { it.isFile }
+        org.junit.Assume.assumeTrue("Two system fonts are needed", sources.size == 2)
+        val fonts = sources.mapIndexed { index, source -> CustomTerminalFont(store.import(android.net.Uri.fromFile(source)), "Order font ${index + 1}") }
+        try {
+            saveCustomTerminalFonts(preferences, fonts)
+            ActivityScenario.launch<Activity>(Intent(context, SettingsDetailActivity::class.java)
+                .putExtra(SettingsDetailActivity.EXTRA_CATEGORY, SettingsDetailActivity.APPEARANCE)).use { scenario ->
+                await("The font Edit FAB appears once the font section is on screen") {
+                    described(label(R.string.toolbar_edit)) != null ||
+                        run { find { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD); false }
+                }
+                assertNull("No arrow buttons remain", find { it.contentDescription?.toString()?.contains("Move font") == true })
+                moveDown(fonts[0].name, fonts[1].name)
+                await("Font order is saved") { customTerminalFonts(preferences).map { it.uri } == listOf(fonts[1].uri, fonts[0].uri) }
+                back()
+                await("Back leaves font edit mode") { described(label(R.string.toolbar_done)) == null }
+                assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            }
+        } finally {
+            preferences.edit().apply { previous?.let { putString(KEY_CUSTOM_FONTS, it) } ?: remove(KEY_CUSTOM_FONTS) }.commit()
+            val kept = customTerminalFonts(preferences).map { it.uri }
+            fonts.filter { it.uri !in kept }.forEach { store.remove(it.uri) }
+        }
     }
 
     private fun moveDown(first: String, second: String) {
