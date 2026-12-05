@@ -36,8 +36,8 @@ class BuiltInRootlessEnvironmentsTest {
             assertNotEquals("legacy", environment.storage.id)
             assertTrue(environment.internalStorageAccess)
         }
-        assertEquals(mapOf(SessionRuntime.ROOTLESS to "env-Debian", SessionRuntime.ROOTLESS_UBUNTU to "env-Ubuntu",
-            SessionRuntime.ROOTLESS_ARCH to "env-Arch"), environments.mapValues { it.value.name })
+        assertEquals(mapOf(SessionRuntime.ROOTLESS to "Debian", SessionRuntime.ROOTLESS_UBUNTU to "Ubuntu",
+            SessionRuntime.ROOTLESS_ARCH to "Arch"), environments.mapValues { it.value.name })
         registry.transaction(defaults()) {
             // No legacy Userspace Linux Environment is created; Native keeps its legacy default.
             assertTrue(all().none { it.runtime == EnvironmentRuntime.ROOTLESS && it.runtimeMetadata.engine == null })

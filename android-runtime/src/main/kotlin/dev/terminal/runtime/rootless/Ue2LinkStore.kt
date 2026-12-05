@@ -1,5 +1,10 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.userError
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserArgumentException
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.runtimeText
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -143,10 +148,10 @@ internal object Ue2LinkStore {
         null -> if (!forceEmulation && keepsHardLinks()) RootlessStorageFormat.LaunchFormat.NATIVE
             else RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE
         RootlessStorageFormat.LaunchFormat.NATIVE -> {
-            check(keepsHardLinks()) { UE2_RESTORED_NATIVE_REFUSED }
+            checkUser(keepsHardLinks(), UE2_RESTORED_NATIVE_REFUSED)
             RootlessStorageFormat.LaunchFormat.NATIVE
         }
-        else -> throw IllegalArgumentException(UE2_RESTORED_FORMAT_UNSUPPORTED)
+        else -> throw RuntimeUserArgumentException(UE2_RESTORED_FORMAT_UNSUPPORTED)
     }
 
     /**
@@ -167,7 +172,7 @@ internal object Ue2LinkStore {
         })
         for ((file, stub) in stubs) {
             val data = dataPath(store, stub)
-            check(Files.isRegularFile(data, NOFOLLOW_LINKS)) { HOME_STUBS_REFUSED }
+            checkUser(Files.isRegularFile(data, NOFOLLOW_LINKS), HOME_STUBS_REFUSED)
             val copy = file.resolveSibling(".ue2-materialize-${file.fileName}-${System.nanoTime()}")
             try {
                 Files.copy(data, copy, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
@@ -204,7 +209,7 @@ internal object Ue2LinkStore {
             "Rootless archive hard link escaped its rootfs"
         }
         val text = "/" + root.relativize(path).joinToString("/")
-        require('\n' !in text && '\u0000' !in text) { "ue2로 만들 하드링크 이름에 줄바꿈을 쓸 수 없습니다: ${text.replace("\n", "\\n")}" }
+        if ('\n' in text || '\u0000' in text) throw RuntimeUserArgumentException(R.string.l10n_rt_ue2_link_name_newline, text.replace("\n", "\\n"))
         return text
     }
 
@@ -217,7 +222,7 @@ internal object Ue2LinkStore {
     fun hardLinkCommand(engine: RootlessEngine.Ue2, rootfs: Path, store: Path, forceEmulation: Boolean): List<String> = buildList {
         add(engine.executable.absolutePath)
         addAll(listOf("--rootfs", ue2CleanPath(rootfs.toString(), "rootfs")))
-        addAll(listOf("--link-store", ue2CleanPath(store.toString(), "링크 저장소")))
+        addAll(listOf("--link-store", ue2CleanPath(store.toString(), "link store")))
         if (forceEmulation) add("--emulate-links")
         addAll(listOf("--kill-on-exit", "--cwd", "/", "--", "/bin/sh", "-c", HARD_LINK_SCRIPT, "terminal-hardlinks", "/$HARD_LINK_LIST"))
     }
@@ -234,14 +239,14 @@ internal object Ue2LinkStore {
         Files.write(list, hardLinkList(rootfs, links).toByteArray(Charsets.UTF_8), CREATE_NEW)
         try {
             runEngineCommand(hardLinkCommand(engine, rootfs, store, forceEmulation), rootfs, checkCancellation, timeoutMs,
-                "하드링크 에뮬레이션 단계가 제한 시간 안에 끝나지 않았습니다") { code, tail ->
-                "ue2로 하드링크 ${links.size}개를 만들지 못했습니다(종료 코드 $code)\n$tail"
+                runtimeText(R.string.l10n_rt_ue2_link_timeout)) { code, tail ->
+                runtimeText(R.string.l10n_rt_ue2_link_failed, links.size, code, tail)
             }
         } finally {
             Files.deleteIfExists(list)
         }
         links.forEach { link ->
-            check(Files.isRegularFile(link.link, NOFOLLOW_LINKS)) { "ue2가 하드링크를 만들지 않았습니다: ${guestPath(rootfs, link.link)}" }
+            if (!Files.isRegularFile(link.link, NOFOLLOW_LINKS)) userError(R.string.l10n_rt_ue2_link_not_created, guestPath(rootfs, link.link))
         }
     }
 
@@ -294,9 +299,8 @@ internal object Ue2LinkStore {
 
     const val HARD_LINK_TIMEOUT_MS = 10 * 60 * 1000L
 
-    const val UE2_RESTORED_NATIVE_REFUSED = "복원한 데이터는 실제 하드링크 저장 형식이 필요하지만 이 기기 저장소가 하드링크를 허용하지 않아 " +
-        "Userspace 엔진 v2(ue2) 실행환경을 설치할 수 없습니다"
-    const val UE2_RESTORED_FORMAT_UNSUPPORTED = "복원한 데이터의 저장 형식은 Userspace 엔진 v2(ue2)가 열 수 없습니다"
-    const val HOME_STUBS_REFUSED = "홈에 있는 ue2 하드링크의 데이터를 ue2 링크 저장소에서 찾을 수 없어 홈만 남기고 제거할 수 없습니다. " +
-        "홈까지 함께 제거하세요"
+    /** User-facing refusals (runtime string resources). */
+    val UE2_RESTORED_NATIVE_REFUSED = R.string.l10n_rt_ue2_restored_native_refused
+    val UE2_RESTORED_FORMAT_UNSUPPORTED = R.string.l10n_rt_ue2_restored_format_unsupported
+    val HOME_STUBS_REFUSED = R.string.l10n_rt_ue2_home_stubs_refused
 }

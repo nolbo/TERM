@@ -32,15 +32,25 @@ internal class CrashReportStore(private val directory: File, private val retaine
             .sortedWith(compareByDescending<CrashReport> { it.createdAt }.thenByDescending { it.id })
     }
 
-    fun read(id: String): CrashReport? {
+    /** The report, or null when the list should skip it (missing or unreadable). */
+    fun read(id: String): CrashReport? = runCatching { open(id) }.getOrNull()
+
+    /**
+     * The report, or null when there is none with [id]. Throws [IOException] when it exists but
+     * cannot be read or is damaged, so a page can say so instead of showing "no report".
+     */
+    fun open(id: String): CrashReport? {
         if (!REPORT_ID.matches(id)) return null
         val file = File(directory, "$id.json")
-        if (!file.isFile || file.length() > MAX_FILE_BYTES) return null
-        return runCatching {
+        if (!file.exists()) return null
+        if (!file.isFile || file.length() > MAX_FILE_BYTES) throw IOException("Crash report is not readable")
+        return try {
             val json = JSONObject(file.readText())
-            require(json.getString("id") == id)
+            if (json.getString("id") != id) throw IOException("Crash report ID mismatch")
             CrashReport(id, json.getLong("createdAt"), json.getString("summary"), json.getString("text"))
-        }.getOrNull()
+        } catch (damaged: org.json.JSONException) {
+            throw IOException("Crash report is damaged", damaged)
+        }
     }
 
     fun delete(id: String) {
@@ -87,6 +97,13 @@ internal class CrashReportStore(private val directory: File, private val retaine
         private val REPORT_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
         fun from(context: Context) = CrashReportStore(File(context.filesDir, "crash-reports"))
+
+        /**
+         * Locale-neutral report header; reports are shared for analysis, so labels stay English.
+         * Older reports used Korean labels; [importLegacy] still reads both forms.
+         */
+        fun header(capturedAt: Long, processName: String, threadName: String): String =
+            "Time: ${java.util.Date(capturedAt)}\nProcess: $processName\nThread: $threadName\n\n"
         private fun legacyId(text: String) = UUID.nameUUIDFromBytes(text.toByteArray(Charsets.UTF_8)).toString()
         private fun legacyTimestamp(text: String): Long? = runCatching {
             val line = text.lineSequence().first()

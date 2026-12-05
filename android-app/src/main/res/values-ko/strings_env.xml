@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Environments -->
+    <string name="env_load_failed">실행환경 목록을 불러오지 못했습니다.</string>
+    <string name="env_rename_failed">실행환경 이름을 변경하지 못했습니다.</string>
+    <string name="env_delete_failed">실행환경을 삭제하지 못했습니다.</string>
+    <string name="env_storage_access_failed">저장소 접근 설정을 변경하지 못했습니다.</string>
+    <string name="env_operation_failed">실행환경 작업을 완료하지 못했습니다.</string>
+    <string name="env_image_install_failed">이미지 설치를 시작하지 못했습니다.</string>
+    <string name="env_cancel_install_failed">설치를 취소하지 못했습니다.</string>
+    <string name="env_delete_title">실행환경을 삭제할까요?</string>
+    <string name="env_remove_software_title">배포판을 제거할까요?</string>
+    <string name="env_remove_software_confirm">제거</string>
+    <string name="env_name_empty">이름을 입력하세요.</string>
+    <plurals name="env_name_too_long">
+        <item quantity="other">%1$d자 이하로 입력하세요.</item>
+    </plurals>
+    <string name="env_name_control">줄바꿈이나 제어 문자는 사용할 수 없습니다.</string>
+    <string name="env_copy_value">%1$s 복사</string>
+    <string name="env_session_untitled">이름 없는 세션</string>
+
+    <!-- AVF image management -->
+    <string name="env_avf_update_components_title">게스트 구성요소를 업데이트할까요?</string>
+    <string name="env_avf_update_image_title">전체 이미지를 업데이트할까요?</string>
+    <string name="env_avf_update_confirm">업데이트</string>
+    <string name="env_avf_rollback_title">이전 이미지로 복구할까요?</string>
+    <string name="env_avf_rollback_confirm">복구</string>
+    <string name="env_avf_discard_title">보관한 이전 이미지를 삭제할까요?</string>
+
+    <!-- Backup -->
+    <string name="env_backup_load_failed">백업 작업 정보를 불러오지 못했습니다.</string>
+    <string name="env_backup_start_failed">작업을 시작하지 못했습니다. 다른 백업이나 복원이 진행 중인지 확인하세요.</string>
+    <string name="env_backup_cancel_failed">작업을 취소하지 못했습니다.</string>
+    <string name="env_backup_export_failed">백업을 만들지 못했습니다. 실행환경을 중지하고 저장 위치를 확인한 뒤 다시 시도하세요.</string>
+    <string name="env_backup_inspect_failed">백업 파일을 확인하지 못했습니다. 파일과 비밀번호를 확인하세요.</string>
+    <string name="env_backup_error_incompatible">다른 기기 아키텍처용으로 만든 백업이라 이 기기에서 복원할 수 없습니다.</string>
+    <string name="env_backup_error_unsupported_format">이 버전의 앱에서 지원하지 않는 백업 형식입니다.</string>
+    <string name="env_backup_error_wrong_password">비밀번호가 틀렸거나 백업 파일이 손상되었습니다.</string>
+    <string name="env_backup_error_damaged">백업 파일이 손상되었거나 완전하지 않습니다. 다른 사본을 선택하세요.</string>
+    <string name="env_backup_error_busy">백업하는 동안 실행환경이 바뀌었습니다. 실행환경을 중지한 뒤 다시 시도하세요.</string>
+    <string name="env_backup_restore_failed">백업을 복원하지 못했습니다. 파일과 비밀번호를 확인한 뒤 다시 시도하세요.</string>
+    <string name="env_backup_interrupted">앱이 중지되어 작업이 중단되었습니다. 같은 파일과 비밀번호로 다시 시도하세요.</string>
+    <plurals name="env_backup_password_short">
+        <item quantity="other">%1$d자 이상 입력하세요.</item>
+    </plurals>
+    <string name="env_backup_password_mismatch">비밀번호가 일치하지 않습니다.</string>
+    <string name="env_backup_password_show">비밀번호 표시</string>
+    <string name="env_backup_password_hide">비밀번호 숨기기</string>
+    <string name="env_backup_need_destination">백업을 시작하려면 저장 위치를 선택하세요.</string>
+    <string name="env_backup_need_consent">백업을 시작하려면 공유 데이터 포함에 동의하세요.</string>
+    <plurals name="env_backup_need_password">
+        <item quantity="other">백업을 시작하려면 비밀번호를 %1$d자 이상 입력하세요.</item>
+    </plurals>
+    <string name="env_backup_need_match">백업을 시작하려면 비밀번호 확인에 같은 비밀번호를 입력하세요.</string>
+    <string name="env_backup_loading">실행환경 정보를 불러오는 중…</string>
+
+    <!-- Workspaces -->
+    <string name="env_workspace_load_failed">워크스페이스를 불러오지 못했습니다.</string>
+    <string name="env_workspace_save_failed">워크스페이스를 저장하지 못했습니다.</string>
+    <string name="env_workspace_delete_failed">워크스페이스를 삭제하지 못했습니다.</string>
+    <string name="env_workspace_launch_failed">실행 구성으로 세션을 시작하지 못했습니다. 연결된 프로필을 확인하세요.</string>
+
+    <!-- Shared directories -->
+    <string name="env_shared_load_failed">공유 디렉터리 목록을 불러오지 못했습니다.</string>
+    <string name="env_shared_save_failed">공유 디렉터리를 저장하지 못했습니다.</string>
+    <string name="env_shared_delete_failed">공유 디렉터리를 삭제하지 못했습니다.</string>
+    <string name="env_shared_delete_title">공유 디렉터리를 삭제할까요?</string>
+
+    <!-- Share to Linux -->
+    <string name="env_share_label">Linux로 보내기</string>
+    <string name="env_share_title">Linux로 보내는 중</string>
+    <string name="env_share_preparing">파일을 준비하는 중…</string>
+    <string name="env_share_progress">%1$s / %2$s</string>
+    <string name="env_share_done">Linux로 보냈습니다: %1$s</string>
+    <string name="env_share_failed">파일을 Linux로 보내지 못했습니다.</string>
+    <string name="env_share_open_failed">공유된 파일을 열 수 없습니다.</string>
+    <string name="env_share_copy_failed">파일을 복사하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.</string>
+    <string name="env_share_interrupted">보내기가 중단되었습니다. 파일을 다시 공유하세요.</string>
+</resources>

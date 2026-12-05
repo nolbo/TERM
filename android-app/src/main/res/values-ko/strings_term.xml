@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="term_runtime_connecting">런타임에 연결하는 중…</string>
+    <string name="term_runtime_reconnecting">런타임 연결이 끊어졌습니다. 다시 연결하는 중…</string>
+    <string name="term_session_preparing">세션을 준비하는 중…</string>
+    <string name="term_launch_timeout">런타임에 연결하지 못해 세션을 시작하지 못했습니다. 다시 시도하세요.</string>
+    <string name="term_profile_environment_missing">이 프로필의 실행환경이 삭제되었거나 사용할 수 없습니다. 프로필을 편집하세요.</string>
+    <string name="term_profile_status_failed">실행환경의 설치 상태를 확인하지 못했습니다. 다시 시도하세요.</string>
+    <string name="term_workspace_launch_failed">실행 구성으로 세션을 시작하지 못했습니다. 실행 구성을 확인하세요.</string>
+    <string name="term_workspaces_load_failed">워크스페이스 정보를 불러오지 못했습니다.</string>
+    <string name="term_workspace_change_failed">워크스페이스를 변경하지 못했습니다.</string>
+    <string name="term_profiles_load_failed">프로필을 불러오지 못했습니다.</string>
+    <string name="term_terminate_failed">세션을 종료하지 못했습니다.</string>
+    <string name="term_rename_failed">세션 이름을 바꾸지 못했습니다.</string>
+    <string name="term_session_create_failed">세션을 시작하지 못했습니다.</string>
+    <string name="term_install_cancel_failed">설치를 취소하지 못했습니다. 다시 시도하세요.</string>
+    <string name="term_operation_runtime">런타임 작업</string>
+    <string name="term_operation_rootless_setup">실행환경 준비</string>
+    <string name="term_operation_rootless_remove">배포판 제거</string>
+    <plurals name="term_close_all_message">
+        <item quantity="other">%1$s에 표시된 세션 %2$d개를 종료합니다. 각 세션에서 실행 중인 작업도 함께 종료됩니다.</item>
+    </plurals>
+    <string name="term_rename_reset_hint">비워 두면 자동으로 정해지는 이름을 사용합니다.</string>
+    <string name="term_rename_reset_action">자동 이름 사용</string>
+    <string name="term_avf_launch_cancel">시작 취소</string>
+    <string name="term_avf_launch_cancelled">AVF 세션 시작을 취소했습니다.</string>
+    <string name="term_avf_launch_failed_message">가상 머신에서 세션을 시작하지 못했습니다. 다시 시도하거나 실행환경 상태를 확인하세요.</string>
+    <string name="term_avf_install_continues">AVF Linux 이미지 설치는 백그라운드에서 계속됩니다.</string>
+    <string name="term_avf_install_show">진행 보기</string>
+    <string name="term_install_error_clip_label">설치 오류</string>
+</resources>

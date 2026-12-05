@@ -1,6 +1,10 @@
 package dev.terminal.runtime.storage
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.requireUser
 import dev.terminal.runtime.session.EnvironmentId
+import dev.terminal.runtime.userError
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,7 +15,7 @@ import java.util.UUID
 data class SharedFolder(val id: String, val name: String, val environments: Set<EnvironmentId>, val androidStorage: Boolean = false) {
     init {
         require(UUID.fromString(id).toString() == id)
-        require(NAME.matches(name)) { "Use 1–64 ASCII letters, digits, underscores or hyphens; start with a letter" }
+        requireUser(NAME.matches(name), R.string.l10n_rt_shared_name_invalid)
         require(environments.size <= 128)
     }
     val guestPath get() = "/mnt/term-shares/$name"
@@ -42,7 +46,7 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
             require(rows.map { it.id }.distinct().size == rows.size && rows.map { it.name }.distinct().size == rows.size)
         }
     }
-    @Synchronized fun requireFolder(id: String) = all().firstOrNull { it.id == id } ?: error("Shared Directory not found")
+    @Synchronized fun requireFolder(id: String) = all().firstOrNull { it.id == id } ?: userError(R.string.l10n_rt_shared_not_found)
     @Synchronized fun disconnectEnvironment(id: EnvironmentId) {
         val rows = all()
         if (rows.any { id in it.environments }) write(JSONArray(rows.map { it.copy(environments = it.environments - id).json() }).toString())
@@ -59,7 +63,7 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
     @Synchronized fun promoteToAndroidStorage(folder: SharedFolder,
         copyVerified: (File, File) -> Unit = SharedFolderTree::copyVerified,
     ) {
-        check(storageGranted()) { "Android 17 AVF 공유에는 모든 파일 접근 권한이 필요합니다. 공유 디렉토리 설정에서 권한을 허용하세요." }
+        checkUser(storageGranted(), R.string.l10n_rt_shared_permission_required)
         val current = all().firstOrNull { it.id == folder.id }
         require(current?.androidStorage != true && !folder.androidStorage)
         val promoted = folder.copy(androidStorage = true)
@@ -83,7 +87,7 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
         val source = directory(folder)
         copyVerified(source, destination)
         ScopedDirectory.open(parent).use { it.sync() }
-        check(storageGranted()) { "공유 디렉토리 전환 중 모든 파일 접근 권한이 해제되었습니다. 원본은 보존됩니다." }
+        checkUser(storageGranted(), R.string.l10n_rt_shared_permission_revoked_during_move)
         write(encoded)
         Files.deleteIfExists(marker.toPath())
     }
@@ -92,7 +96,7 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
      */
     @Synchronized fun restorePrivateStorage(folder: SharedFolder) {
         require(folder.androidStorage && requireFolder(folder.id).androidStorage)
-        check(storageGranted()) { "최신 공유 저장소 데이터를 앱 전용으로 복사하려면 모든 파일 접근 권한이 필요합니다." }
+        checkUser(storageGranted(), R.string.l10n_rt_shared_restore_permission_required)
         val encoded = encodedWith(folder.copy(androidStorage = false))
         val source = directory(folder)
         ensureDirectory(root)
@@ -112,7 +116,7 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
         val target = File(root, stage)
         Files.createDirectory(target.toPath())
         SharedFolderTree.copyVerified(source, target)
-        check(storageGranted()) { "저장소 접근 권한이 해제되었습니다. 최신 원본은 보존됩니다." }
+        checkUser(storageGranted(), R.string.l10n_rt_shared_restore_permission_revoked)
         ScopedDirectory.open(root).use { parent ->
             if (folder.id in parent.names()) {
                 if (backup !in parent.names()) dev.terminal.emulator.ScopedFileAccess.rename(parent.fd, folder.id, parent.fd, backup)
@@ -129,10 +133,10 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
     }
     private fun encodedWith(folder: SharedFolder): String {
         val rows = all()
-        require(rows.none { it.id != folder.id && it.name == folder.name }) { "Shared Directory name already exists" }
-        require(rows.any { it.id == folder.id } || rows.size < 128) { "Shared Directory limit reached" }
+        requireUser(rows.none { it.id != folder.id && it.name == folder.name }, R.string.l10n_rt_shared_name_exists)
+        requireUser(rows.any { it.id == folder.id } || rows.size < 128, R.string.l10n_rt_shared_limit)
         val encoded = JSONArray(rows.filterNot { it.id == folder.id }.plus(folder).map { it.json() }).toString()
-        require(encoded.toByteArray().size <= 128 * 1024) { "Shared Directory settings limit reached" }
+        requireUser(encoded.toByteArray().size <= 128 * 1024, R.string.l10n_rt_shared_settings_too_large)
         return encoded
     }
     /** Serialize validation/publication with rename, connection edits and data deletion. */
@@ -144,7 +148,7 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
     }
     @Synchronized fun <T> withConnection(id: String, environment: EnvironmentId, block: (SharedFolder) -> T): T {
         val folder = requireFolder(id)
-        require(environment in folder.environments) { "Shared Directory permission was revoked" }
+        requireUser(environment in folder.environments, R.string.l10n_rt_shared_connection_revoked)
         return block(folder)
     }
     /** Caller has proved all owners idle and excluded creation and transfers. */
@@ -154,7 +158,7 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
         val pending = Files.exists(marker.toPath(), NOFOLLOW_LINKS)
         if (pending) require(Files.isRegularFile(marker.toPath(), NOFOLLOW_LINKS) && marker.length() == 0L)
         if (folder.androidStorage || pending) {
-            check(storageGranted()) { "공유 디렉토리 데이터를 삭제하려면 모든 파일 접근 권한이 필요합니다." }
+            checkUser(storageGranted(), R.string.l10n_rt_shared_delete_permission_required)
             clearChildIfPresent(File(androidRoot(), "shared-folders"), id)
         }
         clearChildIfPresent(root, id) // Includes the retained private original after conversion.
@@ -168,11 +172,10 @@ class SharedFolderRegistry(private val files: File, private val read: () -> Stri
     fun path(folder: SharedFolder) = File(if (folder.androidStorage) File(androidRoot(), "shared-folders") else root, folder.id)
     fun directory(folder: SharedFolder): File {
         if (folder.androidStorage) {
-            check(storageGranted()) { "공유 디렉토리의 모든 파일 접근 권한이 해제되었습니다. Android 설정에서 다시 허용하세요." }
+            checkUser(storageGranted(), R.string.l10n_rt_shared_access_revoked)
             val target = path(folder)
-            require(Files.isDirectory(target.toPath(), NOFOLLOW_LINKS) && target.canonicalFile == target.absoluteFile) {
-                "Android 공유 디렉토리가 없습니다. 데이터를 보호하기 위해 빈 폴더를 다시 만들지 않습니다."
-            }
+            requireUser(Files.isDirectory(target.toPath(), NOFOLLOW_LINKS) && target.canonicalFile == target.absoluteFile,
+                R.string.l10n_rt_shared_android_missing)
             return target
         }
         ensureDirectory(root)

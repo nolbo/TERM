@@ -1,0 +1,306 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- User-facing runtime failures (RuntimeUserText). -->
+    <string name="l10n_rt_error_generic">Couldn\'t complete the action. Try again.</string>
+
+    <string name="l10n_rt_shared_name_invalid">Use 1–64 letters, digits, underscores (_) or hyphens (-), starting with a letter.</string>
+    <string name="l10n_rt_shared_name_exists">A shared directory with this name already exists.</string>
+    <string name="l10n_rt_shared_limit">No more shared directories can be added.</string>
+    <string name="l10n_rt_shared_settings_too_large">The shared directory settings are too large. Connect fewer environments.</string>
+    <string name="l10n_rt_shared_not_found">The shared directory wasn\'t found. It may have been deleted.</string>
+    <string name="l10n_rt_shared_connection_revoked">This environment is no longer connected to the shared directory.</string>
+    <string name="l10n_rt_shared_permission_required">Moving a shared directory to Android storage requires All files access. Allow it in shared directory settings.</string>
+    <string name="l10n_rt_shared_permission_revoked_during_move">All files access was turned off while the shared directory was being moved. The original was kept.</string>
+    <string name="l10n_rt_shared_restore_permission_required">Copying the latest shared data to app storage requires All files access.</string>
+    <string name="l10n_rt_shared_restore_permission_revoked">Storage access was turned off during the copy. The latest original was kept.</string>
+    <string name="l10n_rt_shared_delete_permission_required">Deleting the shared directory data requires All files access.</string>
+    <string name="l10n_rt_shared_access_revoked">All files access for the shared directory was turned off. Allow it again in Android settings.</string>
+    <string name="l10n_rt_shared_android_missing">The shared directory is missing from Android storage. To protect your data, an empty one isn\'t created in its place.</string>
+    <string name="l10n_rt_shared_switch_close_sessions">Close all sessions before changing where the shared directory is stored.</string>
+    <string name="l10n_rt_shared_delete_close_sessions">Close all sessions before deleting shared directory data.</string>
+    <string name="l10n_rt_shared_switch_finish_jobs">Finish or cancel file operations before switching to app storage.</string>
+    <string name="l10n_rt_shared_delete_finish_jobs">Finish or cancel file operations before deleting a shared directory.</string>
+    <string name="l10n_rt_shared_job_busy">Finish or cancel another file operation, then try again.</string>
+    <string name="l10n_rt_shared_avf_unsupported">AVF environments don\'t support shared directories.</string>
+
+    <string name="l10n_rt_environment_removed">A selected environment was deleted. Refresh the list and try again.</string>
+    <string name="l10n_rt_environment_missing">The environment wasn\'t found. It may have been deleted.</string>
+    <string name="l10n_rt_environment_state_unknown">Couldn\'t check the environment\'s state. Try again shortly.</string>
+    <string name="l10n_rt_environment_has_sessions">This environment has running sessions. End all of them and try again.</string>
+    <string name="l10n_rt_environment_start_failed">Couldn\'t start the environment.</string>
+    <string name="l10n_rt_environment_android_storage_avf">AVF environments don\'t support sharing Android storage.</string>
+    <string name="l10n_rt_environment_android_storage_native">Change internal storage access for the Native environment in Android permission settings.</string>
+    <string name="l10n_rt_environment_not_installed">The distribution isn\'t installed. Choose a profile and approve the installation.</string>
+    <string name="l10n_rt_environment_remove_while_installing">The distribution can\'t be removed while an image is being installed.</string>
+    <string name="l10n_rt_migration_close_all_sessions">Before moving to the accelerated format, end every terminal session in the app and finish any file operations.</string>
+    <string name="l10n_rt_unsupported_abi">This device isn\'t supported. A 64-bit ARM (arm64-v8a) device is required.</string>
+    <string name="l10n_rt_free_space_required">At least %1$s of free space is required.</string>
+    <string name="l10n_rt_setup_timeout">A step didn\'t finish within 20 minutes. Check the network and package state, then try again.</string>
+    <!-- %1$s is the environment name. -->
+    <string name="l10n_rt_environment_default_name">%1$s environment</string>
+
+    <string name="l10n_rt_sessions_unverified">Couldn\'t check session state. Try again shortly.</string>
+    <string name="l10n_rt_session_not_found">The session wasn\'t found. It may have ended.</string>
+    <string name="l10n_rt_session_service_unavailable">Couldn\'t connect to the session service. Try again shortly.</string>
+    <string name="l10n_rt_session_changed">The session connection changed or the session ended.</string>
+    <string name="l10n_rt_session_title_empty">Enter a session name.</string>
+    <string name="l10n_rt_session_title_too_long">The session name is too long.</string>
+    <string name="l10n_rt_session_title_control">Session names can\'t contain line breaks or control characters.</string>
+    <string name="l10n_rt_ssh_key_missing">The imported SSH key wasn\'t found. Choose the key file again in the profile.</string>
+    <string name="l10n_rt_input_unavailable">The input queue is full or the session can\'t be reached.</string>
+    <string name="l10n_rt_output_dropped_reconnect">Some output may be missing from while the connection was lost.</string>
+    <plurals name="l10n_rt_output_dropped_bytes">
+        <item quantity="one">Output fell behind, so %1$d byte of older output was discarded.</item>
+        <item quantity="other">Output fell behind, so %1$d bytes of older output were discarded.</item>
+    </plurals>
+
+    <string name="l10n_rt_workspace_limit">No more workspaces can be added.</string>
+    <string name="l10n_rt_workspace_not_found">The workspace wasn\'t found. It may have been deleted.</string>
+    <string name="l10n_rt_workspace_profile_removed">A profile used by a launch configuration was deleted. Check the launch configurations.</string>
+    <string name="l10n_rt_workspace_busy">This workspace has sessions or sessions that are starting.</string>
+    <string name="l10n_rt_workspace_not_temporary">This workspace is no longer temporary.</string>
+    <string name="l10n_rt_workspace_too_large">The workspace settings are too large. Remove some launch configurations.</string>
+    <string name="l10n_rt_name_invalid">Names must be 1–128 characters with no line breaks.</string>
+    <string name="l10n_rt_title_invalid">Titles must be at most 128 characters with no line breaks.</string>
+
+    <string name="l10n_rt_image_operation_active">An image operation is in progress. Try again when it finishes.</string>
+    <string name="l10n_rt_image_update_protected">Image updates are supported only for unprotected AVF VMs.</string>
+    <string name="l10n_rt_image_not_approved">No approved AVF image is available.</string>
+    <string name="l10n_rt_image_not_bundled">This app version has no AVF installation image for this distribution.</string>
+    <string name="l10n_rt_image_storage_occupied">The image storage already has files, so they can\'t be replaced automatically.</string>
+    <string name="l10n_rt_image_install_required">Install the distribution image in the AVF environment settings.</string>
+    <string name="l10n_rt_image_install_failed">Couldn\'t install the AVF image automatically. Install it again from the environment settings.</string>
+    <string name="l10n_rt_image_download_failed">Couldn\'t download the AVF image. Check the network connection and try again.</string>
+    <string name="l10n_rt_image_install_cancelled">The AVF image installation was cancelled.</string>
+    <string name="l10n_rt_image_integrity_installed">Couldn\'t verify the integrity of the installed AVF image.</string>
+    <string name="l10n_rt_image_integrity_new">Couldn\'t verify the integrity of the new AVF image.</string>
+    <string name="l10n_rt_image_catalog_mismatch">The new image doesn\'t match the approved image list.</string>
+    <string name="l10n_rt_image_no_maintenance">The new AVF image doesn\'t support guest management.</string>
+    <string name="l10n_rt_image_older_format">Can\'t update to an older disk format. Use previous-version recovery instead.</string>
+    <string name="l10n_rt_image_full_update_required">This image has a different kernel or root disk format. Use a full image update.</string>
+    <string name="l10n_rt_image_update_cancelled">The AVF update was interrupted. The existing environment was kept.</string>
+    <string name="l10n_rt_package_init_disconnected">The AVF setup service disconnected. Request the package list update again.</string>
+    <string name="l10n_rt_package_init_unavailable">Couldn\'t connect to the AVF setup service.</string>
+    <string name="l10n_rt_package_init_unsupported">This AVF Linux image doesn\'t support automatic package list setup.</string>
+    <string name="l10n_rt_package_init_not_requested">This image didn\'t request automatic package list setup.</string>
+    <string name="l10n_rt_package_init_boot_failed">Couldn\'t prepare the first AVF start.</string>
+    <string name="l10n_rt_package_init_incomplete">The package list update didn\'t finish.</string>
+    <string name="l10n_rt_package_init_cancelled">Package list setup was interrupted. You can try again.</string>
+
+    <!-- %1$s is the environment name. -->
+    <string name="l10n_rt_avf_status_unknown">%1$s: Couldn\'t check the AVF state. Existing sessions and data were kept.</string>
+    <string name="l10n_rt_avf_share_recovery_failed">%1$s: Couldn\'t restore the shared directory connection. Sessions and the VM keep running. To use sharing again, save your work, stop the environment and start it again.</string>
+    <string name="l10n_rt_avf_vm_stopped">%1$s: The VM stopped. Saved environment data was kept, and you can open a new session from a profile.</string>
+    <plurals name="l10n_rt_avf_vm_stopped_sessions">
+        <item quantity="one">%1$s: The VM stopped and %2$d session was closed. Saved environment data was kept, and you can open a new session from a profile.</item>
+        <item quantity="other">%1$s: The VM stopped and %2$d sessions were closed. Saved environment data was kept, and you can open a new session from a profile.</item>
+    </plurals>
+
+    <!-- Operation names shown as "<operation> failed: <message>". -->
+    <string name="l10n_rt_op_terminal_update">Terminal update</string>
+    <string name="l10n_rt_op_input">Sending input</string>
+    <string name="l10n_rt_op_avf_storage_revoke">Revoking AVF storage access</string>
+    <string name="l10n_rt_op_session_refresh">Refreshing sessions</string>
+    <string name="l10n_rt_op_session_attach">Attaching to the session</string>
+    <string name="l10n_rt_op_session_detach">Detaching from the session</string>
+    <string name="l10n_rt_op_terminal_resize">Resizing the terminal</string>
+    <string name="l10n_rt_op_session_rename">Renaming the session</string>
+    <string name="l10n_rt_op_end_all_sessions">Ending all sessions</string>
+    <string name="l10n_rt_op_session_cleanup">Cleaning up sessions</string>
+    <string name="l10n_rt_op_output_dropped">Terminal output</string>
+    <string name="l10n_rt_op_avf_connection">AVF connection</string>
+    <string name="l10n_rt_op_environment">Environment operation</string>
+
+    <!-- Environment status; %1$s is the distribution name. -->
+    <string name="l10n_rt_status_checking">Checking %1$s.</string>
+    <string name="l10n_rt_status_ready">%1$s is set up and its shell runs.</string>
+    <string name="l10n_rt_status_native_ready">Starts right away in the profile\'s environment.</string>
+    <string name="l10n_rt_unavailable_native">The Native environment isn\'t available in this app version.</string>
+    <string name="l10n_rt_unavailable_userspace_checking">Preparing the selected Userspace Linux environment.</string>
+    <string name="l10n_rt_unavailable_userspace_ready">Couldn\'t start a session in the selected Userspace Linux environment.</string>
+    <string name="l10n_rt_unavailable_avf">AVF requires a supported device, privileged permissions and the system SDK driver.</string>
+
+    <!-- Ongoing service notification. -->
+    <string name="l10n_rt_notification_channel">Running sessions</string>
+    <plurals name="l10n_rt_notification_sessions">
+        <item quantity="one">%1$d running session</item>
+        <item quantity="other">%1$d running sessions</item>
+    </plurals>
+    <plurals name="l10n_rt_notification_environments">
+        <item quantity="one">%1$d running environment</item>
+        <item quantity="other">%1$d running environments</item>
+    </plurals>
+    <string name="l10n_rt_notification_working">Working on environments</string>
+    <string name="l10n_rt_notification_sessions_text">Sessions keep running in the background after you close the terminal.</string>
+    <string name="l10n_rt_notification_environments_text">You can stop environments from their details screen.</string>
+    <string name="l10n_rt_notification_working_text">Processing the requested environment work.</string>
+    <string name="l10n_rt_notification_end_all">End all sessions</string>
+
+    <!-- ===== Runtime progress, status and failure text (localized from former Korean literals). ===== -->
+    <!-- Rootless install and setup phases (RootlessPhase). -->
+    <string name="l10n_rt_phase_waiting">Waiting for another installation</string>
+    <string name="l10n_rt_phase_executable">Checking executables</string>
+    <string name="l10n_rt_phase_storage">Checking storage</string>
+    <string name="l10n_rt_phase_download">Downloading the distribution image</string>
+    <string name="l10n_rt_phase_checksum">Verifying integrity</string>
+    <string name="l10n_rt_phase_extract">Extracting safely</string>
+    <string name="l10n_rt_phase_activate">Activating the installation</string>
+    <string name="l10n_rt_phase_migrate">Moving to the accelerated format</string>
+    <string name="l10n_rt_phase_packages">Installing the distribution\'s base system</string>
+    <string name="l10n_rt_phase_package_index">Updating package lists</string>
+    <string name="l10n_rt_phase_package_recovery">Checking and recovering earlier package work</string>
+    <string name="l10n_rt_phase_package_plan">Checking base packages and dependencies</string>
+    <string name="l10n_rt_phase_package_download">Downloading packages</string>
+    <string name="l10n_rt_phase_package_install">Unpacking and installing packages</string>
+    <string name="l10n_rt_phase_package_upgrade">Upgrading installed packages</string>
+    <string name="l10n_rt_phase_package_check">Checking package integrity and dependencies</string>
+    <string name="l10n_rt_phase_package_hooks">Running package post-install steps</string>
+    <string name="l10n_rt_phase_configure">Configuring the distribution</string>
+    <string name="l10n_rt_phase_locale">Generating locales</string>
+    <string name="l10n_rt_phase_timezone">Checking the time zone</string>
+    <string name="l10n_rt_phase_home">Completing user shell settings</string>
+    <string name="l10n_rt_phase_verify">Verifying the base environment</string>
+    <string name="l10n_rt_phase_verify_packages">Verifying the package database</string>
+    <string name="l10n_rt_phase_verify_commands">Verifying base commands</string>
+    <string name="l10n_rt_phase_verify_locale">Verifying locale, home and time zone</string>
+    <string name="l10n_rt_phase_ready">Rootless is ready</string>
+    <string name="l10n_rt_phase_cancelled">Installation cancelled</string>
+    <!-- %1$s is a phase name, %2$s the reason. -->
+    <string name="l10n_rt_phase_failed">%1$s failed: %2$s</string>
+    <string name="l10n_rt_phase_failed_plain">%1$s failed.</string>
+    <string name="l10n_rt_setup_failed">%1$s setup failed.</string>
+    <string name="l10n_rt_startup_failed">%1$s couldn\'t start.</string>
+    <!-- Rootless install progress details. -->
+    <string name="l10n_rt_progress_storage">Checking ARM64 support and free space for the installation.</string>
+    <string name="l10n_rt_progress_download_pinned">Downloading the pinned %1$s ARM64 image.</string>
+    <string name="l10n_rt_progress_download">Downloading the %1$s image</string>
+    <string name="l10n_rt_progress_checksum">Verifying the SHA-256 of the downloaded image.</string>
+    <string name="l10n_rt_progress_checksum_running">Verifying the image SHA-256</string>
+    <string name="l10n_rt_progress_extract">Extracting the verified image into an isolated installation directory.</string>
+    <string name="l10n_rt_progress_extract_count">%1$d files processed · %2$d MiB extracted</string>
+    <string name="l10n_rt_progress_ue2_link_store">Hard links aren\'t available, so they\'re emulated with the ue2 link store</string>
+    <string name="l10n_rt_progress_proot_link_emulation">Hard links aren\'t available, so PRoot link emulation is used. File acceleration is turned off</string>
+    <string name="l10n_rt_progress_activate">Activating the finished rootfs atomically.</string>
+    <string name="l10n_rt_progress_executable">Checking the files the shell needs</string>
+    <string name="l10n_rt_progress_ready">Checked the %1$s base system and shell</string>
+    <string name="l10n_rt_progress_migration_recovery">Recovering the interrupted move while keeping existing packages and files</string>
+    <string name="l10n_rt_progress_migration_recovered">Recovery finished. Acceleration applies to new sessions without changing the storage format</string>
+    <string name="l10n_rt_progress_waiting">Starts when installation or maintenance of another environment finishes</string>
+    <string name="l10n_rt_progress_home">Keeping existing user settings and restoring missing shell settings</string>
+    <string name="l10n_rt_progress_index_download">Downloading package lists</string>
+    <string name="l10n_rt_progress_index_refresh">Updating package lists</string>
+    <string name="l10n_rt_progress_packages_download">Downloading packages</string>
+    <string name="l10n_rt_progress_packages_install">Installing packages</string>
+    <string name="l10n_rt_progress_lock_wait">Waiting for another package operation to release its lock</string>
+    <string name="l10n_rt_progress_upgrade_plan">Checking upgrade targets and dependencies</string>
+    <string name="l10n_rt_progress_package_check">Checking package signatures, integrity and file conflicts</string>
+    <string name="l10n_rt_progress_package_hooks">Running package post-install steps</string>
+    <!-- %1$s is a package name. -->
+    <string name="l10n_rt_progress_package_unpacking">%1$s · unpacking</string>
+    <string name="l10n_rt_progress_package_configuring">%1$s · configuring</string>
+    <string name="l10n_rt_progress_package_installed">%1$s · installed</string>
+    <string name="l10n_rt_progress_package_processing">%1$s · processing</string>
+    <string name="l10n_rt_progress_package_recovery">%1$s · recovering earlier setup</string>
+    <string name="l10n_rt_progress_package_upgrading">%1$s · upgrading</string>
+    <string name="l10n_rt_progress_package_installing">%1$s · installing</string>
+    <string name="l10n_rt_progress_package_downloading">%1$s · downloading</string>
+    <string name="l10n_rt_exit_code">Exit code %1$d\n%2$s</string>
+    <!-- Rootless status reasons and failures; %1$s is the distribution name where present. -->
+    <string name="l10n_rt_rootless_install_cancelled">The installation was cancelled. Installing again recovers the interrupted work.</string>
+    <string name="l10n_rt_rootless_environment_required">The base environment needs to be completed</string>
+    <string name="l10n_rt_rootless_proot_loader_required">The app\'s PRoot loader is required</string>
+    <string name="l10n_rt_rootless_proot_required">The app\'s PRoot is required</string>
+    <string name="l10n_rt_rootless_rootfs_required">The %1$s rootfs is required</string>
+    <string name="l10n_rt_rootless_rootfs_missing">The %1$s rootfs isn\'t installed</string>
+    <string name="l10n_rt_rootless_shell_missing">/bin/sh in the %1$s rootfs is missing or can\'t run</string>
+    <string name="l10n_rt_rootless_package_manager_missing">The %1$s package manager is missing or can\'t run</string>
+    <string name="l10n_rt_profile_setup_required">Base tools and the user environment need to be completed</string>
+    <string name="l10n_rt_profile_tools_missing">Base tools are missing. Complete the environment</string>
+    <string name="l10n_rt_profile_home_required">Default home settings are required</string>
+    <string name="l10n_rt_profile_login_shell_required">Login shell settings are required</string>
+    <string name="l10n_rt_profile_timezone_required">Time zone settings are required</string>
+    <string name="l10n_rt_home_not_directory">The distribution home must be a real directory</string>
+    <!-- %1$s is a file name such as .bashrc. -->
+    <string name="l10n_rt_home_default_missing">The distribution image has no default %1$s file</string>
+    <string name="l10n_rt_storage_marker_invalid">The Rootless storage format marker isn\'t a valid regular file. The existing installation was kept</string>
+    <string name="l10n_rt_storage_format_unsupported">The Rootless storage format is unsupported or damaged. The existing installation was kept</string>
+    <!-- Accelerated (native hard link) format migration. -->
+    <string name="l10n_rt_migration_pending">A move to the accelerated format was interrupted. Close every terminal session in the app and it\'s recovered automatically when the next session starts</string>
+    <string name="l10n_rt_migration_recovery_failed">Couldn\'t recover the interrupted move</string>
+    <string name="l10n_rt_migration_parent_invalid">The parent of a migration target isn\'t a real directory</string>
+    <string name="l10n_rt_migration_ue2_refused">The ue2 link store format can\'t be moved to the native hard link format</string>
+    <string name="l10n_rt_migration_path_invalid">A migration target path isn\'t a real directory: %1$s</string>
+    <!-- %1$s is the diagnostic step, %2$s the failure details. -->
+    <string name="l10n_rt_migration_probe_failed">Couldn\'t move to the accelerated format because a hard link test failed. The existing installation was kept.\nDiagnostic step: %1$s\nTarget: a temporary test file in app storage\n%2$s\nThis message alone doesn\'t confirm a device policy block or missing hard link support. When you report the problem, include the diagnostic information above with the app version, Android version and device model.</string>
+    <string name="l10n_rt_migration_cause">Cause: %1$s</string>
+    <string name="l10n_rt_migration_cause_nested">Underlying cause: %1$s</string>
+    <string name="l10n_rt_migration_no_reason">The operating system gave no detailed reason</string>
+    <string name="l10n_rt_migration_link_damaged">An emulated link is damaged or out of range: %1$s</string>
+    <string name="l10n_rt_migration_link_count">The emulated link count doesn\'t match. Check whether a link points to another distribution or external storage: %1$s</string>
+    <string name="l10n_rt_migration_link_unknown">An emulated link is unrecognized or points to external storage: %1$s</string>
+    <string name="l10n_rt_migration_special_file">Special files can\'t be moved automatically. The existing installation was kept: %1$s</string>
+    <string name="l10n_rt_migration_verify_failed">Couldn\'t verify native hard links</string>
+    <string name="l10n_rt_migration_transaction_left">The temporary migration directory needs to be checked: %1$s</string>
+    <string name="l10n_rt_migration_journal_foreign">The migration record belongs to another distribution or is unknown. Run the move again from that distribution</string>
+    <!-- Userspace engine v2 (ue2) installation, sessions, backups and restores. -->
+    <string name="l10n_rt_ue2_unavailable">Couldn\'t prepare Userspace engine v2 (ue2) for this environment. Check the environment again</string>
+    <!-- %1$s is the loader's reason. -->
+    <string name="l10n_rt_ue2_engine_unavailable">Userspace engine v2 (libue2.so) in the app can\'t run.</string>
+    <string name="l10n_rt_ue2_native_links_changed">This device storage\'s hard link behavior changed during installation, so the Userspace engine v2 (ue2) environment couldn\'t be completed. Try again</string>
+    <string name="l10n_rt_ue2_stale_home_stubs">Home still has hard links to an earlier ue2 link store, so a new link store can\'t be installed. Their data was already deleted. Remove the environment together with its home, then install</string>
+    <string name="l10n_rt_ue2_restored_native_refused">The restored data needs the real hard link storage format, but this device storage doesn\'t allow hard links, so the Userspace engine v2 (ue2) environment can\'t be installed</string>
+    <string name="l10n_rt_ue2_restored_format_unsupported">Userspace engine v2 (ue2) can\'t open the storage format of the restored data</string>
+    <string name="l10n_rt_ue2_home_stubs_refused">The data of ue2 hard links in home wasn\'t found in the ue2 link store, so the environment can\'t be removed while keeping home. Remove home too</string>
+    <string name="l10n_rt_ue2_link_name_newline">Hard link names created with ue2 can\'t contain line breaks: %1$s</string>
+    <string name="l10n_rt_ue2_link_timeout">Hard link emulation didn\'t finish in time</string>
+    <!-- %1$d is the link count, %2$d the exit code, %3$s the command output. -->
+    <string name="l10n_rt_ue2_link_failed">ue2 couldn\'t create %1$d hard links (exit code %2$d)\n%3$s</string>
+    <string name="l10n_rt_ue2_link_not_created">ue2 didn\'t create a hard link: %1$s</string>
+    <string name="l10n_rt_ue2_link_store_proot_refused">This environment uses the ue2 link store format, so PRoot can\'t open it</string>
+    <string name="l10n_rt_ue2_format_unsupported">ue2 doesn\'t open this storage format (%1$s). It works only with new environments created with ue2</string>
+    <string name="l10n_rt_ue2_proot_acceleration_refused">PRoot acceleration and the NSS cache can\'t be used with ue2</string>
+    <string name="l10n_rt_ue2_proot_options_refused">PRoot experimental options and acceleration can\'t be used with ue2</string>
+    <string name="l10n_rt_ue2_link_store_missing">The ue2 link store (%1$s) is missing, so this environment can\'t be opened</string>
+    <!-- %1$d is the limit, %2$d the requested count. -->
+    <string name="l10n_rt_ue2_bind_limit">ue2 can connect at most %1$d binds and shared folders in total (%2$d requested). Use fewer shared folders</string>
+    <string name="l10n_rt_ue2_bind_colon">ue2 bind guest paths can\'t contain \':\': %1$s</string>
+    <string name="l10n_rt_ue2_record_unreadable">Couldn\'t read a ue2 ownership and permission record, so the backup stopped: %1$s (%2$s)</string>
+    <string name="l10n_rt_ue2_link_data_missing">Hard link data wasn\'t found in the ue2 link store, so the backup can\'t continue: %1$s</string>
+    <string name="l10n_rt_ue2_restore_name_newline">Names restored with ue2 can\'t contain line breaks: %1$s</string>
+    <string name="l10n_rt_ue2_rootfs_root_hidden">/root in rootfs is hidden by home, so ue2 can\'t apply ownership, permissions and hard links there: %1$s</string>
+    <string name="l10n_rt_ue2_backup_components">A ue2 backup can contain only home and rootfs: %1$s</string>
+    <string name="l10n_rt_ue2_restore_timeout">The ue2 restore step didn\'t finish in time</string>
+    <!-- %1$d is the exit code, %2$s the command output. -->
+    <string name="l10n_rt_ue2_restore_failed">ue2 couldn\'t restore ownership, permissions and hard links (exit code %1$d)\n%2$s</string>
+    <string name="l10n_rt_ue2_meta_not_restored">ue2 didn\'t restore ownership and permissions: %1$s</string>
+    <string name="l10n_rt_ue2_data_needs_full">Home has ownership and permission records, device files or hard links, which a data backup of a Userspace engine v2 (ue2) environment can\'t keep. Use a full backup</string>
+    <string name="l10n_rt_ue2_restore_tree_changed">The ue2 restore command changed the restored environment\'s directories unexpectedly. The restore was cancelled</string>
+    <string name="l10n_rt_ue2_store_missing">The ue2 link store is missing, so hard link data can\'t be read and the backup can\'t continue</string>
+    <string name="l10n_rt_ue2_store_ambiguous">A ue2 link store remains without a rootfs, so hard links in home can\'t be resolved and the backup can\'t continue</string>
+    <string name="l10n_rt_ue2_cross_link">Hard links between home and rootfs can\'t be restored in a ue2 environment, so the backup can\'t continue</string>
+    <string name="l10n_rt_ue2_device_link">Hard-linked device files aren\'t supported in ue2 environment backups</string>
+    <string name="l10n_rt_ue2_workspace_refused">Backups of Userspace engine v2 (ue2) environments can\'t include the workspace</string>
+    <string name="l10n_rt_ue2_restore_unavailable">This is a backup of a Userspace engine v2 (ue2) environment. It can be restored only as a ue2 environment, in an app build that includes ue2, never as a PRoot environment</string>
+    <string name="l10n_rt_ue2_link_store_proot_backup">A PRoot environment has the ue2 link store format, so it can\'t be backed up</string>
+    <!-- Storage, AVF state and resources. -->
+    <string name="l10n_rt_legacy_workspace_links">Deleting the environment was blocked because the old /workspace has symbolic or emulated links. Keep the link targets with a full backup of the environment, then clean up those files.</string>
+    <string name="l10n_rt_avf_share_restart_required">Stop the AVF environment that used the shared directory, then start it again. Existing data is kept.</string>
+    <string name="l10n_rt_avf_memory_low">Not enough memory for automatic AVF sizing. Stop another environment or adjust the memory setting.</string>
+    <string name="l10n_rt_avf_ready">The AVF virtual machine is ready</string>
+    <string name="l10n_rt_avf_preparing">Preparing the AVF Debian image</string>
+    <string name="l10n_rt_avf_booting">Starting the AVF Linux virtual machine</string>
+    <string name="l10n_rt_avf_stopping">Stopping the AVF virtual machine</string>
+    <string name="l10n_rt_avf_select_profile">Choose an AVF profile to check support and permissions and start a session</string>
+    <!-- AVF image installation notification. -->
+    <string name="l10n_rt_image_notification_channel">AVF image installation</string>
+    <string name="l10n_rt_image_notification_title">Installing the AVF Linux image</string>
+    <string name="l10n_rt_image_notification_manifest">Checking installation details</string>
+    <string name="l10n_rt_image_notification_download">Downloading and extracting the image</string>
+    <string name="l10n_rt_image_notification_verify">Verifying image integrity</string>
+    <string name="l10n_rt_image_notification_install">Installing and finally verifying the image</string>
+    <string name="l10n_rt_image_notification_boot">Preparing the distribution\'s first start</string>
+    <string name="l10n_rt_image_notification_apt_refresh">Fetching the latest package lists</string>
+    <string name="l10n_rt_image_notification_update">Updating guest components and moving user data</string>
+    <string name="l10n_rt_image_notification_complete">Image installed</string>
+    <string name="l10n_rt_image_notification_preparing">Preparing the image installation</string>
+</resources>

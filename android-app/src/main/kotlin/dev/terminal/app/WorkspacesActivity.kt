@@ -5,6 +5,8 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.WorkspacesScreen
+import dev.terminal.app.ui.runtimeResultMessage
+import dev.terminal.app.ui.userFacingMessage
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.workspace.*
 import kotlinx.coroutines.*
@@ -20,25 +22,31 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
         private set
     private val binding = RuntimeServiceBinding(this,
         onConnected = { connected = true; refresh() },
-        onDisconnected = { connected = false; error = getString(R.string.runtime_disconnected) })
+        onDisconnected = { connected = false; error = getString(R.string.runtime_disconnected) },
+        onBindFailed = { error = getString(R.string.runtime_disconnected) })
     private val runtime: IRuntimeService? get() = binding.runtime
     override fun onStop() { connected = false; super.onStop() }
     protected fun refresh() {
-        val service = runtime ?: return
+        // Without a service, Retry binds again; onConnected reads once it connects.
+        val service = runtime ?: run { if (!binding.retry()) error = getString(R.string.runtime_disconnected); return }
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { WorkspaceRegistry.State.parse(service.workspacesJson) } }
-            if (runtime === service) { state = result.getOrNull(); error = result.exceptionOrNull()?.message }
+            if (runtime === service) result
+                .onSuccess { state = it; error = null }
+                // A loaded list stays; the failure is shown on the page.
+                .onFailure { error = userFacingMessage(it, R.string.env_workspace_load_failed) }
         }
     }
-    protected fun mutate(done: () -> Unit, action: (IRuntimeService) -> String) {
+    /** [fallback] names the operation for failures without a service message. */
+    protected fun mutate(done: () -> Unit, fallback: Int = R.string.env_workspace_save_failed, action: (IRuntimeService) -> String) {
         val service = runtime ?: run { error = getString(R.string.runtime_disconnected); return }
         if (saving) return
         saving = true
         lifecycleScope.launch {
-            val failure = withContext(Dispatchers.IO) { runCatching { action(service) }.getOrElse { it.message ?: "Runtime unavailable" } }
-            error = failure.takeIf(String::isNotEmpty)
-            if (failure.isEmpty()) done()
+            val result = withContext(Dispatchers.IO) { runCatching { action(service) } }
+            val message = runtimeResultMessage(result, fallback)
             saving = false
+            if (message == null) done() else error = message
         }
     }
 }
@@ -49,6 +57,7 @@ class WorkspacesActivity : WorkspaceSettingsActivity() {
         compose { WorkspacesScreen(state, error, connected, { finish() },
             onCreate = { startActivity(WorkspaceEditActivity.intent(this)) },
             onEdit = { startActivity(WorkspaceEditActivity.intent(this, it.id)) }, saving = saving,
-            onReorder = { ids -> mutate({ refresh() }) { it.reorderWorkspaces(org.json.JSONArray(ids).toString()) } }) }
+            onReorder = { ids -> mutate({ refresh() }) { it.reorderWorkspaces(org.json.JSONArray(ids).toString()) } },
+            onRetry = { error = null; refresh() }, onErrorShown = { error = null }) }
     }
 }

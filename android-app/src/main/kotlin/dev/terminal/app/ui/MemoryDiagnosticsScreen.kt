@@ -17,7 +17,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -29,6 +30,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.MemorySnapshot
 import dev.terminal.app.R
+import dev.terminal.app.memoryAreaDarkColors
+import dev.terminal.app.memoryAreaLightColors
 import dev.terminal.app.memoryBytes
 import dev.terminal.app.memoryCompositionSegments
 import dev.terminal.app.memoryRatio
@@ -41,10 +44,11 @@ private val memoryAreas = listOf(
 )
 
 // Category colors are stable across cards and snapshots; they do not indicate severity.
-private val memoryAreaColors = listOf(
-    Color(0xFFC4ADD9), Color(0xFFD8B477), Color(0xFFD694A7), Color(0xFFADB183),
-    Color(0xFFC5916F), Color(0xFFAFB5BD), Color(0xFF9983B6),
-)
+// The set follows the theme's lightness so every segment keeps 3:1 contrast on the card.
+@Composable
+private fun memoryAreaColors(): List<Color> =
+    (if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) memoryAreaDarkColors else memoryAreaLightColors)
+        .map { Color(0xFF000000 or it.toLong()) }
 
 @Composable
 internal fun MemoryDiagnosticsScreen(snapshot: MemorySnapshot?, loading: Boolean, onBack: () -> Unit, onRefresh: () -> Unit) {
@@ -56,19 +60,8 @@ internal fun MemoryDiagnosticsScreen(snapshot: MemorySnapshot?, loading: Boolean
         LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item(key = "refresh") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(stringResource(R.string.memory_diagnostics_description), Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FilledTonalButton(onClick = onRefresh, enabled = !loading, shapes = ButtonDefaults.shapes()) {
-                        if (loading) LoadingIndicator(Modifier.size(ButtonDefaults.IconSize))
-                        else Icon(painterResource(R.drawable.ic_material_symbol_refresh_24), null, Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text(stringResource(R.string.refresh))
-                    }
-                }
-            }
+            item(key = "description") { SettingsDescription(stringResource(R.string.memory_diagnostics_description)) }
+            item(key = "refresh") { DiagnosticsRefreshRow(loading, onRefresh) }
             item(key = "device") {
                 MemoryCard(R.string.memory_device) {
                     MemoryUsageMetric(R.string.memory_device, R.string.memory_device_used, device?.used, device?.total,
@@ -105,7 +98,7 @@ internal fun MemoryDiagnosticsScreen(snapshot: MemorySnapshot?, loading: Boolean
                         val swapFree = guest.memoryBytes("swapFree")
                         MemoryStat(R.string.memory_avf_swap, if (swapTotal != null && swapFree != null && swapFree <= swapTotal) swapTotal - swapFree else null)
                         Text(if (total == null) stringResource(R.string.memory_avf_unavailable) else
-                            stringResource(R.string.memory_avf_cpu, guest.optInt("cpus"), guest.optInt("loadMilli") / 1000.0),
+                            pluralStringResource(R.plurals.memory_avf_cpu, guest.optInt("cpus"), guest.optInt("cpus"), guest.optInt("loadMilli") / 1000.0),
                             style = MaterialTheme.typography.bodySmall)
                         val pressure = guest.optInt("pressureMilli", -1)
                         if (pressure >= 0) Text(stringResource(R.string.memory_avf_pressure, pressure / 1000.0),
@@ -214,7 +207,7 @@ private fun MemoryCompositionBar(section: Int, values: List<Long?>, total: Long?
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         else {
             MemoryCompositionProgressIndicator(composition.fractions,
-                (1.0 - composition.difference.toDouble() / requireNotNull(total)).toFloat())
+                (1.0 - composition.difference.toDouble() / requireNotNull(total)).toFloat(), memoryAreaColors())
             difference?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -222,7 +215,7 @@ private fun MemoryCompositionBar(section: Int, values: List<Long?>, total: Long?
 }
 
 @Composable
-private fun MemoryCompositionProgressIndicator(fractions: List<Double>, progress: Float) {
+private fun MemoryCompositionProgressIndicator(fractions: List<Double>, progress: Float, colors: List<Color>) {
     val stopColor = ProgressIndicatorDefaults.linearColor
     val first = fractions.indexOfFirst { it > 0.0 }
     val last = fractions.indexOfLast { it > 0.0 }
@@ -243,7 +236,7 @@ private fun MemoryCompositionProgressIndicator(fractions: List<Double>, progress
                     val inset = minOf(halfGap, width / 4f)
                     val left = (size.width * start).toFloat() + if (index == first) 0f else inset
                     val right = (size.width * end).toFloat() - if (index == last) 0f else inset
-                    drawRoundRect(memoryAreaColors[index],
+                    drawRoundRect(colors[index],
                         topLeft = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - right else left, 0f),
                         size = Size((right - left).coerceAtLeast(0f), size.height), cornerRadius = CornerRadius(radius))
                 }
@@ -260,6 +253,7 @@ private fun MemoryCompositionProgressIndicator(fractions: List<Double>, progress
 @Composable
 private fun MemoryCompositionCard(section: Int, process: JSONObject?) {
     val total = process?.memoryBytes("total")
+    val colors = memoryAreaColors()
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -272,7 +266,7 @@ private fun MemoryCompositionCard(section: Int, process: JSONObject?) {
             MemoryCompositionBar(section, memoryAreas.map { (key, _) -> process?.memoryBytes(key) }, total)
             memoryAreas.forEachIndexed { index, (key, title) ->
                 MemoryUsageMetric(section, title, process?.memoryBytes(key), total, R.string.memory_percentage_of_pss,
-                    showReference = false, showBar = false, categoryColor = memoryAreaColors[index])
+                    showReference = false, showBar = false, categoryColor = colors[index])
             }
             if (section == R.string.memory_app_total) Text(stringResource(R.string.memory_pss_caveat),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

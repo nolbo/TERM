@@ -1,5 +1,7 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.requireUser
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -23,17 +25,14 @@ internal object RootlessEnvironmentProfile {
 
     fun validate(layout: RootlessDebianLayout): Result<Unit> = runCatching {
         layout.validateInstalledRootfs().getOrThrow()
-        require(readRootlessFile(layout.rootfs, MARKER)?.trim() == VERSION) { "기본 도구와 사용자 환경 보완이 필요합니다" }
+        requireUser(readRootlessFile(layout.rootfs, MARKER)?.trim() == VERSION, R.string.l10n_rt_profile_setup_required)
         val linkStore = Ue2LinkStore.storeFor(layout.rootfs)
-        require(commands(layout.distribution).all { command -> listOf("usr/bin", "bin", "usr/sbin").any {
-            Ue2LinkStore.hostFile(linkStore, File(layout.rootfs, "$it/$command")).canExecute() } }) {
-            "기본 도구가 누락되었습니다. 환경 보완을 실행하세요"
-        }
-        require(Files.exists(File(layout.home, ".bashrc").toPath(), NOFOLLOW_LINKS)) { "기본 홈 설정이 필요합니다" }
-        require(listOf(".profile", ".bash_profile", ".bash_login").any { Files.exists(File(layout.home, it).toPath(), NOFOLLOW_LINKS) }) {
-            "로그인 셸 설정이 필요합니다"
-        }
-        require(resolveRootlessFile(layout.rootfs, "etc/localtime")?.isFile == true) { "시간대 설정이 필요합니다" }
+        requireUser(commands(layout.distribution).all { command -> listOf("usr/bin", "bin", "usr/sbin").any {
+            Ue2LinkStore.hostFile(linkStore, File(layout.rootfs, "$it/$command")).canExecute() } }, R.string.l10n_rt_profile_tools_missing)
+        requireUser(Files.exists(File(layout.home, ".bashrc").toPath(), NOFOLLOW_LINKS), R.string.l10n_rt_profile_home_required)
+        requireUser(listOf(".profile", ".bash_profile", ".bash_login").any { Files.exists(File(layout.home, it).toPath(), NOFOLLOW_LINKS) },
+            R.string.l10n_rt_profile_login_shell_required)
+        requireUser(resolveRootlessFile(layout.rootfs, "etc/localtime")?.isFile == true, R.string.l10n_rt_profile_timezone_required)
     }
 
     fun invalidate(layout: RootlessDebianLayout) = withWritableMetadataDirectory(layout) {

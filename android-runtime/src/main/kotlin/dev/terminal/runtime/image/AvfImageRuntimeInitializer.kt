@@ -5,6 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeLocalizedTextException
+import dev.terminal.runtime.RuntimeUserStateException
+import dev.terminal.runtime.RuntimeUserText
+import dev.terminal.runtime.checkUser
 import dev.terminal.runtime.ipc.IAvfImageInitializationCallback
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.lifecycle.VmRuntimeService
@@ -17,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 internal suspend fun initializeAvfImage(context: Context, storageId: String,
     updateId: String? = null, generation: Long = 0, operation: String = "install",
     onProgress: (AvfImageInstallPhase) -> Unit) {
+    RuntimeUserText.install(context)
     val requestId = updateId ?: UUID.randomUUID().toString()
     val connected = CompletableDeferred<IRuntimeService>()
     val finished = CompletableDeferred<String>()
@@ -26,16 +32,16 @@ internal suspend fun initializeAvfImage(context: Context, storageId: String,
             connected.complete(IRuntimeService.Stub.asInterface(binder))
         }
         override fun onServiceDisconnected(name: ComponentName) {
-            val error = IOException("AVF 초기화 서비스 연결이 끊겼습니다. 패키지 목록 갱신을 다시 요청하세요.")
+            val error = IOException("AVF initialization service disconnected",
+                RuntimeUserStateException(R.string.l10n_rt_package_init_disconnected))
             connected.completeExceptionally(error)
             finished.completeExceptionally(error)
         }
         override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
         override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
     }
-    check(context.bindService(Intent(context, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE)) {
-        "AVF 초기화 서비스에 연결할 수 없습니다."
-    }
+    checkUser(context.bindService(Intent(context, VmRuntimeService::class.java), connection, Context.BIND_AUTO_CREATE),
+        R.string.l10n_rt_package_init_unavailable)
     try {
         withTimeout(if (updateId == null) 450_000 else 2_100_000) {
             remote = connected.await()
@@ -50,7 +56,7 @@ internal suspend fun initializeAvfImage(context: Context, storageId: String,
             if (updateId == null) remote!!.initializeAvfImage(storageId, requestId, callback)
             else remote!!.updateAvfImage(storageId, requestId, generation, operation, callback)
             val error = finished.await()
-            if (error.isNotEmpty()) throw IllegalStateException(error)
+            if (error.isNotEmpty()) throw RuntimeLocalizedTextException(error)
         }
     } finally {
         runCatching { remote?.cancelAvfImageInitialization(requestId) }

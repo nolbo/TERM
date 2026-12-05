@@ -1,5 +1,8 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
+
 /** Progress is local to one distribution and one preparation attempt, never an estimated total. */
 data class RootlessProgressUpdate(
     val phase: RootlessPhase,
@@ -89,41 +92,43 @@ internal class RootlessPackageProgress(
             val fraction = match.groupValues[3].toFloatOrNull()?.div(100)?.takeIf { it.isFinite() && it in 0f..1f }
             if (match.groupValues[1] == "dlstatus") {
                 val stage = if (operation == RootlessPhase.PACKAGE_INDEX) operation else RootlessPhase.PACKAGE_DOWNLOAD
-                emit(stage, if (stage == RootlessPhase.PACKAGE_INDEX) "저장소 목록을 내려받고 있습니다" else "패키지를 내려받고 있습니다", fraction)
+                emit(stage, runtimeText(if (stage == RootlessPhase.PACKAGE_INDEX) R.string.l10n_rt_progress_index_download
+                    else R.string.l10n_rt_progress_packages_download), fraction)
             } else {
                 val pkg = match.groupValues[2].takeIf { packageName.matches(it) }
                 val stage = if (operation == RootlessPhase.PACKAGE_UPGRADE) operation else RootlessPhase.PACKAGE_INSTALL
                 val action = when {
-                    match.groupValues[4].startsWith("Unpacking") -> "압축 해제"
-                    match.groupValues[4].startsWith("Configuring") -> "설정 적용"
-                    match.groupValues[4].startsWith("Installed") -> "설치 완료"
-                    else -> "설치 처리"
+                    match.groupValues[4].startsWith("Unpacking") -> R.string.l10n_rt_progress_package_unpacking
+                    match.groupValues[4].startsWith("Configuring") -> R.string.l10n_rt_progress_package_configuring
+                    match.groupValues[4].startsWith("Installed") -> R.string.l10n_rt_progress_package_installed
+                    else -> R.string.l10n_rt_progress_package_processing
                 }
-                emit(stage, if (pkg == null) stage.displayName else "$pkg · $action", fraction)
+                emit(stage, if (pkg == null) stage.displayName else runtimeText(action, pkg), fraction)
             }
             return
         }
         when {
             line.contains("Waiting for cache lock") || line.contains("Could not get lock") ->
-                emit(phase, "다른 패키지 작업의 잠금 해제를 기다리고 있습니다")
-            line.startsWith(":: Synchronizing package databases") -> emit(RootlessPhase.PACKAGE_INDEX, "저장소 목록을 갱신하고 있습니다")
-            line.startsWith(":: Starting full system upgrade") -> emit(RootlessPhase.PACKAGE_PLAN, "전체 업그레이드 대상과 의존성을 확인하고 있습니다")
-            line.startsWith(":: Retrieving packages") -> emit(RootlessPhase.PACKAGE_DOWNLOAD, "패키지를 내려받고 있습니다")
+                emit(phase, runtimeText(R.string.l10n_rt_progress_lock_wait))
+            line.startsWith(":: Synchronizing package databases") -> emit(RootlessPhase.PACKAGE_INDEX, runtimeText(R.string.l10n_rt_progress_index_refresh))
+            line.startsWith(":: Starting full system upgrade") -> emit(RootlessPhase.PACKAGE_PLAN, runtimeText(R.string.l10n_rt_progress_upgrade_plan))
+            line.startsWith(":: Retrieving packages") -> emit(RootlessPhase.PACKAGE_DOWNLOAD, runtimeText(R.string.l10n_rt_progress_packages_download))
             line.startsWith("checking keys in keyring") || line.startsWith("checking package integrity") ||
                 line.startsWith("loading package files") || line.startsWith("checking for file conflicts") ->
-                emit(RootlessPhase.PACKAGE_CHECK, "패키지 서명·무결성·파일 충돌을 확인하고 있습니다")
-            line.startsWith(":: Processing package changes") -> emit(RootlessPhase.PACKAGE_INSTALL, "패키지를 설치하고 있습니다")
+                emit(RootlessPhase.PACKAGE_CHECK, runtimeText(R.string.l10n_rt_progress_package_check))
+            line.startsWith(":: Processing package changes") -> emit(RootlessPhase.PACKAGE_INSTALL, runtimeText(R.string.l10n_rt_progress_packages_install))
             line.startsWith(":: Running post-transaction hooks") || line.startsWith("Processing triggers for ") ->
-                emit(RootlessPhase.PACKAGE_HOOKS, "패키지 후처리를 실행하고 있습니다")
+                emit(RootlessPhase.PACKAGE_HOOKS, runtimeText(R.string.l10n_rt_progress_package_hooks))
             else -> {
                 if (operation == RootlessPhase.PACKAGE_RECOVERY) dpkgRecovery.matchEntire(line)?.let { match ->
-                    emit(operation, "${match.groupValues[1]} · 이전 설치 설정 복구")
+                    emit(operation, runtimeText(R.string.l10n_rt_progress_package_recovery, match.groupValues[1]))
                 }
                 pacmanPackage.matchEntire(line)?.let { match ->
-                    emit(RootlessPhase.PACKAGE_INSTALL, "${match.groupValues[2]} · ${if (match.groupValues[1] == "upgrading") "업그레이드" else "설치"}")
+                    emit(RootlessPhase.PACKAGE_INSTALL, runtimeText(if (match.groupValues[1] == "upgrading") R.string.l10n_rt_progress_package_upgrading
+                        else R.string.l10n_rt_progress_package_installing, match.groupValues[2]))
                 }
                 pacmanDownload.matchEntire(line)?.let { match ->
-                    emit(phase, "${match.groupValues[1]} · 다운로드 중")
+                    emit(phase, runtimeText(R.string.l10n_rt_progress_package_downloading, match.groupValues[1]))
                 }
             }
         }

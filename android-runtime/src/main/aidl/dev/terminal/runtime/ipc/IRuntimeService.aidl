@@ -23,6 +23,7 @@ interface IRuntimeService {
     void detachSession(String sessionId);
     void writeSessionInput(String sessionId, in byte[] bytes);
     void resizeSession(String sessionId, int rows, int cols);
+    /** An empty title clears the explicit name and restores the session's automatic title. */
     void renameSession(String sessionId, String title);
     void terminateSession(String sessionId);
     void setWakePolicy(String policy);

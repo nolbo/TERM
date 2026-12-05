@@ -15,6 +15,8 @@ import java.io.File
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 
 internal sealed interface AppUpdateState {
@@ -44,6 +46,9 @@ internal class AppUpdateController(context: Context) {
     var state: AppUpdateState by mutableStateOf(AppUpdateState.Idle)
         private set
     val busy: Boolean get() = state is AppUpdateState.Checking || state is AppUpdateState.Downloading
+    // Each download gets a generation; cancel() advances it so stale progress and results are dropped.
+    private val downloadGeneration = AtomicLong()
+    private val activeDownload = AtomicReference<HttpsURLConnection?>(null)
 
     fun check() {
         if (!releaseUpdatesSupported || busy) return
@@ -89,40 +94,67 @@ internal class AppUpdateController(context: Context) {
     fun download() {
         if (!releaseUpdatesSupported) return
         val manifest = (state as? AppUpdateState.Available)?.manifest ?: return
+        val generation = downloadGeneration.incrementAndGet()
         state = AppUpdateState.Downloading(manifest, 0)
         worker.execute {
             val directory = File(app.cacheDir, "app-updates")
             val staging = updateStagingFile(app)
+            fun ensureActive() { if (downloadGeneration.get() != generation) throw DownloadCancelled() }
             try {
+                ensureActive()
                 val stagingDirectory = staging.parentFile!!
                 if (!stagingDirectory.isDirectory && !stagingDirectory.mkdirs()) throw IOException("Cannot create download staging")
                 val connection = open(manifest.apkUrl)
+                activeDownload.set(connection)
                 try {
+                    // cancel() may have run before the connection was published.
+                    ensureActive()
                     if (connection.responseCode != 200) throw IOException("APK response rejected")
                     val deadline = System.nanoTime() + 300_000_000_000L
                     var lastProgress = 0L
                     connection.inputStream.use { input ->
                         staging.outputStream().use { output ->
                             copyVerifiedUpdate(input, output, manifest) { completed ->
+                                ensureActive()
                                 val now = System.nanoTime()
                                 if (now > deadline) throw IOException("Deadline exceeded")
                                 if (now - lastProgress >= 100_000_000L || completed == manifest.size) {
                                     lastProgress = now
-                                    publish(AppUpdateState.Downloading(manifest, completed))
+                                    publish(AppUpdateState.Downloading(manifest, completed), generation)
                                 }
                             }
                         }
                     }
-                } finally { connection.disconnect() }
+                } finally {
+                    activeDownload.compareAndSet(connection, null)
+                    connection.disconnect()
+                }
+                ensureActive()
                 validateApk(staging, manifest)
+                ensureActive()
                 if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create update cache")
                 val apk = File(directory, "TERM.apk")
                 if (!staging.renameTo(apk)) throw IOException("Cannot activate verified APK")
-                publish(AppUpdateState.Ready(manifest, apk))
+                publish(AppUpdateState.Ready(manifest, apk), generation)
             } catch (error: Exception) {
+                // Partial or unverified data never outlives a failed or cancelled download.
                 staging.delete()
-                fail(error)
+                if (downloadGeneration.get() == generation) fail(error, generation)
             }
+        }
+    }
+
+    /**
+     * Stops the current download, deletes its partial file and returns to [AppUpdateState.Available]
+     * so the same update can be downloaded again. A finished, verified APK is not affected.
+     */
+    fun cancelDownload() {
+        val downloading = state as? AppUpdateState.Downloading ?: return
+        downloadGeneration.incrementAndGet()
+        state = AppUpdateState.Available(downloading.manifest)
+        // Closing a TLS connection may write to the socket, which Android forbids on the main thread.
+        activeDownload.getAndSet(null)?.let { connection ->
+            Thread({ runCatching { connection.disconnect() } }, "app-update-cancel").start()
         }
     }
 
@@ -140,7 +172,14 @@ internal class AppUpdateController(context: Context) {
     }
 
     private fun publish(value: AppUpdateState) { handler.post { state = value } }
-    private fun fail(error: Exception) = publish(AppUpdateState.Failed(when (error) {
+    /** Drops results of a download that was cancelled (or replaced) after they were posted. */
+    private fun publish(value: AppUpdateState, generation: Long) {
+        handler.post { if (downloadGeneration.get() == generation) state = value }
+    }
+    private fun fail(error: Exception, generation: Long? = null) = failure(error).let { failed ->
+        if (generation == null) publish(failed) else publish(failed, generation)
+    }
+    private fun failure(error: Exception) = AppUpdateState.Failed(when (error) {
         is UpdateRejected -> when (error.reason) {
             UpdateRejection.SIGNATURE -> R.string.update_wrong_signature
             UpdateRejection.INCOMPATIBLE -> R.string.update_incompatible
@@ -148,7 +187,9 @@ internal class AppUpdateController(context: Context) {
         }
         is IOException -> R.string.update_network_error
         else -> R.string.update_invalid_manifest
-    }))
+    })
+
+    private class DownloadCancelled : IOException("Download cancelled")
 
     /** Fixed public GitHub endpoints, bounded HTTPS-only redirects, no credentials. */
     private fun open(address: String): HttpsURLConnection {

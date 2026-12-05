@@ -380,9 +380,8 @@ class UnifiedSessionRegistry(
     /** Excludes creation in every runtime while shared workspace trees are replaced. */
     suspend fun migrateIfAllIdle(runtime: SessionRuntime, storageId: String = "legacy", migrate: suspend () -> Unit) = mutationLocks.withAll {
         val observed = registrations.toMap()
-        check(coroutineScope { observed.values.map { async { it.controller.list().getOrThrow().isEmpty() } }.awaitAll().all { it } }) {
-            "가속 형식 이전 전에 앱의 모든 터미널 세션을 종료하세요. 작업 폴더를 사용하는 파일 작업도 마쳐야 합니다"
-        }
+        dev.terminal.runtime.checkUser(coroutineScope { observed.values.map { async { it.controller.list().getOrThrow().isEmpty() } }.awaitAll().all { it } },
+            dev.terminal.runtime.R.string.l10n_rt_migration_close_all_sessions)
         listMutex.withLock {
             check(observed.size == registrations.size && observed.all { (key, value) -> registrations[key] === value }) { "Environment owner changed" }
             val key = StorageKey(runtime, storageId)
@@ -397,9 +396,8 @@ class UnifiedSessionRegistry(
     suspend fun removeIfIdle(runtime: SessionRuntime, storageId: String = "legacy", remove: suspend () -> Unit) = mutationLocks.withStorage(runtime, storageId) {
         val key = StorageKey(runtime, storageId)
         val registration = registrations[key]
-        check(registration?.controller?.list()?.getOrThrow().orEmpty().isEmpty()) {
-            "이 배포판의 모든 세션을 종료한 뒤 제거 또는 환경 보완을 실행하세요."
-        }
+        dev.terminal.runtime.checkUser(registration?.controller?.list()?.getOrThrow().orEmpty().isEmpty(),
+            dev.terminal.runtime.R.string.l10n_rt_environment_has_sessions)
         listMutex.withLock {
             check(registrations[key] === registration) { "Environment owner changed" }
             registrations.remove(key)?.jobs?.forEach(Job::cancel)

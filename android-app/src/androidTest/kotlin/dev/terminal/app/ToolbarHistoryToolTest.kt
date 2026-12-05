@@ -247,7 +247,6 @@ class ToolbarHistoryToolTest {
             assertEquals("Arrows, search and scope controls must share a vertical center",
                 fieldBounds.exactCenterY().toDouble(), bounds(control).exactCenterY().toDouble(), 1.0)
         }
-        assertNull(find { it.text?.toString() == context.getString(R.string.history_count, 3) })
         val minimumTouchSize = (48 * context.resources.displayMetrics.density).toInt()
         listOf(currentScope(R.string.history_scope_commands), description(R.string.history_scope_choose)).forEach { button ->
             val bounds = Rect().also { button.getBoundsInScreen(it) }
@@ -452,7 +451,6 @@ class ToolbarHistoryToolTest {
 
     @Test fun expandedTimelineStaysCompleteWhileSearchMovesThroughTerminalCells() = withTool(ToolbarSheetMode.Expanded) { scenario, view, writes ->
         text("echo needle"); text("false"); text("sleep 9")
-        assertNull(find { it.text?.toString() == context.getString(R.string.history_count, 3) })
         node { it.stateDescription?.toString() == label(R.string.history_running) }
         node { it.stateDescription?.toString() == context.getString(R.string.history_failed, 7) }
         node { it.stateDescription?.toString() == context.getString(R.string.history_completed_code, 0) }

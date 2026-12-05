@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -32,7 +33,7 @@ internal fun WorkspaceStartupLaunchesSetting(launches: List<WorkspaceLaunch>, pr
     }, enabled = enabled && launches.isNotEmpty(),
         supportingContent = { Text(stringResource(R.string.workspace_startup_launches_summary)) },
         trailingContent = { Text(if (count == 0) stringResource(R.string.workspace_startup_none)
-            else stringResource(R.string.workspace_startup_count, count),
+            else pluralStringResource(R.plurals.workspace_startup_count, count, count),
             style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(max = 160.dp)) },
         verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(title) }

@@ -1,27 +1,36 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.terminal.app
 
+import dev.terminal.runtime.backup.BackupErrorCode
 import android.content.*
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.*
@@ -43,8 +52,17 @@ class EnvironmentBackupActivity : TerminalActivity() {
     // onStart, which also re-checks the local workspace directory. Conflated, one consumer each.
     private val environmentRefreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private val backupRefreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    // True after the binding failed or the runtime process went away, until it connects again.
+    private var runtimeUnavailable by mutableStateOf(false)
     @Suppress("unused") private val runtimeBinding = RuntimeServiceBinding(this,
-        onConnected = { runtime = it }, onDisconnected = { runtime = null },
+        onConnected = {
+            runtime = it
+            runtimeUnavailable = false
+            environmentRefreshes.trySend(Unit)
+            backupRefreshes.trySend(Unit)
+        },
+        onDisconnected = { runtime = null; runtimeUnavailable = true },
+        onBindFailed = { runtimeUnavailable = true },
         changeTopics = IRuntimeChangeListener.TOPIC_ENVIRONMENTS or IRuntimeChangeListener.TOPIC_BACKUP_JOBS,
         onRuntimeChanged = { topics ->
             if (topics and IRuntimeChangeListener.TOPIC_ENVIRONMENTS != 0) environmentRefreshes.trySend(Unit)
@@ -67,10 +85,13 @@ class EnvironmentBackupActivity : TerminalActivity() {
             contentResolver.takePersistableUriPermission(uri, flags)
             selectedUri = uri.toString(); operationId = null; error = null
             lifecycleScope.launch {
+                // Without a display name the row shows the generic file label.
                 selectedName = withContext(Dispatchers.IO) {
-                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                        if (it.moveToFirst()) it.getString(0)?.take(256) else null
-                    }.orEmpty()
+                    runCatching {
+                        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0)?.take(256) else null
+                        }
+                    }.getOrNull().orEmpty()
                 }
             }
         } catch (failure: Exception) { error = getString(R.string.backup_location_unavailable) }
@@ -84,6 +105,10 @@ class EnvironmentBackupActivity : TerminalActivity() {
         val environmentId = intent.getStringExtra("environmentId")
         compose {
             var environment by remember { mutableStateOf<EnvironmentItem?>(null) }
+            // True once the environment list was read; until then the page shows progress or the failure.
+            var environmentLoaded by remember { mutableStateOf(false) }
+            var environmentLoadError by remember { mutableStateOf<String?>(null) }
+            var environmentNames by remember { mutableStateOf(emptyMap<String, String>()) }
             var workspaceAvailable by remember { mutableStateOf(false) }
             var records by remember { mutableStateOf(emptyList<JSONObject>()) }
             var adopted by rememberSaveable { mutableStateOf(operationId != null) }
@@ -95,19 +120,26 @@ class EnvironmentBackupActivity : TerminalActivity() {
             var importProfiles by rememberSaveable { mutableStateOf(false) }
             var trusted by rememberSaveable { mutableStateOf(false) }
             var restoredName by rememberSaveable { mutableStateOf("") }
+            // The inspection whose name/trust defaults were applied; recreation must not reapply them.
+            var initializedPreview by rememberSaveable { mutableStateOf<String?>(null) }
             LaunchedEffect(Unit) { for (request in environmentRefreshes) {
                 val service = runtime ?: continue
                 runStorageOperation { withContext(Dispatchers.IO) {
-                    if (environmentId != null) {
-                        val row = EnvironmentItem.parse(service.environmentsJson).firstOrNull { it.id == environmentId }
-                        val available = row?.let {
-                            val root = SessionStorage.root(filesDir.canonicalFile, it.environment.sessionRuntime, it.storageId).toPath()
-                            val shared = it.environment.runtime == EnvironmentRuntime.ROOTLESS && (it.storageId == "legacy" || it.migratedLegacy)
-                            Files.isDirectory(if (shared) filesDir.canonicalFile.toPath().resolve("workspace") else root.resolve("workspace"), NOFOLLOW_LINKS)
-                        } == true
-                        row to available
-                    } else null to false
-                } }.onSuccess { (row, available) -> environment = row; workspaceAvailable = available }.onFailure { error = it.message }
+                    val rows = EnvironmentItem.parse(service.environmentsJson)
+                    val row = environmentId?.let { id -> rows.firstOrNull { it.id == id } }
+                    val available = row?.let {
+                        val root = SessionStorage.root(filesDir.canonicalFile, it.environment.sessionRuntime, it.storageId).toPath()
+                        val shared = it.environment.runtime == EnvironmentRuntime.ROOTLESS && (it.storageId == "legacy" || it.migratedLegacy)
+                        Files.isDirectory(if (shared) filesDir.canonicalFile.toPath().resolve("workspace") else root.resolve("workspace"), NOFOLLOW_LINKS)
+                    } == true
+                    Triple(rows.associate { it.id to it.name }, row, available)
+                } }.onSuccess { (names, row, available) ->
+                    environmentNames = names; environment = row; workspaceAvailable = available
+                    environmentLoaded = true; environmentLoadError = null
+                }.onFailure { failure ->
+                    val message = userFacingMessage(failure, R.string.env_load_failed)
+                    if (environmentLoaded) error = message else environmentLoadError = message
+                }
             } }
             // A submission also requests a read so its job appears without waiting for a notification.
             LaunchedEffect(submitting) { backupRefreshes.trySend(Unit) }
@@ -122,7 +154,7 @@ class EnvironmentBackupActivity : TerminalActivity() {
                             environmentId == null }?.getString("id")
                         adopted = true
                     }
-                }.onFailure { error = it.message }
+                }.onFailure { error = userFacingMessage(it, R.string.env_backup_load_failed) }
             } }
             val operation = records.firstOrNull { it.getString("id") == operationId }
             val running = submitting || records.any { it.optString("state") == "RUNNING" }
@@ -130,17 +162,33 @@ class EnvironmentBackupActivity : TerminalActivity() {
             val legacyWorkspace = row?.environment?.runtime == EnvironmentRuntime.ROOTLESS && (row.storageId == "legacy" || row.migratedLegacy)
             val preview = operation?.takeIf { it.optString("state") == "SUCCEEDED" &&
                 it.getJSONObject("request").getString("operation") == "INSPECT" }?.optJSONObject("manifest")
-            LaunchedEffect(operationId, preview?.toString()) {
-                if (preview != null) { restoredName = preview.getJSONObject("source").getString("name"); trusted = false }
+            LaunchedEffect(operationId, preview != null) {
+                if (preview != null && operationId != null && initializedPreview != operationId) {
+                    restoredName = preview.getJSONObject("source").getString("name")
+                    trusted = false
+                    initializedPreview = operationId
+                }
             }
-            SettingsPageScaffold(stringResource(if (environmentId == null) R.string.backup_title else R.string.backup_create), { finish() }) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())
+            SettingsPageScaffold(stringResource(if (environmentId == null) R.string.backup_title else R.string.backup_create), { finish() },
+                snackbarMessage = error, onSnackbarMessageShown = { error = null }) { padding ->
+                // The scaffold's padding already includes the keyboard.
+                Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(R.string.backup_sensitive), Modifier.padding(horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (environmentId != null) {
-                        if (row == null) Text(stringResource(R.string.storage_unavailable))
-                        else {
+                        if (row == null) {
+                            val loadError = environmentLoadError
+                                ?: if (runtimeUnavailable && !environmentLoaded) stringResource(R.string.runtime_disconnected) else null
+                            when {
+                                loadError != null -> BackupLoadError(loadError) {
+                                    environmentLoadError = null
+                                    if (runtime == null) recreate() else environmentRefreshes.trySend(Unit)
+                                }
+                                environmentLoaded -> SettingsOperationError(stringResource(R.string.storage_missing))
+                                else -> BackupLoading()
+                            }
+                        } else {
                             ProfileSection(R.string.backup_contents) {
                                 BackupInfo(R.string.storage_name, row.name)
                                 val typeSummary = stringResource(if (full) R.string.backup_full_summary else R.string.backup_data_summary)
@@ -161,13 +209,18 @@ class EnvironmentBackupActivity : TerminalActivity() {
                             ProfileSection(R.string.backup_security) {
                                 BackupToggle(R.string.backup_encrypt, R.string.backup_encrypt_summary, encrypted, !running) { encrypted = it }
                                 if (encrypted) {
-                                    PasswordField(password, { password = it }, R.string.backup_password, !running)
-                                    PasswordField(confirmation, { confirmation = it }, R.string.backup_password_confirm, !running)
+                                    val short = pluralStringResource(R.plurals.env_backup_password_short, BackupPasswordMinLength, BackupPasswordMinLength)
+                                    val mismatch = stringResource(R.string.env_backup_password_mismatch)
+                                    // Field errors appear once the user has typed, not on an empty form.
+                                    PasswordField(password, { password = it }, R.string.backup_password, !running,
+                                        error = short.takeIf { password.isNotEmpty() && password.length < BackupPasswordMinLength })
+                                    PasswordField(confirmation, { confirmation = it }, R.string.backup_password_confirm, !running,
+                                        error = mismatch.takeIf { confirmation.isNotEmpty() && confirmation != password })
                                 }
                             }
                             ProfileSection(R.string.backup_location) {
                                 EnvironmentActionSetting(R.string.backup_choose_destination, icon = null, enabled = !running) {
-                                    chooseFile(create = true, title = "TERM-${row.name.replace(Regex("[^\\p{L}\\p{N} _-]"), "_").take(64)}.termbackup")
+                                    chooseFile(create = true, title = backupFileName(row.name))
                                 }
                                 selectedUri?.let { BackupInfo(R.string.backup_selected_file, selectedName.ifBlank { getString(R.string.backup_file) }) }
                             }
@@ -214,7 +267,6 @@ class EnvironmentBackupActivity : TerminalActivity() {
                             }
                         }
                     }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     operation?.let { record ->
                         ProfileSection(R.string.backup_result) {
                             BackupResult(record)
@@ -222,8 +274,8 @@ class EnvironmentBackupActivity : TerminalActivity() {
                             if (state == "RUNNING") EnvironmentActionSetting(R.string.cancel, R.drawable.ic_material_symbol_close_24,
                                 runtime != null && record.optString("phase") !in setOf("CANCELLING", "ACTIVATING")) {
                                 lifecycleScope.launch { runStorageOperation { withContext(Dispatchers.IO) {
-                                    runtime?.cancelEnvironmentBackup(record.getString("id"))
-                                } }.onFailure { error = it.message } }
+                                    requireRuntime(runtime).cancelEnvironmentBackup(record.getString("id"))
+                                } }.onFailure { error = userFacingMessage(it, R.string.env_backup_cancel_failed) } }
                             }
                             record.optString("resultEnvironmentId").takeIf(String::isNotEmpty)?.let { id ->
                                 EnvironmentActionSetting(R.string.backup_open_restored, R.drawable.ic_material_symbol_deployed_code_24, true) {
@@ -233,8 +285,10 @@ class EnvironmentBackupActivity : TerminalActivity() {
                             if (state in setOf("FAILED", "CANCELLED", "INTERRUPTED")) EnvironmentActionSetting(R.string.backup_retry,
                                 R.drawable.ic_material_symbol_refresh_24, !running) {
                                 operationId = null; error = null
-                                if (record.getJSONObject("request").getString("operation") == "EXPORT") {
-                                    selectedUri = null; chooseFile(create = true, title = "TERM-retry.termbackup")
+                                val request = record.getJSONObject("request")
+                                if (request.getString("operation") == "EXPORT") {
+                                    selectedUri = null
+                                    chooseFile(create = true, title = backupFileName(environmentNames[request.optString("environmentId")]))
                                 } else {
                                     selectedUri = record.getJSONObject("request").getString("uri")
                                 }
@@ -243,8 +297,14 @@ class EnvironmentBackupActivity : TerminalActivity() {
                     }
                     if (environmentId == null && records.isNotEmpty()) ProfileSection(R.string.backup_history) {
                         records.take(20).forEach { record ->
+                            // What, which environment, when, and how it ended.
+                            val details = listOfNotNull(backupRecordSubject(record, environmentNames),
+                                record.optLong("createdAt").takeIf { it > 0 }?.let { createdAt ->
+                                    DateUtils.formatDateTime(this@EnvironmentBackupActivity, createdAt,
+                                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
+                                }, stringResource(backupPhase(record.getString("phase"))))
                             ListItem(onClick = { operationId = record.getString("id"); adopted = true },
-                                supportingContent = { Text(stringResource(backupPhase(record.getString("phase")))) },
+                                supportingContent = { Text(details.joinToString(" · ")) },
                                 shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
                                 Text(stringResource(when (record.getJSONObject("request").getString("operation")) {
                                     "EXPORT" -> R.string.backup_create; "INSPECT" -> R.string.backup_inspect; else -> R.string.backup_restore_new
@@ -253,18 +313,35 @@ class EnvironmentBackupActivity : TerminalActivity() {
                         }
                     }
                     Text(stringResource(R.string.backup_scope), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (environmentId != null && row != null) Button(onClick = {
-                        adopted = true
-                        submit(JSONObject().put("operation", "EXPORT").put("uri", selectedUri).put("environmentId", row.id)
-                            .put("kind", if (full) "FULL" else "DATA").put("profiles", profiles)
-                            .put("defaultProfiles", JSONArray(SessionProfiles(this@EnvironmentBackupActivity).all()
-                                .filter { it.builtIn && it.environmentId == row.environment.id }.map { it.resolve(row.environment).toJson() }))
-                            .put("workspace", if (!workspace) "NONE" else if (legacyWorkspace) "LEGACY_SHARED" else "ENVIRONMENT"),
-                            if (encrypted) password else "")
-                    }, enabled = runtime != null && !running && selectedUri != null && (!workspace || !legacyWorkspace || sharedConsent) &&
-                        (!encrypted || password.length in 8..1024 && password == confirmation),
-                        modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.backup_start))
+                    if (environmentId != null && row != null) {
+                        val problem = backupExportProblem(destinationSelected = selectedUri != null,
+                            sharedConsentRequired = workspace && legacyWorkspace && !sharedConsent,
+                            encrypted = encrypted, password = password, confirmation = confirmation)
+                        Button(onClick = {
+                            adopted = true
+                            submit(JSONObject().put("operation", "EXPORT").put("uri", selectedUri).put("environmentId", row.id)
+                                .put("kind", if (full) "FULL" else "DATA").put("profiles", profiles)
+                                .put("defaultProfiles", JSONArray(SessionProfiles(this@EnvironmentBackupActivity).all()
+                                    .filter { it.builtIn && it.environmentId == row.environment.id }.map { it.resolve(row.environment).toJson() }))
+                                .put("workspace", if (!workspace) "NONE" else if (legacyWorkspace) "LEGACY_SHARED" else "ENVIRONMENT"),
+                                if (encrypted) password else "")
+                        }, enabled = runtime != null && !running && problem == null,
+                            modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
+                            Text(stringResource(R.string.backup_start))
+                        }
+                        // Say why Start is unavailable instead of leaving it silently disabled.
+                        val reason = when (problem) {
+                            BackupExportProblem.Destination -> stringResource(R.string.env_backup_need_destination)
+                            BackupExportProblem.SharedConsent -> stringResource(R.string.env_backup_need_consent)
+                            BackupExportProblem.PasswordShort ->
+                                pluralStringResource(R.plurals.env_backup_need_password, BackupPasswordMinLength, BackupPasswordMinLength)
+                            BackupExportProblem.PasswordMismatch -> stringResource(R.string.env_backup_need_match)
+                            null -> if (runtime == null && !running) stringResource(R.string.runtime_disconnected) else null
+                        }
+                        if (!running) reason?.let {
+                            Text(it, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -286,8 +363,11 @@ class EnvironmentBackupActivity : TerminalActivity() {
         lifecycleScope.launch {
             try {
                 runStorageOperation { withContext(Dispatchers.IO) { service.startEnvironmentBackup(id, request.toString(), secret) } }
-                    .onFailure { error = it.message }
-                if (request.getString("operation") != "INSPECT") { password = ""; confirmation = "" }
+                    .onSuccess {
+                        // Clear only once the runtime accepted the job; a failed start keeps them for a retry.
+                        if (request.getString("operation") != "INSPECT") { password = ""; confirmation = "" }
+                    }
+                    .onFailure { error = userFacingMessage(it, R.string.env_backup_start_failed) }
             } finally { secret.fill('\u0000'); submitting = false }
         }
     }
@@ -313,10 +393,40 @@ class EnvironmentBackupActivity : TerminalActivity() {
         shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(), verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch; toggleableState = ToggleableState(checked) }) { Text(stringResource(title)) }
 }
-@Composable private fun PasswordField(value: String, change: (String) -> Unit, title: Int, enabled: Boolean) {
-    OutlinedTextField(value, { change(it.take(1024)) }, enabled = enabled, singleLine = true,
-        label = { Text(stringResource(title)) }, visualTransformation = PasswordVisualTransformation(),
+/** A password entry with a show/hide toggle; [error] appears under the field. */
+@Composable private fun PasswordField(value: String, change: (String) -> Unit, title: Int, enabled: Boolean, error: String? = null) {
+    // Only the visibility choice is saved, never the password itself.
+    var visible by rememberSaveable { mutableStateOf(false) }
+    OutlinedTextField(value, { change(it.take(BackupPasswordMaxLength)) }, enabled = enabled, singleLine = true,
+        label = { Text(stringResource(title)) },
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        // Always a password field for the keyboard, so it never learns or suggests the password;
+        // showing it only changes how it is drawn.
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
+            autoCorrectEnabled = false, imeAction = ImeAction.Next),
+        isError = error != null, supportingText = error?.let { { Text(it) } },
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(if (visible) R.drawable.ic_material_symbol_visibility_off_24 else R.drawable.ic_material_symbol_visibility_24),
+                    stringResource(if (visible) R.string.env_backup_password_hide else R.string.env_backup_password_show))
+            }
+        },
         modifier = Modifier.settingsItemSurface().fillMaxWidth().padding(16.dp))
+}
+@Composable private fun BackupLoading() {
+    ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
+        leadingContent = { LoadingIndicator(Modifier.size(32.dp)) }, verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.env_backup_loading))
+    }
+}
+/** The environment could not be read: its reason and a way to try again. */
+@Composable private fun BackupLoadError(message: String, onRetry: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsOperationError(message)
+        OutlinedButton(onClick = onRetry, shapes = ButtonDefaults.shapes(), modifier = Modifier.align(Alignment.End)) {
+            Text(stringResource(R.string.retry))
+        }
+    }
 }
 @Composable private fun BackupResult(record: JSONObject) {
     val running = record.getString("state") == "RUNNING"
@@ -332,8 +442,58 @@ class EnvironmentBackupActivity : TerminalActivity() {
                 LinearWavyProgressIndicator(progress = { (bytes.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             else LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
-        record.optString("error").takeIf(String::isNotEmpty)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        // The runtime's own error text is developer detail; explain the failure for this operation instead.
+        backupFailureMessage(record.optString("state"), record.optJSONObject("request")?.optString("operation").orEmpty(),
+            record.optString("errorCode"))?.let {
+            Text(stringResource(it), color = MaterialTheme.colorScheme.error)
+        }
     }
+}
+
+internal const val BackupPasswordMinLength = 8
+internal const val BackupPasswordMaxLength = 1024
+
+/** Why an export cannot start yet, in the order the user should fix it; null when it can. */
+internal enum class BackupExportProblem { Destination, SharedConsent, PasswordShort, PasswordMismatch }
+
+internal fun backupExportProblem(destinationSelected: Boolean, sharedConsentRequired: Boolean, encrypted: Boolean,
+    password: String, confirmation: String): BackupExportProblem? = when {
+    !destinationSelected -> BackupExportProblem.Destination
+    sharedConsentRequired -> BackupExportProblem.SharedConsent
+    encrypted && password.length < BackupPasswordMinLength -> BackupExportProblem.PasswordShort
+    encrypted && password != confirmation -> BackupExportProblem.PasswordMismatch
+    else -> null
+}
+
+/** The suggested file name for an environment's backup. */
+internal fun backupFileName(environmentName: String?): String =
+    environmentName?.replace(Regex("[^\\p{L}\\p{N} _-]"), "_")?.take(64)?.trim()?.takeIf(String::isNotEmpty)
+        ?.let { "TERM-$it.termbackup" } ?: "TERM.termbackup"
+
+/** The environment a backup record is about: the exported one, the restored name, or the backup's source. */
+internal fun backupRecordSubject(record: JSONObject, environmentNames: Map<String, String>): String? {
+    val request = record.optJSONObject("request") ?: return null
+    val source = record.optJSONObject("manifest")?.optJSONObject("source")?.optString("name")?.takeIf(String::isNotBlank)
+    return when (request.optString("operation")) {
+        "EXPORT" -> environmentNames[request.optString("environmentId")]
+        "RESTORE" -> request.optString("name").takeIf(String::isNotBlank) ?: source
+        else -> source
+    }
+}
+
+/** A localized explanation for a failed or interrupted record; null while it runs or after success. */
+@StringRes internal fun backupFailureMessage(state: String, operation: String, errorCode: String = ""): Int? = when {
+    state == "INTERRUPTED" -> R.string.env_backup_interrupted
+    state != "FAILED" -> null
+    // A specific cause first (see the runtime's BackupErrorCode); unknown codes keep the operation's text.
+    errorCode == BackupErrorCode.INCOMPATIBLE -> R.string.env_backup_error_incompatible
+    errorCode == BackupErrorCode.UNSUPPORTED_FORMAT -> R.string.env_backup_error_unsupported_format
+    errorCode == BackupErrorCode.WRONG_PASSWORD -> R.string.env_backup_error_wrong_password
+    errorCode == BackupErrorCode.DAMAGED -> R.string.env_backup_error_damaged
+    errorCode == BackupErrorCode.BUSY -> R.string.env_backup_error_busy
+    operation == "EXPORT" -> R.string.env_backup_export_failed
+    operation == "INSPECT" -> R.string.env_backup_inspect_failed
+    else -> R.string.env_backup_restore_failed
 }
 private fun backupPhase(value: String): Int = when (value) {
     "QUEUED" -> R.string.backup_phase_queued

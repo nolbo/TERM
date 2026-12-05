@@ -89,4 +89,17 @@ class MemoryDiagnosticsTest {
         assertNull(JSONObject().put("total", -1).memoryBytes("total"))
         assertEquals(0L, JSONObject().put("total", 0).memoryBytes("total"))
     }
+
+    @Test fun categoryColorsKeepNonTextContrastOnTheirThemeSurfaces() {
+        assertEquals(appMemoryKeys.size - 1, memoryAreaLightColors.size)
+        assertEquals(memoryAreaLightColors.size, memoryAreaDarkColors.size)
+        // Brightest light surfaces and lightest dark surfaces are the worst cases.
+        listOf(0xFFFFFF, 0xF7F2FA, 0xECE6F0).forEach { surface ->
+            memoryAreaLightColors.forEach { assertTrue(rgbContrastRatio(it, surface) >= 3.0) }
+        }
+        listOf(0x141218, 0x1D1B20, 0x2B2930, 0x36343B).forEach { surface ->
+            memoryAreaDarkColors.forEach { assertTrue(rgbContrastRatio(it, surface) >= 3.0) }
+        }
+        assertEquals(21.0, rgbContrastRatio(0xFFFFFF, 0x000000), 0.01)
+    }
 }

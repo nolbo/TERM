@@ -47,4 +47,55 @@ class CustomTerminalFontsTest {
         assertTrue("A stale or partial order is ignored",
             reorderCustomTerminalFonts(fonts, CustomTerminalFontStyle.REGULAR, listOf("b", "a")) === fonts)
     }
+
+    @Test fun addingAppendsOnceAndRemovingKeepsTheOtherStyle() {
+        val regular = CustomTerminalFont("app-font:a", "A.ttf")
+        val italic = regular.copy(style = CustomTerminalFontStyle.ITALIC)
+        val other = CustomTerminalFont("app-font:b", "B.ttf")
+        val added = addCustomTerminalFont(listOf(regular, other), italic)
+        assertEquals(listOf(regular, other, italic), added)
+        assertEquals(added, addCustomTerminalFont(added, regular.copy(name = "Again.ttf")))
+        val removed = removeCustomTerminalFont(added, regular)
+        assertEquals(listOf(other, italic), removed)
+        assertTrue("The copy stays while another style lists it", removed.any { it.uri == regular.uri })
+    }
+
+    @Test fun importFailuresMapToSpecificMessagesAndNeverToExceptionText() {
+        assertEquals(R.string.settings_font_import_unreadable,
+            CustomTerminalFontStore.importFailureMessage(FontImportException(FontImportFailure.UNREADABLE)))
+        assertEquals(R.string.settings_font_import_invalid,
+            CustomTerminalFontStore.importFailureMessage(FontImportException(FontImportFailure.INVALID)))
+        assertEquals(R.string.settings_font_import_storage,
+            CustomTerminalFontStore.importFailureMessage(FontImportException(FontImportFailure.STORAGE)))
+        assertEquals(R.string.custom_font_import_error,
+            CustomTerminalFontStore.importFailureMessage(IllegalStateException("raw")))
+    }
+
+    @Test fun numberDialogsAcceptOnlyTheRealRule() {
+        val memory = AVF_MANUAL_MEMORY_RANGE
+        assertEquals(0, integerSettingValue("0", memory, zeroIsAutomatic = true))
+        assertEquals(null, integerSettingValue("100", memory, zeroIsAutomatic = true))
+        assertEquals(512, integerSettingValue(" 512 ", memory, zeroIsAutomatic = true))
+        assertEquals(32768, integerSettingValue("32768", memory, zeroIsAutomatic = true))
+        assertEquals(null, integerSettingValue("32769", memory, zeroIsAutomatic = true))
+        assertEquals(null, integerSettingValue("0", 4..72, zeroIsAutomatic = false))
+        assertEquals(null, integerSettingValue("", 4..72, zeroIsAutomatic = false))
+        assertEquals(null, integerSettingValue("1e3", 4..72, zeroIsAutomatic = false))
+        assertEquals(12, integerSettingValue("12", 4..72, zeroIsAutomatic = false))
+    }
+
+    @Test fun sourceReadFailuresAreUnreadableWhileWriteFailuresStayStorageErrors() {
+        val failingSource = object : java.io.InputStream() {
+            override fun read(): Int = throw java.io.IOException("provider gone")
+        }
+        val read = runCatching { SourceReadFailures(failingSource).copyTo(java.io.ByteArrayOutputStream()) }
+        assertEquals(FontImportFailure.UNREADABLE, (read.exceptionOrNull() as FontImportException).reason)
+
+        val fullDisk = object : java.io.OutputStream() {
+            override fun write(b: Int) = throw java.io.IOException("ENOSPC")
+        }
+        val write = runCatching { SourceReadFailures(java.io.ByteArrayInputStream(byteArrayOf(1, 2))).copyTo(fullDisk) }
+        // Not a FontImportException: the caller maps it to STORAGE.
+        assertTrue(write.exceptionOrNull() is java.io.IOException)
+    }
 }

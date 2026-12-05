@@ -37,6 +37,18 @@ class CrashReportStoreTest {
         assertEquals(second, reopened.read(second.id))
     }
 
+    @Test fun aDamagedReportIsAReadFailureNotAMissingReport() {
+        val store = CrashReportStore(directory)
+        val kept = store.record("stack", "Kept", 100)
+        val damaged = store.record("stack", "Damaged", 200)
+        File(directory, "${damaged.id}.json").writeText("{not json")
+        assertThrows(IOException::class.java) { store.open(damaged.id) }
+        assertNull(store.open(UUID.randomUUID().toString()))
+        // The history list skips the damaged entry instead of failing as a whole.
+        assertNull(store.read(damaged.id))
+        assertEquals(listOf(kept), store.reports())
+    }
+
     @Test fun deletionRejectsInvalidIdsWithoutChangingFilesOutsideHistory() {
         val store = CrashReportStore(directory)
         val report = store.record("valid", "Valid", 1)
@@ -67,6 +79,20 @@ class CrashReportStoreTest {
         assertEquals("java.lang.IllegalStateException: legacy", first.summary)
         assertEquals(text, first.text)
         assertEquals(1, CrashReportStore(directory).reports().size)
+    }
+
+    @Test fun englishHeaderIsLocaleNeutralAndStillParsedAsLegacyMetadata() {
+        val previous = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+        try {
+            val header = CrashReportStore.header(1735689600000L, "dev.terminal.app", "main")
+            assertEquals("Time: Wed Jan 01 00:00:00 UTC 2025\nProcess: dev.terminal.app\nThread: main\n\n", header)
+            val report = CrashReportStore(directory).importLegacy(header + "java.lang.IllegalStateException: new\n at fixture")
+            assertEquals(1735689600000L, report.createdAt)
+            assertEquals("java.lang.IllegalStateException: new", report.summary)
+        } finally {
+            java.util.TimeZone.setDefault(previous)
+        }
     }
 
     @Test fun retentionKeepsTheNewestReportsWhenAnOlderReportArrivesLate() {

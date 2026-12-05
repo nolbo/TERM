@@ -256,7 +256,7 @@ class StorageManagerTest {
                 }
                 assertTrue("Last profile stays clear of the floating toolbar", profileBounds.bottom <= toolbarBounds.top)
                 assertNull(find { it.text?.toString() == context.getString(R.string.storage_sessions) })
-                assertEquals("env-${profile.name}", defaultName)
+                assertEquals(context.getString(R.string.profile_env_default_name, profile.name), defaultName)
                 fun editName(value: String, save: Boolean) {
                     clickContaining(renameLabel)
                     await { find { it.isEditable } != null }
@@ -289,7 +289,7 @@ class StorageManagerTest {
                 })
                 clickContaining(deleteLabel)
                 await { find { it.text?.toString() == context.getString(R.string.storage_delete_confirm, "Environment UI name") } != null }
-                clickContaining(deleteLabel)
+                clickContaining(context.getString(R.string.delete))
                 await { dev.terminal.runtime.session.StorageRegistry(context.filesDir).transaction {
                     keys().none { it.storageId == profile.storageId }
                 } }

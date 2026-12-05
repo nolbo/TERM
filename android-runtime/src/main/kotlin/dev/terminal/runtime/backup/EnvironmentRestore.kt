@@ -1,5 +1,6 @@
 package dev.terminal.runtime.backup
 
+import dev.terminal.runtime.RuntimeUserArgumentException
 import dev.terminal.runtime.rootless.*
 import dev.terminal.runtime.session.*
 import java.io.File
@@ -36,7 +37,7 @@ class EnvironmentRestore(
             val extracted = archive.extractDetailed(input, password, staging, architecture)
             val manifest = extracted.manifest
             // A ue2 backup becomes a new ue2 Environment or nothing; it is never opened with PRoot.
-            val ue2Support = if (manifest.engine == RootlessEngine.UE2) requireNotNull(ue2) { UE2_RESTORE_UNAVAILABLE } else null
+            val ue2Support = if (manifest.engine == RootlessEngine.UE2) (ue2 ?: throw RuntimeUserArgumentException(UE2_RESTORE_UNAVAILABLE)) else null
             validateContents(staging, manifest)
             if (ue2Support != null && manifest.kind == BackupKind.FULL) {
                 progress(BackupProgress("VERIFYING", manifest.bytes, manifest.bytes, manifest.entries))

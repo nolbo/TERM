@@ -11,6 +11,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StoragePreparationLocksTest {
+    @Test fun `size measurement excludes deletion without reporting the storage as busy`() = runBlocking {
+        val locks = StoragePreparationLocks()
+        val release = CompletableDeferred<Unit>()
+        val measuring = CompletableDeferred<Unit>()
+        val measurement = async(start = CoroutineStart.UNDISPATCHED) {
+            locks.withMeasurement(SessionRuntime.ROOTLESS, "measured") { measuring.complete(Unit); release.await() }
+        }
+        measuring.await()
+        assertFalse(locks.isLocked(SessionRuntime.ROOTLESS, "measured"))
+        val delete = async(start = CoroutineStart.UNDISPATCHED) {
+            locks.withStorage(SessionRuntime.ROOTLESS, "measured") { assertTrue(locks.isLocked(SessionRuntime.ROOTLESS, "measured")) }
+        }
+        assertFalse(delete.isCompleted)
+        release.complete(Unit)
+        measurement.await(); delete.await()
+        assertFalse(locks.isLocked(SessionRuntime.ROOTLESS, "measured"))
+    }
+
     @Test fun `shared workspace backup excludes its users while independent installation can proceed`() = runBlocking {
         val locks = StoragePreparationLocks()
         val release = CompletableDeferred<Unit>()

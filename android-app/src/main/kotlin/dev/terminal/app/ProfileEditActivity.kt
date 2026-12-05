@@ -6,7 +6,9 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,21 +16,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import dev.terminal.app.ui.SettingsChoice
 import dev.terminal.app.ui.SettingsChoiceRow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import dev.terminal.app.ui.DestructiveConfirmDialog
+import dev.terminal.app.ui.DiscardChangesDialog
+import dev.terminal.app.ui.LocalPageSnackbar
 import dev.terminal.app.ui.SettingsGroup
 import dev.terminal.app.ui.SettingsItemSpacing
+import dev.terminal.app.ui.SettingsSectionTitle
+import dev.terminal.app.ui.SettingsTextEntryDialog
+import dev.terminal.app.ui.UserFacingException
 import dev.terminal.app.ui.settingsItemSurface
+import dev.terminal.app.ui.settingsValueMaxLines
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
+import dev.terminal.app.ui.userFacingMessage
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.FloatingToolbarAction
+import dev.terminal.app.ui.FloatingToolbarSeparator
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.runtimeTitleResource
@@ -36,7 +52,6 @@ import dev.terminal.runtime.session.SessionProfile
 import dev.terminal.runtime.session.SessionRuntime
 import dev.terminal.runtime.session.SshConnection
 import dev.terminal.runtime.session.SshKeyStore
-import org.json.JSONArray
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +59,7 @@ import dev.terminal.runtime.session.Environment
 import dev.terminal.runtime.session.EnvironmentDistribution
 import dev.terminal.runtime.session.EnvironmentId
 import dev.terminal.runtime.session.EnvironmentRegistry
+import kotlin.math.roundToInt
 
 class ProfileEditActivity : TerminalActivity() {
     private var hasAvfPrivileges by mutableStateOf(false)
@@ -94,7 +110,8 @@ class ProfileEditActivity : TerminalActivity() {
                 defaultProfileName(initial.runtime, EnvironmentDistribution.valueOf(avfDistribution), otherProfiles.map { it.name })
                 else initial.name) }
             var shell by rememberSaveable { mutableStateOf(initial.shell) }
-            var arguments by rememberSaveable { mutableStateOf(JSONArray(initial.shellArguments).toString()) }
+            // Edited as shell-style words; the profile still stores the literal argument list.
+            var arguments by rememberSaveable { mutableStateOf(formatShellWords(initial.shellArguments)) }
             var cwd by rememberSaveable { mutableStateOf(initial.workingDirectory) }
             var startup by rememberSaveable { mutableStateOf(initial.startupCommand) }
             var environment by rememberSaveable { mutableStateOf(initial.environment.entries.joinToString("\n") { "${it.key}=${it.value}" }) }
@@ -115,6 +132,7 @@ class ProfileEditActivity : TerminalActivity() {
             var sshOptions by rememberSaveable { mutableStateOf(initial.ssh?.options.orEmpty()) }
             var sshLocalCommand by rememberSaveable { mutableStateOf(initial.ssh?.localCommand.orEmpty()) }
             var sshRemoteCommand by rememberSaveable { mutableStateOf(initial.ssh?.remoteCommand.orEmpty()) }
+            // Operation failures, shown once on the page snackbar.
             var error by remember { mutableStateOf<String?>(null) }
             var storageId by rememberSaveable { mutableStateOf(initial.storageId) }
             var storageChoice by rememberSaveable { mutableStateOf(when {
@@ -127,18 +145,41 @@ class ProfileEditActivity : TerminalActivity() {
             var selectedEnvironmentId by rememberSaveable { mutableStateOf(initial.environmentId?.value.orEmpty()) }
             var freshStorageName by rememberSaveable { mutableStateOf("") }
             var freshInternalStorageAccess by rememberSaveable { mutableStateOf(false) }
-            var environments by remember { mutableStateOf(emptyList<Environment>()) }
+            // Null while the first load is running.
+            var environments by remember { mutableStateOf<List<Environment>?>(null) }
+            var environmentsFailed by remember { mutableStateOf(false) }
+            var environmentReload by remember { mutableIntStateOf(0) }
             val scope = rememberCoroutineScope()
             var saving by remember { mutableStateOf(false) }
-            LaunchedEffect(environmentRevision) {
+            LaunchedEffect(environmentRevision, environmentReload) {
+                environmentsFailed = false
                 runStorageOperation { withContext(Dispatchers.IO) { store.environments() } }
-                    .onSuccess { environments = it }.onFailure { error = it.message }
+                    .onSuccess { environments = it }
+                    .onFailure {
+                        environmentsFailed = true
+                        error = userFacingMessage(it, R.string.profile_environments_failed)
+                    }
             }
             var icon by rememberSaveable { mutableStateOf(initial.icon) }
             var palette by rememberSaveable { mutableStateOf(initial.palette?.joinToString(",")) }
             var dirty by rememberSaveable { mutableStateOf(false) }
             var discard by rememberSaveable { mutableStateOf(false) }
-            var deleting by rememberSaveable { mutableStateOf(false) }
+            var confirmDelete by rememberSaveable { mutableStateOf(false) }
+            var deleting by remember { mutableStateOf(false) }
+            // After the first blocked Save, invalid rows show their problem until fixed.
+            var showFieldErrors by rememberSaveable { mutableStateOf(false) }
+            val scroll = rememberScrollState()
+            val anchors = remember { ProfileFieldAnchors() }
+            val revealMargin = with(LocalDensity.current) { 24.dp.toPx() }
+            fun anchor(field: ProfileInputField): Modifier =
+                Modifier.onGloballyPositioned { anchors.rows[field] = it.positionInRoot().y }
+            fun reveal(field: ProfileInputField) {
+                val top = anchors.rows[field] ?: return
+                // A collapsed header leaves the viewport under the status bar and floating back button.
+                val visibleTop = maxOf(anchors.viewportTop, anchors.headerBottom)
+                scope.launch { scroll.animateScrollTo((scroll.value + top - visibleTop - revealMargin).roundToInt().coerceAtLeast(0)) }
+            }
+            val message: (ProfileInputError?) -> String? = { problem -> problem?.let { profileInputMessage(it) } }
             val keyPicker = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
@@ -151,14 +192,14 @@ class ProfileEditActivity : TerminalActivity() {
                                 sshIdentityKey = keyId
                                 sshIdentityKeyName = keyName
                                 dirty = true
-                            }.onFailure { sshKeyError = it.message ?: getString(R.string.profile_ssh_key_import_failed) }
+                            }.onFailure { sshKeyError = userFacingMessage(it, R.string.profile_ssh_key_import_failed) }
                     } finally {
                         importingKey = false
                     }
                 }
             }
             val editing = source != null && initial.id == source.id
-            val back = { if (dirty) discard = true else finish() }
+            val back = { if (!saving && !deleting) { if (dirty) discard = true else finish() } }
             fun updateAutomaticName(environmentName: String? = null) {
                 if (nameIsAutomatic) name = defaultProfileName(SessionRuntime.valueOf(runtime),
                     EnvironmentDistribution.valueOf(avfDistribution), otherProfiles.map { it.name }, environmentName)
@@ -168,7 +209,7 @@ class ProfileEditActivity : TerminalActivity() {
                 val new = store.builtIns().first { it.runtime == option }
                 if (shell == old.shell) shell = new.shell
                 if (cwd == old.workingDirectory) cwd = new.workingDirectory
-                if (arguments == JSONArray(old.shellArguments).toString()) arguments = JSONArray(new.shellArguments).toString()
+                if (arguments == formatShellWords(old.shellArguments)) arguments = formatShellWords(new.shellArguments)
                 runtime = option.wireName
                 dirty = true
             }
@@ -191,40 +232,71 @@ class ProfileEditActivity : TerminalActivity() {
                 updateAutomaticName(selected.name)
             }
             val rootless = runtime in listOf("ROOTLESS", "ROOTLESS_UBUNTU", "ROOTLESS_ARCH")
-            val saveProfile: () -> Unit = {
+            val problems = validateProfileDraft(ProfileDraftInput(
+                name = name, storageSelected = storageId.isNotEmpty(), sshEnabled = sshEnabled,
+                sshHost = sshHost, sshPort = sshPort, sshUser = sshUser,
+                sshDeviceKeyMissing = sshKeySource == SSH_KEY_DEVICE && sshIdentityKey.isEmpty(),
+                sshIdentityPath = if (sshKeySource == SSH_KEY_PATH) sshIdentity else null,
+                sshIdentityKey = if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKey else "",
+                sshOptions = sshOptions, sshLocalCommand = sshLocalCommand, sshRemoteCommand = sshRemoteCommand,
+                shell = shell, arguments = arguments, directory = cwd, startup = startup, environment = environment))
+            fun fieldError(field: ProfileInputField): String? =
+                if (showFieldErrors) message(problems.firstOrNull { it.first == field }?.second) else null
+            val saveProfile: () -> Unit = save@{
+                if (saving) return@save
+                // Pre-check the whole draft so the reason is shown where the user is, not at the end of the page.
+                problems.firstOrNull()?.let { (field, problem) ->
+                    showFieldErrors = true
+                    error = message(problem)
+                    reveal(field)
+                    return@save
+                }
                 saving = true
                 error = null
                 scope.launch {
                     try {
                         val fresh = storageChoice == "fresh"
+                        val environmentName = freshStorageName.ifBlank {
+                            defaultEnvironmentName(name, environments.orEmpty().map { it.name })
+                        }
                         runStorageOperation {
-                            val profile = SessionProfile(id, name.trim(), SessionRuntime.valueOf(runtime), shell,
-                                parseProfileArguments(arguments), cwd, parseProfileEnvironment(environment), startup, storageId, icon, palette?.split(','),
-                                if (fresh) null else selectedEnvironmentId.takeIf(String::isNotEmpty)?.let(::EnvironmentId),
-                                if (!sshEnabled) null else {
-                                    require(sshKeySource != SSH_KEY_DEVICE || sshIdentityKey.isNotEmpty()) { getString(R.string.profile_ssh_key_required) }
-                                    SshConnection(sshHost.trim(), sshPort.trim().takeIf(String::isNotEmpty)?.let {
-                                        requireNotNull(it.toIntOrNull()) { "SSH port must be between 1 and 65535" }
-                                    }, sshUser.trim(), if (sshKeySource == SSH_KEY_PATH) sshIdentity.trim() else "",
+                            val profile = try {
+                                SessionProfile(id, name.trim(), SessionRuntime.valueOf(runtime), shell,
+                                    parseProfileArguments(arguments), cwd, parseProfileEnvironment(environment), startup, storageId, icon, palette?.split(','),
+                                    if (fresh) null else selectedEnvironmentId.takeIf(String::isNotEmpty)?.let(::EnvironmentId),
+                                    if (!sshEnabled) null else SshConnection(sshHost.trim(), sshPort.trim().takeIf(String::isNotEmpty)?.toInt(),
+                                        sshUser.trim(), if (sshKeySource == SSH_KEY_PATH) sshIdentity.trim() else "",
                                         sshOptions.trim(), sshLocalCommand, sshRemoteCommand,
                                         if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKey else "",
-                                        if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKeyName else "")
-                                })
+                                        if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKeyName else ""))
+                                    .also { candidate ->
+                                        // Build the launch spec with the environment the profile is saved for,
+                                        // so that version's size limit applies; field checks covered the command.
+                                        val target = if (fresh) EnvironmentId(freshEnvironmentId) else candidate.environmentId
+                                        candidate.copy(environmentId = target).resolve()
+                                    }
+                            } catch (invalid: IllegalArgumentException) {
+                                // Each field and the launch command passed their checks; what remains is the
+                                // overall size of the launch settings.
+                                throw UserFacingException(getString(R.string.profile_save_too_large), invalid)
+                            }
                             withContext(Dispatchers.IO) {
                                 if (fresh) store.save(profile, Environment.create(profile.runtime,
-                                    freshStorageName.ifBlank { EnvironmentRegistry.defaultEnvironmentName(name) }, freshStorageId, EnvironmentId(freshEnvironmentId),
+                                    environmentName, freshStorageId, EnvironmentId(freshEnvironmentId),
                                     internalStorageAccess = freshInternalStorageAccess,
                                     avfDistribution = EnvironmentDistribution.valueOf(avfDistribution),
                                     rootlessEngine = NewEnvironmentRuntime.engine(profile.runtime, ue2)))
                                 else { store.save(profile); requireNotNull(store.find(profile.id)) }
                             }
                         }.onSuccess { profile ->
+                            // The cached environment list no longer has the new environment.
+                            if (fresh) EnvironmentListCache.invalidate()
                             if (fresh && profile.runtime == SessionRuntime.AVF) {
                                 startActivity(EnvironmentDetailActivity.intent(this@ProfileEditActivity, requireNotNull(profile.environmentId).value)
                                     .putExtra(EXTRA_CONFIRM_IMAGE_INSTALL, true))
                             }
                             finish()
-                        }.onFailure { error = it.message }
+                        }.onFailure { error = userFacingMessage(it, R.string.profile_save_failed) }
                     } finally {
                         saving = false
                     }
@@ -234,24 +306,36 @@ class ProfileEditActivity : TerminalActivity() {
             SettingsPageScaffold(
                 stringResource(if (editing) R.string.profile_settings else R.string.add_profile), back,
                 floatingActionButtonPosition = FabPosition.Center,
+                snackbarMessage = error, onSnackbarMessageShown = { error = null },
                 floatingActionButton = {
-                    if (editing) ProfileActions(saving = saving, canSave = storageId.isNotEmpty(), dirty = dirty,
-                        onSave = saveProfile,
-                        onDuplicate = {
-                            startActivity(Intent(this@ProfileEditActivity, ProfileEditActivity::class.java)
-                                .putExtra("profileId", id).putExtra("duplicate", true))
-                        },
-                        onDelete = { deleting = true })
+                    if (editing) {
+                        val snackbar = LocalPageSnackbar.current
+                        val saveFirst = stringResource(R.string.profile_duplicate_save_first)
+                        ProfileActions(saving = saving || deleting, dirty = dirty,
+                            onSave = saveProfile,
+                            onDuplicate = {
+                                // Duplicating copies the saved profile, so unsaved edits are explained instead.
+                                if (dirty) snackbar?.show(saveFirst)
+                                else startActivity(Intent(this@ProfileEditActivity, ProfileEditActivity::class.java)
+                                    .putExtra("profileId", id).putExtra("duplicate", true))
+                            },
+                            onDelete = { confirmDelete = true })
+                    }
                 },
             ) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp,
-                        bottom = if (editing) FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2 else 16.dp),
+                // The scaffold's padding already reserves the floating toolbar and the keyboard.
+                val headerHeight = with(LocalDensity.current) { dev.terminal.app.ui.LocalSettingsHeaderHeight.current.toPx() }
+                Column(Modifier.fillMaxSize().padding(padding)
+                    .onGloballyPositioned { anchors.viewportTop = it.positionInRoot().y; anchors.headerBottom = headerHeight }
+                    .verticalScroll(scroll)
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(R.string.profile_future_only), modifier = Modifier.padding(horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ProfileSection(R.string.profile_identity) {
-                        ProfileField(R.string.profile_name, name, confirmLabel = R.string.confirm) {
+                        ProfileField(R.string.profile_name, name, anchor(ProfileInputField.NAME),
+                            invalid = fieldError(ProfileInputField.NAME),
+                            validate = { message(validateProfileName(it)) }) {
                             if (it != name) nameIsAutomatic = false
                             name = it
                             dirty = true
@@ -264,10 +348,15 @@ class ProfileEditActivity : TerminalActivity() {
                         }
                     }
                     ProfileSection(R.string.profile_storage) {
-                        val current = environments.firstOrNull { it.id.value == initial.environmentId?.value }
-                        val targets = environments.sortedBy { it.name }
+                        val loaded = environments
+                        val loading = loaded == null && !environmentsFailed
+                        val current = loaded?.firstOrNull { it.id.value == initial.environmentId?.value }
+                        val targets = loaded.orEmpty().sortedBy { it.name }
                         val choices = buildList {
-                            if (editing && current != null)
+                            // Keep the current environment listed while the list is unknown (loading or failed);
+                            // a successful load that no longer has it drops the choice.
+                            if (editing && (current != null || storageChoice == "keep" ||
+                                    (loaded == null && initial.environmentId != null)))
                                 add(SettingsChoice(stringResource(R.string.profile_storage_current), "keep"))
                             add(SettingsChoice(stringResource(R.string.profile_storage_new), "fresh"))
                             add(SettingsChoice(stringResource(R.string.profile_storage_existing), "existing"))
@@ -276,7 +365,11 @@ class ProfileEditActivity : TerminalActivity() {
                             confirmLabel = R.string.confirm) { selected ->
                             storageChoice = selected
                             when (selected) {
-                                "keep" -> current?.let(selectEnvironment)
+                                "keep" -> {
+                                    selectedEnvironmentId = initial.environmentId?.value.orEmpty()
+                                    storageId = initial.storageId
+                                    current?.let(selectEnvironment)
+                                }
                                 "fresh" -> { selectedEnvironmentId = ""; storageId = freshStorageId; updateAutomaticName() }
                                 else -> { selectedEnvironmentId = ""; storageId = ""; updateAutomaticName() }
                             }
@@ -287,18 +380,18 @@ class ProfileEditActivity : TerminalActivity() {
                                 NewEnvironmentRuntime.choices(hasAvfPrivileges, ue2Available, ue2 && rootless, defaultEngine).map {
                                     SettingsChoice(stringResource(NewEnvironmentRuntime.titleResource(it)), it)
                                 }, NewEnvironmentRuntime.selected(SessionRuntime.valueOf(runtime), ue2, defaultEngine),
-                                selectedLabel = stringResource(runtimeTitleResource(runtime))) {
+                                selectedLabel = stringResource(runtimeTitleResource(runtime)), confirmLabel = R.string.confirm) {
                                 ue2 = NewEnvironmentRuntime.ue2After(it, defaultEngine)
                                 selectRuntime(NewEnvironmentRuntime.runtimeFor(it, SessionRuntime.valueOf(runtime)))
                             }
                             if (rootless) SettingsChoiceRow(stringResource(R.string.profile_distribution), null,
                                 listOf(SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH).map {
                                     SettingsChoice(stringResource(runtimeTitleResource(it.wireName)), it.wireName)
-                                }, runtime) { selectRuntime(SessionRuntime.valueOf(it)) }
+                                }, runtime, confirmLabel = R.string.confirm) { selectRuntime(SessionRuntime.valueOf(it)) }
                             if (runtime == SessionRuntime.AVF.wireName) SettingsChoiceRow(stringResource(R.string.profile_distribution), null,
                                 EnvironmentDistribution.entries.map {
                                     SettingsChoice(it.avfDistribution.displayName, it.name)
-                                }, avfDistribution) { selected ->
+                                }, avfDistribution, confirmLabel = R.string.confirm) { selected ->
                                 if (selected != avfDistribution) {
                                     avfDistribution = selected
                                     freshStorageId = java.util.UUID.randomUUID().toString()
@@ -308,27 +401,48 @@ class ProfileEditActivity : TerminalActivity() {
                                     dirty = true
                                 }
                             }
-                            val suggestedName = if (name.isBlank()) "" else EnvironmentRegistry.defaultEnvironmentName(name, environments.map { it.name })
+                            val suggestedName = defaultEnvironmentName(name, loaded.orEmpty().map { it.name })
                             ProfileField(R.string.profile_storage_name, freshStorageName.ifBlank { suggestedName },
                                 hint = R.string.profile_storage_name_hint) {
                                 val value = it.filterNot { char -> char.isISOControl() }.take(dev.terminal.runtime.session.StorageRegistry.MAX_NAME_LENGTH)
                                 freshStorageName = if (value.trim() == suggestedName) "" else value
                                 dirty = true
                             }
-                        } else if (storageChoice == "existing") Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(SettingsItemSpacing)) {
-                            targets.forEach { target ->
-                                ProfileEnvironmentRow(target.name, environmentDescription(target), selectedEnvironmentId == target.id.value) {
-                                    selectEnvironment(target)
+                        } else if (storageChoice == "existing") Column(Modifier.selectableGroup().then(anchor(ProfileInputField.STORAGE)),
+                            verticalArrangement = Arrangement.spacedBy(SettingsItemSpacing)) {
+                            when {
+                                loading -> ProfileStatusRow(stringResource(R.string.profile_environments_loading), progress = true)
+                                loaded == null -> ProfileStatusRow(stringResource(R.string.profile_environments_failed), isError = true) {
+                                    TextButton(onClick = { environmentReload++ }, shapes = ButtonDefaults.shapes()) {
+                                        Text(stringResource(R.string.retry))
+                                    }
+                                }
+                                targets.isEmpty() -> ProfileStatusRow(stringResource(R.string.profile_storage_empty))
+                                else -> {
+                                    // Save needs one of these; say so instead of silently refusing.
+                                    if (selectedEnvironmentId.isEmpty()) ProfileStatusRow(
+                                        stringResource(R.string.profile_error_storage_missing),
+                                        isError = fieldError(ProfileInputField.STORAGE) != null)
+                                    targets.forEach { target ->
+                                        ProfileEnvironmentRow(target.name, environmentDescription(target), selectedEnvironmentId == target.id.value) {
+                                            selectEnvironment(target)
+                                        }
+                                    }
                                 }
                             }
-                            if (targets.isEmpty()) ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors()) {
-                                Text(stringResource(R.string.profile_storage_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
                         }
-                        if (storageChoice == "keep") environments.firstOrNull { it.id.value == selectedEnvironmentId }?.let { selected ->
-                            ListItem(onClick = { startActivity(EnvironmentDetailActivity.intent(this@ProfileEditActivity, selected.id.value)) },
-                                supportingContent = { Text(environmentDescription(selected)) }, shapes = terminalListItemShapes(),
+                        if (storageChoice == "keep") {
+                            val selected = loaded?.firstOrNull { it.id.value == selectedEnvironmentId }
+                            if (selected != null) ListItem(onClick = {
+                                    startActivity(EnvironmentDetailActivity.intent(this@ProfileEditActivity, selected.id.value))
+                                }, supportingContent = { Text(environmentDescription(selected)) }, shapes = terminalListItemShapes(),
                                 colors = terminalSettingsListItemColors()) { Text(selected.name) }
+                            else if (loading) ProfileStatusRow(stringResource(R.string.profile_environments_loading), progress = true)
+                            else if (loaded == null) ProfileStatusRow(stringResource(R.string.profile_environments_failed), isError = true) {
+                                TextButton(onClick = { environmentReload++ }, shapes = ButtonDefaults.shapes()) {
+                                    Text(stringResource(R.string.retry))
+                                }
+                            }
                         }
                     }
                     Text(stringResource(R.string.profile_storage_hint), modifier = Modifier.padding(horizontal = 16.dp),
@@ -347,77 +461,104 @@ class ProfileEditActivity : TerminalActivity() {
                             sshEnabled = it; dirty = true
                         }
                         if (sshEnabled) {
-                            ProfileField(R.string.profile_ssh_host, sshHost, hint = R.string.profile_ssh_host_hint,
-                                valid = { it.isBlank() || sshHostValid(it) }) { sshHost = it.trim(); dirty = true }
-                            ProfileField(R.string.profile_ssh_port, sshPort, hint = R.string.profile_ssh_port_hint,
-                                valid = ::sshPortValid) { sshPort = it.trim(); dirty = true }
-                            ProfileField(R.string.profile_ssh_user, sshUser, hint = R.string.profile_ssh_user_hint,
-                                valid = { runCatching { SshConnection("localhost", user = it.trim()) }.isSuccess }) { sshUser = it.trim(); dirty = true }
-                            SettingsChoiceRow(stringResource(R.string.profile_ssh_key), null, listOf(
+                            ProfileField(R.string.profile_ssh_host, sshHost, anchor(ProfileInputField.SSH_HOST),
+                                hint = R.string.profile_ssh_host_hint, invalid = fieldError(ProfileInputField.SSH_HOST),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                validate = { message(validateSshHost(it)) }) { sshHost = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_port, sshPort, anchor(ProfileInputField.SSH_PORT),
+                                hint = R.string.profile_ssh_port_hint, invalid = fieldError(ProfileInputField.SSH_PORT),
+                                emptyValue = stringResource(R.string.profile_ssh_port_default),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                validate = { message(validateSshPort(it)) }) { sshPort = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_user, sshUser, anchor(ProfileInputField.SSH_USER),
+                                hint = R.string.profile_ssh_user_hint, invalid = fieldError(ProfileInputField.SSH_USER),
+                                validate = { message(validateSshUser(it)) }) { sshUser = it.trim(); dirty = true }
+                            ProfileChoiceField(R.string.profile_ssh_key, listOf(
                                 SettingsChoice(stringResource(R.string.profile_ssh_key_none), SSH_KEY_NONE),
                                 SettingsChoice(stringResource(R.string.profile_ssh_key_device), SSH_KEY_DEVICE),
                                 SettingsChoice(stringResource(R.string.profile_ssh_key_path), SSH_KEY_PATH),
-                            ), sshKeySource, confirmLabel = R.string.confirm) {
+                            ), sshKeySource) {
                                 if (it != sshKeySource) { sshKeySource = it; sshKeyError = null; dirty = true }
                             }
                             when (sshKeySource) {
-                                SSH_KEY_DEVICE -> ListItem(onClick = { keyPicker.launch(arrayOf("*/*")) }, enabled = !importingKey && !saving,
-                                    supportingContent = { Text(when {
-                                        importingKey -> stringResource(R.string.profile_ssh_key_importing)
-                                        sshKeyError != null -> requireNotNull(sshKeyError)
-                                        sshIdentityKey.isEmpty() -> stringResource(R.string.profile_ssh_key_device_hint)
-                                        else -> sshIdentityKeyName.ifBlank { stringResource(R.string.profile_ssh_key_imported) }
-                                    }, color = if (sshKeyError != null) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
-                                    verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
-                                    colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(if (sshIdentityKey.isEmpty()) R.string.profile_ssh_key_choose else R.string.profile_ssh_key_change))
+                                SSH_KEY_DEVICE -> {
+                                    val keyProblem = sshKeyError ?: fieldError(ProfileInputField.SSH_KEY)
+                                    ListItem(onClick = { keyPicker.launch(arrayOf("*/*")) }, enabled = !importingKey && !saving,
+                                        supportingContent = { Text(when {
+                                            importingKey -> stringResource(R.string.profile_ssh_key_importing)
+                                            keyProblem != null -> keyProblem
+                                            sshIdentityKey.isEmpty() -> stringResource(R.string.profile_ssh_key_device_hint)
+                                            else -> sshIdentityKeyName.ifBlank { stringResource(R.string.profile_ssh_key_imported) }
+                                        }, color = if (keyProblem != null && !importingKey) MaterialTheme.colorScheme.error
+                                            else androidx.compose.ui.graphics.Color.Unspecified) },
+                                        verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+                                        colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()
+                                            .then(anchor(ProfileInputField.SSH_KEY))
+                                            .semantics { if (keyProblem != null) this.error(keyProblem) }) {
+                                        Text(stringResource(if (sshIdentityKey.isEmpty()) R.string.profile_ssh_key_choose else R.string.profile_ssh_key_change))
+                                    }
                                 }
-                                SSH_KEY_PATH -> ProfileField(R.string.profile_ssh_identity, sshIdentity, hint = R.string.profile_ssh_identity_hint,
-                                    valid = { runCatching { SshConnection("localhost", identityFile = it.trim()) }.isSuccess }) { sshIdentity = it.trim(); dirty = true }
+                                SSH_KEY_PATH -> ProfileField(R.string.profile_ssh_identity, sshIdentity, anchor(ProfileInputField.SSH_IDENTITY),
+                                    hint = R.string.profile_ssh_identity_hint, invalid = fieldError(ProfileInputField.SSH_IDENTITY),
+                                    validate = { message(validateSshIdentityPath(it)) }) { sshIdentity = it.trim(); dirty = true }
                             }
-                            ProfileField(R.string.profile_ssh_options, sshOptions, hint = R.string.profile_ssh_options_hint,
-                                valid = { runCatching { SshConnection("localhost", options = it) }.isSuccess }) { sshOptions = it.trim(); dirty = true }
-                            ProfileField(R.string.profile_ssh_local_command, sshLocalCommand, false,
-                                R.string.profile_ssh_local_command_hint) { sshLocalCommand = it; dirty = true }
-                            ProfileField(R.string.profile_ssh_remote_command, sshRemoteCommand, false,
-                                R.string.profile_ssh_remote_command_hint) { sshRemoteCommand = it; dirty = true }
+                            ProfileField(R.string.profile_ssh_options, sshOptions, anchor(ProfileInputField.SSH_OPTIONS),
+                                hint = R.string.profile_ssh_options_hint, invalid = fieldError(ProfileInputField.SSH_OPTIONS),
+                                validate = { message(validateSshOptions(it)) }) { sshOptions = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_local_command, sshLocalCommand, anchor(ProfileInputField.SSH_LOCAL_COMMAND),
+                                singleLine = false, hint = R.string.profile_ssh_local_command_hint,
+                                invalid = fieldError(ProfileInputField.SSH_LOCAL_COMMAND),
+                                validate = { message(validateCommandText(it)) }) { sshLocalCommand = it; dirty = true }
+                            ProfileField(R.string.profile_ssh_remote_command, sshRemoteCommand, anchor(ProfileInputField.SSH_REMOTE_COMMAND),
+                                singleLine = false, hint = R.string.profile_ssh_remote_command_hint,
+                                invalid = fieldError(ProfileInputField.SSH_REMOTE_COMMAND),
+                                validate = { message(validateCommandText(it)) }) { sshRemoteCommand = it; dirty = true }
                         }
                     }
                     ProfileSection(R.string.profile_launch) {
-                        ProfileField(R.string.profile_shell, shell) { shell = it; dirty = true }
-                        ProfileField(R.string.profile_arguments, arguments, false, R.string.profile_arguments_hint) { arguments = it; dirty = true }
-                        ProfileField(R.string.profile_directory, cwd) { cwd = it; dirty = true }
-                        ProfileField(R.string.profile_startup, startup, false) { startup = it; dirty = true }
+                        ProfileField(R.string.profile_shell, shell, anchor(ProfileInputField.SHELL),
+                            invalid = fieldError(ProfileInputField.SHELL),
+                            validate = { message(validateProfileShell(it)) }) { shell = it; dirty = true }
+                        // Multi-line: quoted words may hold newlines, and backslash-newline continues a line.
+                        ProfileField(R.string.profile_arguments, arguments, anchor(ProfileInputField.ARGUMENTS), singleLine = false,
+                            hint = R.string.profile_arguments_hint, invalid = fieldError(ProfileInputField.ARGUMENTS),
+                            validate = { message(validateShellArguments(it)) }) { arguments = it; dirty = true }
+                        ProfileField(R.string.profile_directory, cwd, anchor(ProfileInputField.DIRECTORY),
+                            invalid = fieldError(ProfileInputField.DIRECTORY),
+                            validate = { message(validateWorkingDirectory(it)) }) { cwd = it; dirty = true }
+                        ProfileField(R.string.profile_startup, startup, anchor(ProfileInputField.STARTUP), singleLine = false,
+                            invalid = fieldError(ProfileInputField.STARTUP),
+                            validate = { message(validateCommandText(it)) }) { startup = it; dirty = true }
                     }
                     ProfileSection(R.string.profile_environment) {
-                        ProfileField(R.string.profile_environment, environment, false, R.string.profile_environment_hint) { environment = it; dirty = true }
+                        ProfileField(R.string.profile_environment, environment, anchor(ProfileInputField.ENVIRONMENT), singleLine = false,
+                            hint = R.string.profile_environment_hint, invalid = fieldError(ProfileInputField.ENVIRONMENT),
+                            validate = { message(validateEnvironmentText(it)) }) { environment = it; dirty = true }
                     }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (editing) {
-                        if (dirty) Text(stringResource(R.string.profile_duplicate_save_first),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        Button(onClick = saveProfile, enabled = !saving && storageId.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
-                            Text(stringResource(R.string.profile_save))
-                        }
+                    if (!editing) Button(onClick = saveProfile, enabled = !saving,
+                        modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
+                        Text(stringResource(R.string.profile_save))
                     }
                 }
             }
-            if (deleting) AlertDialog(onDismissRequest = { deleting = false },
-                title = { Text(stringResource(R.string.profile_delete)) },
-                text = { Text(stringResource(R.string.profile_delete_message, source?.name.orEmpty())) },
-                confirmButton = { TextButton(onClick = {
-                    error = null
+            if (confirmDelete) DestructiveConfirmDialog(
+                title = stringResource(R.string.profile_delete_title),
+                message = stringResource(R.string.profile_delete_message, source?.name.orEmpty()),
+                confirmLabel = stringResource(R.string.profile_delete),
+                onConfirm = {
+                    deleting = true
                     scope.launch {
                         runStorageOperation { withContext(Dispatchers.IO) { store.delete(id) } }
-                            .onSuccess { finish() }.onFailure { error = it.message; deleting = false }
+                            .onSuccess { finish() }
+                            .onFailure {
+                                deleting = false
+                                confirmDelete = false
+                                error = userFacingMessage(it, R.string.profile_delete_failed)
+                            }
                     }
-                }) { Text(stringResource(R.string.profile_delete), color = MaterialTheme.colorScheme.error) } },
-                dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(android.R.string.cancel)) } })
-            if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text(stringResource(R.string.profile_discard)) },
-                confirmButton = { TextButton(onClick = { finish() }) { Text(stringResource(android.R.string.ok)) } },
-                dismissButton = { TextButton(onClick = { discard = false }) { Text(stringResource(android.R.string.cancel)) } })
+                },
+                onDismiss = { confirmDelete = false }, inProgress = deleting)
+            if (discard) DiscardChangesDialog(onDiscard = { discard = false; finish() }, onDismiss = { discard = false })
         }
     }
 
@@ -429,9 +570,17 @@ class ProfileEditActivity : TerminalActivity() {
     }
 }
 
+/** Measured row positions used to scroll an invalid field into view; not state, so layout writes cause no recomposition. */
+private class ProfileFieldAnchors {
+    val rows = HashMap<ProfileInputField, Float>()
+    var viewportTop = 0f
+    /** Bottom of the band covered by the status bar and the floating back button. */
+    var headerBottom = 0f
+}
+
+/** Save, Duplicate, separator, Delete. Labels are tooltips and content descriptions. */
 @Composable private fun ProfileActions(
     saving: Boolean,
-    canSave: Boolean,
     dirty: Boolean,
     onSave: () -> Unit,
     onDuplicate: () -> Unit,
@@ -439,9 +588,11 @@ class ProfileEditActivity : TerminalActivity() {
 ) {
     HorizontalFloatingToolbar(expanded = true) {
         FloatingToolbarAction(stringResource(R.string.profile_save), R.drawable.ic_material_symbol_save_24,
-            enabled = !saving && canSave, onClick = onSave)
+            enabled = dirty && !saving, onClick = onSave)
+        // Stays enabled while there are unsaved edits so a tap can explain why it cannot copy yet.
         FloatingToolbarAction(stringResource(R.string.profile_duplicate), R.drawable.ic_material_symbol_content_copy_24,
-            enabled = !saving && !dirty, onClick = onDuplicate)
+            enabled = !saving, onClick = onDuplicate)
+        FloatingToolbarSeparator()
         FloatingToolbarAction(stringResource(R.string.profile_delete), R.drawable.ic_material_symbol_delete_24,
             enabled = !saving, onClick = onDelete, destructive = true)
     }
@@ -457,17 +608,80 @@ class ProfileEditActivity : TerminalActivity() {
         }) { Text(title) }
 }
 
+/** Read-only status line inside a settings group: loading, failure (with an action) or guidance. */
+@Composable private fun ProfileStatusRow(text: String, progress: Boolean = false, isError: Boolean = false,
+    action: (@Composable () -> Unit)? = null) {
+    ListItem(modifier = Modifier.fillMaxWidth().settingsItemSurface(), colors = terminalSettingsListItemColors(),
+        leadingContent = if (progress) { { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) } } else null,
+        trailingContent = action, verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable internal fun ProfileSection(title: Int, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        Text(stringResource(title), modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        SettingsSectionTitle(title)
         SettingsGroup(content = content)
     }
 }
 
-@Composable private fun ProfileField(label: Int, value: String, singleLine: Boolean = true,
-    hint: Int? = null, confirmLabel: Int = R.string.save, valid: (String) -> Boolean = { true }, change: (String) -> Unit) {
-    dev.terminal.app.ui.SettingsTextRow(label, value, singleLine, hint, valid = valid, confirmLabel = confirmLabel, onChange = change)
+/**
+ * A value row that edits a draft in [SettingsTextEntryDialog] (확인/취소). [validate] gives the
+ * dialog's field error; [invalid] marks the row itself after a blocked Save. [emptyValue] replaces
+ * "설정 안 함" when an empty value has a meaningful default.
+ */
+@Composable private fun ProfileField(label: Int, value: String, modifier: Modifier = Modifier, singleLine: Boolean = true,
+    hint: Int? = null, invalid: String? = null, emptyValue: String? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    validate: (String) -> String? = { null }, change: (String) -> Unit) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    val title = stringResource(label)
+    ListItem(onClick = { visible = true },
+        supportingContent = {
+            Column {
+                Text(value.ifBlank { emptyValue ?: stringResource(R.string.profile_not_set) },
+                    maxLines = settingsValueMaxLines(singleLine), overflow = TextOverflow.Ellipsis)
+                invalid?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+        colors = terminalSettingsListItemColors(),
+        modifier = modifier.fillMaxWidth().semantics { if (invalid != null) this.error(invalid) }) { Text(title) }
+    if (visible) SettingsTextEntryDialog(title = title, initial = value, onConfirm = { change(it); visible = false },
+        onDismiss = { visible = false }, validate = validate, singleLine = singleLine,
+        hint = hint?.let { stringResource(it) }, confirmLabel = stringResource(R.string.confirm),
+        keyboardOptions = keyboardOptions)
+}
+
+/** Single choice whose current value is a subtitle, matching the text rows around it. Confirm changes the draft only. */
+@Composable private fun ProfileChoiceField(title: Int, choices: List<SettingsChoice>, selected: String, onChange: (String) -> Unit) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable(selected) { mutableStateOf(selected) }
+    val titleText = stringResource(title)
+    ListItem(onClick = { draft = selected; visible = true },
+        supportingContent = { Text(choices.firstOrNull { it.value == selected }?.label.orEmpty()) },
+        verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+        colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(titleText) }
+    if (visible) AlertDialog(onDismissRequest = { visible = false }, title = { Text(titleText) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                choices.forEach { choice ->
+                    Row(Modifier.fillMaxWidth().selectable(selected = draft == choice.value,
+                        role = Role.RadioButton, onClick = { draft = choice.value }).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = draft == choice.value, onClick = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(choice.label)
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { onChange(draft); visible = false }, shapes = ButtonDefaults.shapes()) {
+            Text(stringResource(R.string.confirm))
+        } },
+        dismissButton = { TextButton(onClick = { visible = false }, shapes = ButtonDefaults.shapes()) {
+            Text(stringResource(R.string.cancel))
+        } })
 }
 
 @Composable private fun ProfileSwitch(title: Int, supporting: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -486,7 +700,9 @@ internal fun importSshKey(context: android.content.Context, uri: android.net.Uri
     val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
     }.orEmpty().filterNot(Char::isISOControl).take(128)
-    val bytes = requireNotNull(resolver.openInputStream(uri)) { context.getString(R.string.profile_ssh_key_import_failed) }.use { input ->
+    val stream = resolver.openInputStream(uri)
+        ?: throw UserFacingException(context.getString(R.string.profile_ssh_key_import_failed))
+    val bytes = stream.use { input ->
         val output = java.io.ByteArrayOutputStream()
         val chunk = ByteArray(1024)
         while (output.size() <= SshKeyStore.MAX_BYTES) {
@@ -495,22 +711,17 @@ internal fun importSshKey(context: android.content.Context, uri: android.net.Uri
             output.write(chunk, 0, read)
         }
         val buffer = output.toByteArray()
-        require(buffer.size <= SshKeyStore.MAX_BYTES) { context.getString(R.string.profile_ssh_key_too_large, SshKeyStore.MAX_BYTES) }
+        if (buffer.size > SshKeyStore.MAX_BYTES)
+            throw UserFacingException(context.resources.getQuantityString(R.plurals.profile_ssh_key_too_large,
+                SshKeyStore.MAX_BYTES, SshKeyStore.MAX_BYTES))
         buffer
     }
     val text = runCatching { SshKeyStore.normalize(bytes) }.getOrElse {
-        throw IllegalArgumentException(context.getString(R.string.profile_ssh_key_invalid))
+        throw UserFacingException(context.getString(R.string.profile_ssh_key_invalid), it)
     }
     return SshKeyStore.inFilesDir(context.filesDir).import(text.toByteArray()) to name
 }
 
-internal fun sshHostValid(value: String): Boolean = runCatching { SshConnection(value.trim()) }.isSuccess
-internal fun sshPortValid(value: String): Boolean = value.isBlank() || value.trim().toIntOrNull() in 1..65535
-
-internal fun parseProfileArguments(value: String): List<String> {
-    val array = JSONArray(value)
-    return List(array.length()) { require(array.get(it) is String) { "Arguments must be JSON strings" }; array.getString(it) }
-}
 internal fun defaultProfileName(runtime: SessionRuntime, avfDistribution: EnvironmentDistribution,
     existingNames: Collection<String>, environmentName: String? = null): String {
     val base = environmentName ?: when (runtime) {
@@ -521,13 +732,4 @@ internal fun defaultProfileName(runtime: SessionRuntime, avfDistribution: Enviro
         SessionRuntime.AVF -> avfDistribution.avfDistribution.displayName
     }
     return EnvironmentRegistry.defaultName(base, existingNames)
-}
-internal fun parseProfileEnvironment(value: String): Map<String, String> = buildMap {
-    value.lines().filter { it.isNotBlank() }.forEach { line ->
-        val index = line.indexOf('=')
-        require(index > 0) { "Environment entries must be KEY=value" }
-        val key = line.substring(0, index)
-        require(!containsKey(key)) { "Duplicate environment variable: $key" }
-        put(key, line.substring(index + 1))
-    }
 }

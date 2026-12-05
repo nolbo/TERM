@@ -75,6 +75,21 @@ internal class RuntimeServiceBinding(
     override fun onStart(owner: LifecycleOwner) {
         if (activity.isFinishing) return
         started = true
+        bind()
+    }
+
+    /**
+     * Binds again after a failed bind (a page's Retry). True while a binding is requested, so
+     * the caller waits for onConnected; false when the Activity is stopped or binding failed
+     * again (onBindFailed has run).
+     */
+    fun retry(): Boolean {
+        if (!started) return false
+        if (!requested) bind()
+        return requested
+    }
+
+    private fun bind() {
         requested = true
         val bound = runCatching {
             activity.bindService(Intent(activity, VmRuntimeService::class.java), connection, flags)

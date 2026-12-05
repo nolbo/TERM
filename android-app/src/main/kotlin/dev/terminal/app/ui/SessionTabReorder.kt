@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,9 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
     onPair: (String, String, Boolean) -> Unit = { _, _, _ -> },
     displayPair: List<String> = paneState.splitSessionIds,
     tabExits: Map<String, SessionTabExit> = emptyMap(),
+    rowHeight: Dp = 48.dp,
+    // False while tabs animate out: no new drag starts, but a drag in progress continues.
+    canStart: Boolean = true,
     splitActions: @Composable (Modifier, Boolean, Boolean) -> Unit = { _, _, _ -> },
     content: @Composable (SessionUi, Modifier, Boolean, Boolean, Int?, Boolean) -> Unit) {
     val ids = sessions.map { it.id }
@@ -60,9 +64,11 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val haptics = LocalTerminalHaptics.current
-    val step = 52.dp
+    // Rows grow with the font scale; buttons inside them keep their 48dp width.
+    val step = rowHeight + 4.dp
     val stepPx = with(density) { step.toPx() }
-    val rowPx = with(density) { 48.dp.toPx() }
+    val rowPx = with(density) { rowHeight.toPx() }
+    val buttonPx = with(density) { 48.dp.toPx() }
     val insetPx = with(density) { 4.dp.toPx() }
     val gapPx = with(density) { 2.dp.toPx() }
     val effects = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -78,6 +84,7 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
     val pair by rememberUpdatedState(onPair)
     val canDrop by rememberUpdatedState(canPair)
     val currentActive by rememberUpdatedState(active)
+    val currentCanStart by rememberUpdatedState(canStart)
     val currentIds by rememberUpdatedState(ids)
     val currentRows by rememberUpdatedState(rows)
     val order = preview ?: rows
@@ -100,7 +107,7 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
     val currentMenuStates by rememberUpdatedState(menuStates)
     fun menuReveal(row: List<String>): Float = currentMenuStates[row.sorted()]?.value?.coerceIn(0f, 1f) ?: 0f
     fun segmentWidth(menu: Float): Float =
-        ((grid.width - insetPx * 2 - gapPx - (rowPx + gapPx) * menu) / 2).coerceAtLeast(0f)
+        ((grid.width - insetPx * 2 - gapPx - (buttonPx + gapPx) * menu) / 2).coerceAtLeast(0f)
     val upLabel = stringResource(R.string.toolbar_move_up)
     val downLabel = stringResource(R.string.toolbar_move_down)
     val splitLabel = stringResource(R.string.terminal_open_split)
@@ -118,8 +125,8 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
             row[column]
         }
         if (starting) {
-            val bodyEnd = if (row.size == 1) grid.width - insetPx - rowPx * if (id == activeSessionId) 2 else 1
-                else insetPx + row.indexOf(id) * (tabWidth + gapPx) + tabWidth - rowPx
+            val bodyEnd = if (row.size == 1) grid.width - insetPx - buttonPx * if (id == activeSessionId) 2 else 1
+                else insetPx + row.indexOf(id) * (tabWidth + gapPx) + tabWidth - buttonPx
             if (logicalX >= bodyEnd) return null
         }
         return id
@@ -176,9 +183,26 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
         }
         else if (valid && result != null && result != currentIds) update(result)
     }
-    // Runtime changes and paging away revoke a drag; title updates keep stable IDs.
-    LaunchedEffect(ids, activeSessionId, paneState.sessionIds, paneState.splitSessionIds) { cancel() }
+    // Unrelated list changes (a background session exiting or starting) keep the drag and its
+    // preview order; only losing the dragged tab or a changed split grouping revokes it.
+    LaunchedEffect(rows) {
+        val source = dragging ?: return@LaunchedEffect
+        val reconciled = preview?.let { reconcileSessionTabPreview(it, rows, source) }
+        if (reconciled == null) cancel()
+        else {
+            preview = reconciled
+            // Row indices may have shifted; restart the split dwell from the current position.
+            splitPreview = null
+            hover.clear()
+        }
+    }
     LaunchedEffect(active) { if (!active) cancel() }
+    // The gesture outlives recompositions, so it reads the latest geometry and list through these.
+    val tabAtStart by rememberUpdatedState { position: Offset, slots: List<List<String>> ->
+        tabAt(position, slots, starting = true)
+    }
+    val updateDragNow by rememberUpdatedState { updateDrag() }
+    val dropNow by rememberUpdatedState { drop() }
     LaunchedEffect(dragging) {
         if (dragging == null) return@LaunchedEffect
         var previous = withFrameNanos { it }
@@ -187,7 +211,7 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
             val seconds = ((now - previous) / 1_000_000_000f).coerceAtMost(0.05f)
             previous = now
             val edge = minOf(with(density) { 48.dp.toPx() }, viewport.height / 3)
-            updateDrag()
+            updateDragNow()
             val direction = when {
                 hover.target != null -> 0f
                 !viewport.contains(pointer) -> 0f
@@ -209,12 +233,14 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
                     val origin = it.localToRoot(Offset.Zero)
                     grid = Rect(origin.x, origin.y, origin.x + it.size.width, origin.y + it.size.height)
                 }
-                .pointerInput(ids, activeSessionId, paneState.sessionIds, paneState.splitSessionIds, rtl) {
+                // Keyed only on geometry that changes the gesture's meaning: a list change must not
+                // restart the pointer stream and drop an in-progress drag.
+                .pointerInput(rtl, stepPx) {
                     awaitEachGesture {
                         // Observe before the nested Tab consumes its press. Until the long press,
                         // leave events untouched so normal taps, buttons and scrolling still work.
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val id = tabAt(down.position, currentRows, starting = true) ?: return@awaitEachGesture
+                        val id = tabAtStart(down.position, currentRows) ?: return@awaitEachGesture
                         val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                             var waiting = true
                             while (waiting) {
@@ -228,7 +254,7 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
                         }
                         // A transient enable/height update must not restart an existing pointer stream.
                         // Recheck eligibility at activation and drop instead of using it as a coroutine key.
-                        if (endedEarly == true || !currentActive) return@awaitEachGesture
+                        if (endedEarly == true || !currentActive || !currentCanStart) return@awaitEachGesture
                         preview = currentRows
                         dragging = id
                         pointer = grid.topLeft + down.position
@@ -242,8 +268,8 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
                                 if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
                                 event.changes.forEach { it.consume() }
                                 pointer = grid.topLeft + change.position
-                                updateDrag()
-                                if (!change.pressed) { drop(); break }
+                                updateDragNow()
+                                if (!change.pressed) { dropNow(); break }
                             }
                         } finally { cancel() }
                     }
@@ -276,7 +302,7 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
                         }
                         .semantics {
                             traversalIndex = index + (segment ?: 0) / 3f
-                            customActions = if (!active || dragging != null) emptyList() else buildList {
+                            customActions = if (!active || !canStart || dragging != null) emptyList() else buildList {
                                 if (index > 0) add(CustomAccessibilityAction(upLabel) {
                                     update(rows.toMutableList().apply { add(index - 1, removeAt(index)) }.flatten()); true
                                 })
@@ -307,11 +333,11 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
                         val left = insetPx + segmentWidth(reveal)
                         SplitTabDivider(Modifier.offset {
                             IntOffset(left.roundToInt(), top.roundToInt())
-                        }, colors, dividerAlpha)
+                        }, colors, dividerAlpha, height = rowHeight)
                     }
                     if (alpha > 0f && reveal > 0f) splitActions(Modifier.offset {
-                        IntOffset((grid.width - insetPx - rowPx * reveal).roundToInt(), top.roundToInt())
-                    }.width(48.dp * reveal).height(48.dp).clipToBounds().graphicsLayer { this.alpha = alpha }
+                        IntOffset((grid.width - insetPx - buttonPx * reveal).roundToInt(), top.roundToInt())
+                    }.width(48.dp * reveal).height(rowHeight).clipToBounds().graphicsLayer { this.alpha = alpha }
                         .then(if (!actionsVisible) Modifier.clearAndSetSemantics { } else Modifier),
                         active && dragging == null && actionsVisible && reveal >= 0.99f, inactiveGroup)
                 } }
@@ -322,8 +348,8 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
 
 /** Fill an existing split gap without changing tab sizes or handling pointer input. */
 @Composable
-internal fun SplitTabDivider(modifier: Modifier, colors: TerminalChromeColors, alpha: Float) {
-    Box(modifier.width(2.dp).height(48.dp).graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
+internal fun SplitTabDivider(modifier: Modifier, colors: TerminalChromeColors, alpha: Float, height: Dp = 48.dp) {
+    Box(modifier.width(2.dp).height(height).graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
         .background(colors.sheetBackground), contentAlignment = Alignment.Center) {
         VerticalDivider(Modifier.height(24.dp), thickness = 1.dp, color = colors.divider)
     }
@@ -339,6 +365,22 @@ internal fun sessionTabRows(ids: List<String>, pair: List<String>): List<List<St
             else if (!added) { add(grouped); added = true }
         }
     }
+}
+
+/**
+ * Carry a drag preview across a live list change. Removed rows leave the preview and new rows are
+ * appended in their live order. Returns null when the dragged session is gone or the split
+ * grouping changed, because the preview's rows then no longer describe the live tabs.
+ */
+internal fun reconcileSessionTabPreview(preview: List<List<String>>, rows: List<List<String>>,
+    dragged: String): List<List<String>>? {
+    if (rows.none { dragged in it }) return null
+    fun pairs(slots: List<List<String>>) = slots.filter { it.size == 2 }.map { it.toSet() }.toSet()
+    if (pairs(preview) != pairs(rows)) return null
+    val live = rows.associateBy { it.toSet() }
+    val kept = preview.mapNotNull { live[it.toSet()] }
+    val keptMembers = kept.map { it.toSet() }.toSet()
+    return kept + rows.filter { it.toSet() !in keptMembers }
 }
 
 internal data class SplitTabPreview(val target: String, val row: Int, val sourceFirst: Boolean)

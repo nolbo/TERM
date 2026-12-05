@@ -75,3 +75,22 @@ internal data class PalettePickerState(
             ?.toIntOrNull()?.takeIf { it in 0..255 }
     }
 }
+
+/** WCAG relative luminance of an sRGB colour given as 0xRRGGBB (alpha ignored). */
+internal fun paletteLuminance(rgb: Int): Double {
+    fun channel(shift: Int): Double {
+        val value = ((rgb shr shift) and 0xFF) / 255.0
+        return if (value <= 0.03928) value / 12.92 else Math.pow((value + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/** WCAG contrast ratio (1–21) between two 0xRRGGBB colours. */
+internal fun paletteContrast(first: Int, second: Int): Double {
+    val a = paletteLuminance(first)
+    val b = paletteLuminance(second)
+    return (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+}
+
+/** A swatch below the 3:1 non-text contrast against its surface (e.g. black ANSI 0 on black) gets an outline. */
+internal fun paletteSwatchNeedsOutline(swatch: Int, surface: Int): Boolean = paletteContrast(swatch, surface) < 3.0

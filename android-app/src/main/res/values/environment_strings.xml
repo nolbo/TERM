@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="environment_runtime_avf">AVF</string>
-    <string name="environment_runtime_state">런타임 상태</string>
-    <string name="environment_stopped">중지됨</string>
-    <string name="environment_active">세션 실행 중</string>
-    <string name="environment_ready">실행환경 준비됨</string>
-    <string name="environment_preparing">런타임 작업 중</string>
-    <string name="environment_unknown">상태 확인 불가</string>
-    <string name="environment_start">실행환경 시작</string>
-    <string name="environment_starting">실행환경 시작 중</string>
-    <string name="environment_stop">실행환경 중지</string>
+    <string name="environment_runtime_state">Runtime state</string>
+    <string name="environment_stopped">Stopped</string>
+    <string name="environment_active">Sessions running</string>
+    <string name="environment_ready">Execution Environment ready</string>
+    <string name="environment_preparing">Runtime operation in progress</string>
+    <string name="environment_unknown">State unavailable</string>
+    <string name="environment_start">Start execution environment</string>
+    <string name="environment_starting">Starting execution environment</string>
+    <string name="environment_stop">Stop execution environment</string>
     <string name="environment_vm_identity">VM ID</string>
-    <string name="environment_disks">영속 디스크</string>
-    <string name="environment_delete_rootless_confirm">%1$s 실행환경의 배포판 이미지·설치 캐시·패키지·홈·설정을 삭제할까요? 복구할 수 없습니다. 기존 /workspace와 공유 디렉토리는 보존됩니다.</string>
-    <string name="environment_delete_avf_confirm">%1$s 실행환경을 삭제할까요? VM 중지 확인 후 배포판 이미지·패키지·홈·설정·영속 상태·VM 안의 사본을 삭제하며 복구할 수 없습니다. 호스트 공유 디렉토리는 보존됩니다.</string>
-    <string name="environment_distribution_installation">배포판 관리</string>
-    <string name="environment_software_status">설치 상태</string>
-    <string name="environment_distribution_install">배포판 설치</string>
-    <string name="environment_distribution_remove">배포판 제거</string>
-    <string name="environment_distribution_remove_message">배포판 이미지와 내부 패키지·파일을 삭제하며 복구할 수 없습니다. 홈·작업 폴더는 기본적으로 보존합니다. 실행환경·프로필은 유지되어 재설치할 수 있습니다.</string>
-    <string name="environment_debian_remove_message">배포판 이미지와 VM 내부 홈·패키지·설정을 삭제하며 복구할 수 없습니다. 실행환경·프로필·공유 파일은 유지되어 재설치할 수 있습니다.</string>
-    <string name="environment_software_protected">활성 세션이나 설치·관리 작업이 있거나 런타임 상태를 안전하게 확인할 수 없으면 제거할 수 없습니다.</string>
+    <string name="environment_disks">Persistent disks</string>
+    <string name="environment_delete_rootless_confirm">Delete environment %1$s and its distribution image, install cache, packages, home and settings permanently? Existing /workspace and shared directories are kept.</string>
+    <string name="environment_delete_avf_confirm">Delete environment %1$s? Once the VM is confirmed stopped, permanently delete its distribution image, packages, home, settings, persistent state and file copies. Host shared directories are kept.</string>
+    <string name="environment_distribution_installation">Distribution management</string>
+    <string name="environment_software_status">Installation status</string>
+    <string name="environment_distribution_install">Install distribution</string>
+    <string name="environment_distribution_remove">Remove distribution</string>
+    <string name="environment_distribution_remove_message">Deletes the distribution image and its packages and files. This can’t be undone. Home and work directories are kept by default. The environment and profiles remain so you can reinstall.</string>
+    <string name="environment_debian_remove_message">Deletes the distribution image and the VM’s home, packages and settings. This can’t be undone. The environment, profiles and shared files remain so you can reinstall.</string>
+    <string name="environment_software_protected">Removal is blocked while sessions or installation/management tasks are active, or runtime safety cannot be verified.</string>
 </resources>

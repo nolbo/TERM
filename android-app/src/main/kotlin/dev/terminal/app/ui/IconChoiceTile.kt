@@ -7,15 +7,20 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.R
@@ -38,7 +43,10 @@ internal fun IconChoiceTile(icon: String, selected: Boolean, modifier: Modifier 
 }
 
 @Composable
-internal fun iconChoiceLabel(id: String): String = stringResource(when (id) {
+internal fun iconChoiceLabel(id: String): String = stringResource(iconChoiceLabelResource(id))
+
+@StringRes
+internal fun iconChoiceLabelResource(id: String): Int = when (id) {
     "auto" -> R.string.icon_choice_auto
     "team_dashboard" -> R.string.workspace_icon_dashboard
     "terminal" -> R.string.profile_icon_terminal
@@ -74,20 +82,46 @@ internal fun iconChoiceLabel(id: String): String = stringResource(when (id) {
     "lightbulb" -> R.string.icon_choice_lightbulb
     else -> BuiltInIconCatalog.symbols[id]?.second
         ?: if (id.endsWith(":mask")) R.string.profile_icon_tintable else R.string.profile_icon_original
-})
+}
 
 internal const val ICON_CHOICE_COLUMNS = 4
 
-/** Category-grouped built-in choices for an icon dialog's LazyColumn: a title per category, then rows. */
-internal fun LazyListScope.builtInIconChoiceItems(tile: @Composable (icon: String, modifier: Modifier) -> Unit) {
+/**
+ * Category-grouped built-in choices for an icon dialog's LazyColumn: a title per category, then rows.
+ * [visible] limits the choices (see [rememberBuiltInIconFilter]); categories without a match are skipped.
+ */
+internal fun LazyListScope.builtInIconChoiceItems(visible: Set<String>? = null,
+    tile: @Composable (icon: String, modifier: Modifier) -> Unit) {
     BuiltInIconCatalog.categories.forEach { category ->
+        val ids = if (visible == null) category.ids else category.ids.filter { it in visible }
+        if (ids.isEmpty()) return@forEach
         item(key = "icon-category:${category.title}") {
             Text(stringResource(category.title), style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
         }
-        items(category.ids.chunked(ICON_CHOICE_COLUMNS), key = { "icon-row:${it.first()}" }) { row ->
+        items(ids.chunked(ICON_CHOICE_COLUMNS), key = { "icon-row:${it.first()}" }) { row ->
             IconChoiceRow(row) { icon, modifier -> tile(icon, modifier) }
         }
+    }
+}
+
+/**
+ * Built-in icon ids matching [query] by their localized label, their English id words or their
+ * category title; null while [query] is blank (show everything).
+ */
+@Composable
+internal fun rememberBuiltInIconFilter(query: String): Set<String>? {
+    // LocalResources follows configuration changes, so labels re-resolve after a locale switch.
+    val resources = LocalResources.current
+    val configuration = LocalConfiguration.current
+    return remember(query, configuration, resources) {
+        if (query.isBlank()) null else BuiltInIconCatalog.categories.flatMap { category ->
+            val categoryTitle = resources.getString(category.title)
+            category.ids.filter { id ->
+                matchesListFilter(query, resources.getString(iconChoiceLabelResource(id)), id.replace('_', ' '), categoryTitle)
+            }
+        }.toSet()
     }
 }
 

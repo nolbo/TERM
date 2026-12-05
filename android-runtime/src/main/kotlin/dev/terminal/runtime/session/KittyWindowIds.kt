@@ -6,9 +6,9 @@ import android.content.SharedPreferences
 class KittyWindowIds(private val preferences: SharedPreferences) {
     fun allocate(): String = synchronized(lock) {
         val previous = preferences.getLong(KEY_LAST_ID, 0)
-        check(previous in 0 until Int.MAX_VALUE.toLong()) { "kitty 호환성 ID를 더 이상 할당할 수 없습니다" }
+        check(previous in 0 until Int.MAX_VALUE.toLong()) { "No kitty compatibility IDs are left to allocate" }
         val next = previous + 1
-        check(preferences.edit().putLong(KEY_LAST_ID, next).commit()) { "kitty 호환성 ID를 저장하지 못했습니다" }
+        check(preferences.edit().putLong(KEY_LAST_ID, next).commit()) { "Couldn't save the kitty compatibility ID" }
         next.toString()
     }
 

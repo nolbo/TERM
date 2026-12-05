@@ -115,7 +115,7 @@ internal object BackupTransport {
             buffer.fill(0)
             buffer = try { header.transform(Cipher.DECRYPT_MODE, sequence++, size, payload) }
             catch (failure: java.security.GeneralSecurityException) {
-                throw IOException("Incorrect password or damaged authenticated backup", failure)
+                throw BackupAuthenticationException("Incorrect password or damaged authenticated backup", failure)
             }
             at = 0
             if (size == 0) {

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import dev.terminal.app.*
 import dev.terminal.app.R
 
+/** Settings of a toolbar tool that has its own preferences (currently only the sessions tool). */
 @Composable
 internal fun ToolbarToolSettings(screen: String, preferences: SharedPreferences, onBack: () -> Unit) {
     val tool = toolbarTools.first { it.settings == screen }
@@ -29,25 +30,20 @@ internal fun ToolbarToolSettings(screen: String, preferences: SharedPreferences,
     SettingsPageScaffold(stringResource(tool.title), onBack) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            when (tool.id) {
-                HISTORY_TOOL -> Text(stringResource(R.string.toolbar_history_description),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                SESSIONS_TOOL -> SettingsGroup {
-                    ListItem(onClick = {
-                        skipCloseConfirmation = !skipCloseConfirmation
-                        preferences.edit().putBoolean(KEY_SKIP_SESSION_CLOSE_CONFIRMATION, skipCloseConfirmation).apply()
-                    }, supportingContent = { Text(stringResource(R.string.session_skip_close_confirmation_summary)) },
-                        trailingContent = { Switch(skipCloseConfirmation, onCheckedChange = null) },
-                        modifier = Modifier.fillMaxWidth().semantics {
-                            role = Role.Switch
-                            toggleableState = if (skipCloseConfirmation) ToggleableState.On else ToggleableState.Off
-                        },
-                        colors = ListItemDefaults.colors(containerColor = settingsItemContainerColor()),
-                        verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes()) {
-                        Text(stringResource(R.string.session_skip_close_confirmation))
-                    }
+            if (tool.id == SESSIONS_TOOL) SettingsGroup {
+                ListItem(onClick = {
+                    skipCloseConfirmation = !skipCloseConfirmation
+                    preferences.edit().putBoolean(KEY_SKIP_SESSION_CLOSE_CONFIRMATION, skipCloseConfirmation).apply()
+                }, supportingContent = { Text(stringResource(R.string.session_skip_close_confirmation_summary)) },
+                    trailingContent = { Switch(skipCloseConfirmation, onCheckedChange = null) },
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        role = Role.Switch
+                        toggleableState = if (skipCloseConfirmation) ToggleableState.On else ToggleableState.Off
+                    },
+                    colors = ListItemDefaults.colors(containerColor = settingsItemContainerColor()),
+                    verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes()) {
+                    Text(stringResource(R.string.session_skip_close_confirmation))
                 }
-
             }
         }
     }

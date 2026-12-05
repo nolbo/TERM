@@ -2,6 +2,9 @@
 
 package dev.terminal.app.ui
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
@@ -30,18 +33,30 @@ internal fun WorkspaceIcon(icon: String, modifier: Modifier = Modifier, size: Dp
 internal fun WorkspaceIconSetting(icon: String, enabled: Boolean, onChange: (String) -> Unit) {
     var visible by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf(icon) }
-    ListItem(onClick = { draft = icon; visible = true }, enabled = enabled,
+    var query by rememberSaveable { mutableStateOf("") }
+    val matches = rememberBuiltInIconFilter(query)
+    ListItem(onClick = { draft = icon; query = ""; visible = true }, enabled = enabled,
         trailingContent = { WorkspaceIcon(icon, tint = TerminalStatusBlue, contentDescription = iconChoiceLabel(icon)) },
         verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.workspace_icon)) }
     if (visible) AlertDialog(onDismissRequest = { visible = false },
         title = { Text(stringResource(R.string.workspace_icon)) },
         text = {
-            LazyColumn(Modifier.fillMaxWidth()) {
-                item { Text(stringResource(R.string.workspace_icon_help), style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 12.dp)) }
-                builtInIconChoiceItems { icon, modifier ->
-                    IconChoiceTile(icon, selected = draft == icon, modifier = modifier, enabled = enabled, onSelect = { draft = icon })
+            Column(Modifier.fillMaxWidth()) {
+                ListFilterField(query, { query = it }, stringResource(R.string.profile_icon_filter),
+                    Modifier.padding(bottom = 8.dp))
+                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    if (query.isBlank()) item { Text(stringResource(R.string.workspace_icon_help), style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 12.dp)) }
+                    if (matches != null && matches.isEmpty()) item(key = "no-results") {
+                        Text(stringResource(R.string.profile_icon_no_results), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    builtInIconChoiceItems(matches) { icon, modifier ->
+                        IconChoiceTile(icon, selected = draft == icon, modifier = modifier, enabled = enabled, onSelect = { draft = icon })
+                    }
                 }
             }
         },

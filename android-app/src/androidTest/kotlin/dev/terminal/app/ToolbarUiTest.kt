@@ -72,8 +72,10 @@ class ToolbarUiTest {
         error("Missing $message; " + dump())
     }
     private fun text(value: String) = waitForNode("text: $value") { it.text?.toString() == value }
+    // A session tab is one accessibility node labelled by its title (its inner text is hidden).
     private fun tabText(value: String) = waitForNode("tab text: $value") { node ->
-        if (node.text?.toString()?.lineSequence()?.any { it == value } != true) false else {
+        if (node.contentDescription?.toString() == value && (node.isClickable || node.isSelected)) true
+        else if (node.text?.toString()?.lineSequence()?.any { it == value } != true) false else {
             var parent = node.parent
             var clickable = false
             while (parent != null) {
@@ -1234,7 +1236,6 @@ class ToolbarUiTest {
             click(tabText("First shell"))
             assertEquals("Default tabs can switch sessions", "first", selected.value)
             action(label(R.string.toolbar_expand))
-            assertNull(find { it.text?.toString() == context.getString(R.string.toolbar_session_count, 2) })
             assertNull(find { it.text?.toString() ==
                 context.getString(R.string.toolbar_session_state_count, label(R.string.session_state_running), 2) })
             tabText("First shell")
@@ -1247,7 +1248,6 @@ class ToolbarUiTest {
             settle()
             tabText("Pinned work")
             tabText("Updated automatic title")
-            assertNull(find { it.text?.toString() == context.getString(R.string.toolbar_session_count, 2) })
             scenario.onActivity { sessions.value = sessions.value.map {
                 if (it.id == "second") it.copy(title = "") else it
             } }
@@ -1344,9 +1344,9 @@ class ToolbarUiTest {
                 } }
             } }
             settle()
-            val clippedIcon = waitForNode("inactive tab icon at the viewport edge") { node ->
-                node.contentDescription?.toString() == label(R.string.runtime_native_title) &&
-                    generateSequence(node.parent) { it.parent }.none { it.isSelected }
+            // Profile icons are decorative; the inactive tab node is labelled by its title.
+            val clippedIcon = waitForNode("inactive tab at the viewport edge") { node ->
+                node.contentDescription?.toString() == "B" && !node.isSelected
             }
             var scrollNode: AccessibilityNodeInfo? = clippedIcon
             while (scrollNode != null && !scrollNode.isScrollable) scrollNode = scrollNode.parent
@@ -1519,7 +1519,6 @@ class ToolbarUiTest {
                 } }
             } }
             settle()
-            assertNull(find { it.text?.toString() == context.getString(R.string.toolbar_session_count, 3) })
             assertNull(find { it.text?.toString() ==
                 context.getString(R.string.toolbar_session_state_count, label(R.string.session_state_running), 2) })
             assertNull(find { it.text?.toString() ==
@@ -1542,13 +1541,11 @@ class ToolbarUiTest {
                 settle()
                 tabText("First shell")
                 tabText("Second shell")
-                assertNull(find { it.text?.toString() == context.getString(R.string.toolbar_session_count, 2) })
                 assertNull(find { it.text?.toString() ==
                     context.getString(R.string.toolbar_session_state_count, label(resource), 2) })
             }
             scenario.onActivity { sessions.value = emptyList() }
             settle()
-            assertNull(find { it.text?.toString() == context.getString(R.string.toolbar_session_count, 0) })
             assertNull(find { it.text?.toString() == "First shell" || it.text?.toString() == "Second shell" })
         }
     }

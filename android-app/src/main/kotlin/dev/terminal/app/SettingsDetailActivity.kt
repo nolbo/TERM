@@ -4,22 +4,16 @@ package dev.terminal.app
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,34 +22,46 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import dev.terminal.app.ui.FloatingToolbarAction
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import dev.terminal.app.ui.DestructiveConfirmDialog
+import dev.terminal.app.ui.LocalTerminalMonospaceFontFamily
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.SettingsSectionTitle
+import dev.terminal.app.ui.SettingsTextEntryDialog
+import dev.terminal.app.ui.SettingsValueListItem
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.TerminalHapticPreferences
-import dev.terminal.app.ui.runtimeTitleResource
 import dev.terminal.app.ui.SettingsGroup
+import dev.terminal.app.ui.requireRuntime
 import dev.terminal.app.ui.settingsItemSurface
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
-import dev.terminal.app.ui.validatedIntegerDraft
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.power.WakePolicyStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SettingsDetailActivity : TerminalActivity() {
     private val terminalPreferences by lazy { getSharedPreferences(TERMINAL_PREFERENCES, MODE_PRIVATE) }
     private val runtimePreferences by lazy { getSharedPreferences(RUNTIME_PREFERENCES, MODE_PRIVATE) }
     private val category get() = intent.getStringExtra(EXTRA_CATEGORY) ?: APPEARANCE
     private val taskNotificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) Toast.makeText(this, R.string.session_task_permission_required, Toast.LENGTH_LONG).show()
+        if (!granted) pageMessage = getString(R.string.session_task_permission_required)
     }
     private val runtimeBinding = RuntimeServiceBinding(this, onConnected = { syncRuntimeSettings() })
     private val runtime: IRuntimeService? get() = runtimeBinding.runtime
@@ -64,26 +70,23 @@ class SettingsDetailActivity : TerminalActivity() {
     private var pendingCustomFontStyle = CustomTerminalFontStyle.REGULAR
     private var batteryOptimizationsIgnored by mutableStateOf(false)
     private var paletteSelection by mutableStateOf("DROID_DARK")
+    /** One-shot page snackbar message (operation results and failures). */
+    private var pageMessage by mutableStateOf<String?>(null)
+    /** Font imports outlive recreation so a rotation neither loses the copy nor its progress. */
+    private val fontImports by lazy { ViewModelProvider(this)[CustomFontImportModel::class.java] }
 
     private val customFontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
         // The app keeps its own copy; no lasting grant to the source document is needed.
-        val id = runCatching { CustomTerminalFontStore(this).import(uri) }.getOrElse {
-            Toast.makeText(this, R.string.custom_font_import_error, Toast.LENGTH_LONG).show()
-            return@registerForActivityResult
-        }
-        val name = runCatching {
-            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        }.getOrNull() ?: uri.lastPathSegment ?: id
-        customFonts = (customFonts + CustomTerminalFont(id, name, pendingCustomFontStyle))
-            .distinctBy { it.uri to it.style }
-        saveCustomTerminalFonts(terminalPreferences, customFonts)
-        TerminalAppearance.invalidateCustomFonts()
+        fontImports.import(this, terminalPreferences, uri, pendingCustomFontStyle)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The picker result can reach a recreated Activity; keep the style it was opened for.
+        savedInstanceState?.getString(STATE_PENDING_FONT_STYLE)
+            ?.let { name -> CustomTerminalFontStyle.entries.firstOrNull { it.name == name } }
+            ?.let { pendingCustomFontStyle = it }
         diagnosticsDestination(category)?.let { destination ->
             startActivity(Intent(this, destination))
             finish()
@@ -95,8 +98,11 @@ class SettingsDetailActivity : TerminalActivity() {
             finish()
             return
         }
-        // Old task entries can still point to the removed tool's settings screen.
-        if (category in listOf("toolbar-clipboard", "toolbar-commands", "toolbar-memory")) intent.putExtra(EXTRA_CATEGORY, TOOLBAR)
+        // Old task entries can still point to a removed tool's settings screen; command history
+        // has no settings of its own and is described on the toolbar screen.
+        if (category in listOf("toolbar-clipboard", "toolbar-commands", "toolbar-memory", "toolbar-history")) {
+            intent.putExtra(EXTRA_CATEGORY, TOOLBAR)
+        }
         if (category == "native") {
             intent.putExtra(EXTRA_CATEGORY, TERMINAL).putExtra(EXTRA_SECTION_INDEX, 0)
         }
@@ -116,12 +122,17 @@ class SettingsDetailActivity : TerminalActivity() {
                 TOOLBAR -> ToolbarSettings(terminalPreferences, { finish() }) { screen ->
                     startActivity(Intent(this, SettingsDetailActivity::class.java).putExtra(EXTRA_CATEGORY, screen))
                 }
-                "toolbar-sessions", "toolbar-history" ->
+                "toolbar-sessions" ->
                     dev.terminal.app.ui.ToolbarToolSettings(category, terminalPreferences, onBack = { finish() })
                 HOTKEYS -> HotkeySettings(terminalPreferences) { finish() }
                 else -> DetailScreen()
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_FONT_STYLE, pendingCustomFontStyle.name)
     }
 
     override fun onResume() {
@@ -136,7 +147,7 @@ class SettingsDetailActivity : TerminalActivity() {
         runCatching { startActivity(request) }.recoverCatching {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }.onFailure {
-            Toast.makeText(this, R.string.battery_optimization_settings_unavailable, Toast.LENGTH_LONG).show()
+            pageMessage = getString(R.string.battery_optimization_settings_unavailable)
         }
     }
 
@@ -159,6 +170,7 @@ class SettingsDetailActivity : TerminalActivity() {
         syncRuntimeSettings()
     }
 
+    /** Saved settings are pushed again whenever the runtime service (re)connects. */
     private fun syncRuntimeSettings() {
         val service = runtime ?: return
         runCatching {
@@ -175,7 +187,17 @@ class SettingsDetailActivity : TerminalActivity() {
             service.setSessionTaskNotifications(runtimePreferences.getBoolean(dev.terminal.runtime.notifications.SessionNotificationSettings.KEY_ENABLED, false))
             service.setKittyRemoteControl(runtimePreferences.getBoolean(KEY_KITTY_REMOTE, false))
             service.setKittyGraphicsCompatibility(runtimePreferences.getBoolean(KEY_KITTY_GRAPHICS, false))
-            service.setWakePolicy(runtimePreferences.getString(KEY_WAKE_POLICY, DEFAULT_WAKE_POLICY) ?: DEFAULT_WAKE_POLICY)
+            service.setWakePolicy(savedWakePolicy(this@SettingsDetailActivity))
+        }
+    }
+
+    /** The choice is saved first; when the service cannot take it now, it is applied on reconnect. */
+    private fun applyWakePolicy(policy: String) {
+        wakePolicy = policy
+        runtimePreferences.edit().putString(KEY_WAKE_POLICY, policy).apply()
+        runCatching { requireRuntime(runtime).setWakePolicy(policy) }.onFailure {
+            android.util.Log.w("TERM", "Wake policy not applied yet", it)
+            pageMessage = getString(R.string.settings_wake_policy_pending)
         }
     }
 
@@ -205,21 +227,33 @@ class SettingsDetailActivity : TerminalActivity() {
             intent.getIntExtra(EXTRA_SECTION_INDEX, 0).coerceAtLeast(0))
         var fontStyle by rememberSaveable { mutableStateOf(CustomTerminalFontStyle.REGULAR) }
         var editingFonts by rememberSaveable { mutableStateOf(false) }
+        // "STYLE\nid" of the font awaiting delete confirmation.
+        var fontToDelete by rememberSaveable { mutableStateOf<String?>(null) }
         var viewport by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         val fontListVisible by remember {
             derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == CUSTOM_FONTS_ITEM } }
+        }
+        val importedFonts = fontImports.completed
+        LaunchedEffect(importedFonts) {
+            if (importedFonts > 0) customFonts = customTerminalFonts(terminalPreferences)
+        }
+        val importFailure = fontImports.failure
+        LaunchedEffect(importFailure) {
+            importFailure?.let {
+                pageMessage = getString(it)
+                fontImports.failure = null
+            }
         }
         // The font list sits among other sections: offer its Edit FAB while that section is on screen.
         val fontEditAvailable = category == APPEARANCE &&
             (editingFonts || fontListVisible && customFonts.any { it.style == fontStyle })
         SettingsPageScaffold(title, { finish() }, floatingActionButton = {
             if (fontEditAvailable) SettingsEditFab(editingFonts, { editingFonts = it })
-        }) { padding ->
+        }, snackbarMessage = pageMessage, onSnackbarMessageShown = { pageMessage = null }) { padding ->
             LazyColumn(
                 Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() },
                 state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
-                    bottom = if (category == APPEARANCE) 100.dp else 8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 item {
@@ -232,7 +266,9 @@ class SettingsDetailActivity : TerminalActivity() {
                 }
                 when (category) {
                     LANGUAGE -> languageItems()
-                    APPEARANCE -> appearanceItems(fontStyle, { fontStyle = it }, editingFonts, listState, { viewport })
+                    APPEARANCE -> appearanceItems(fontStyle, { fontStyle = it }, editingFonts, listState, { viewport },
+                        importing = fontImports.importing,
+                        onRemove = { font -> fontToDelete = fontDeleteKey(font) })
                     AVF -> avfItems()
                     AVF_IMAGE -> avfImageItems()
                     LABS -> labsItems()
@@ -240,22 +276,35 @@ class SettingsDetailActivity : TerminalActivity() {
                 }
             }
         }
+        val pendingDelete = fontToDelete?.let { key -> customFonts.firstOrNull { fontDeleteKey(it) == key } }
+        if (fontToDelete != null && pendingDelete == null) LaunchedEffect(fontToDelete) { fontToDelete = null }
+        pendingDelete?.let { font ->
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.settings_font_delete_title),
+                message = stringResource(R.string.settings_font_delete_message, font.name),
+                confirmLabel = stringResource(R.string.delete),
+                onConfirm = {
+                    removeCustomFont(font)
+                    fontToDelete = null
+                },
+                onDismiss = { fontToDelete = null },
+                icon = R.drawable.ic_material_symbol_delete_24,
+            )
+        }
     }
+
+    private fun fontDeleteKey(font: CustomTerminalFont) = "${font.style.name}\n${font.uri}"
 
     private fun androidx.compose.foundation.lazy.LazyListScope.languageItems() {
         item {
             SettingsSection(R.string.settings_language_title) {
-                val selected = AppLanguage.selected()
                 ChoiceSetting(
                     R.string.settings_language,
                     R.string.settings_language_support,
-                    listOf(
-                        Choice(R.string.language_korean, AppLanguage.KOREAN.languageTag),
-                        Choice(R.string.language_english, AppLanguage.ENGLISH.languageTag),
-                    ),
-                    selected.languageTag,
+                    AppLanguage.entries.map { Choice(it.label, it.name) },
+                    AppLanguage.selected().name,
                 ) { value ->
-                    AppLanguage.entries.first { it.languageTag == value }.apply()
+                    AppLanguage.valueOf(value).apply(this@SettingsDetailActivity)
                 }
             }
         }
@@ -280,6 +329,8 @@ class SettingsDetailActivity : TerminalActivity() {
         editingFonts: Boolean,
         listState: androidx.compose.foundation.lazy.LazyListState,
         viewport: () -> androidx.compose.ui.geometry.Rect?,
+        importing: Boolean,
+        onRemove: (CustomTerminalFont) -> Unit,
     ) {
         item {
             SettingsSection(R.string.section_terminal_layout) {
@@ -304,6 +355,11 @@ class SettingsDetailActivity : TerminalActivity() {
                     R.string.unit_sp,
                     terminalPreferences.getInt(KEY_FONT_SIZE, TerminalAppearance.DEFAULT_FONT_SIZE_SP),
                     SessionFontSizes.MIN_FONT_SIZE_SP..SessionFontSizes.MAX_FONT_SIZE_SP,
+                    preview = { size ->
+                        // Live sample of the entered size; nothing while the draft is invalid.
+                        Text("$ echo TERM", Modifier.padding(top = 8.dp, start = 4.dp),
+                            fontFamily = LocalTerminalMonospaceFontFamily.current, fontSize = size.sp, maxLines = 1)
+                    },
                 ) {
                     terminalPreferences.edit().putInt(KEY_FONT_SIZE, it).apply()
                 }
@@ -332,13 +388,15 @@ class SettingsDetailActivity : TerminalActivity() {
                     }
                     ActionSetting(
                         if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.add_italic_font else R.string.add_custom_font,
-                        if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.add_italic_font_support else R.string.add_custom_font_support,
+                        if (importing) R.string.settings_font_importing
+                        else if (selectedStyle == CustomTerminalFontStyle.ITALIC) R.string.add_italic_font_support else R.string.add_custom_font_support,
+                        enabled = !importing && !editingFonts,
+                        busy = importing,
                     ) { openCustomFontPicker(selectedStyle) }
                     if (visibleFonts.isEmpty()) InfoSetting(R.string.no_custom_fonts, R.string.no_custom_fonts_support)
                 }
                 if (visibleFonts.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.custom_font_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    SettingsSectionTitle(R.string.custom_font_list)
                     if (editingFonts) Text(stringResource(R.string.custom_fonts_edit_summary), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SettingsReorderList(visibleFonts, editingFonts, listState, viewport,
@@ -348,7 +406,7 @@ class SettingsDetailActivity : TerminalActivity() {
                             Text(stringResource(R.string.custom_font_priority, styleLabel, visibleFonts.indexOf(font) + 1))
                         },
                         trailingContent = { font ->
-                            IconButton(onClick = { removeCustomFont(font) }, shapes = IconButtonDefaults.shapes(), enabled = !editingFonts) {
+                            IconButton(onClick = { onRemove(font) }, shapes = IconButtonDefaults.shapes(), enabled = !editingFonts) {
                                 Icon(painterResource(R.drawable.ic_material_symbol_delete_24), stringResource(R.string.remove_custom_font, font.name))
                             }
                         })
@@ -378,7 +436,8 @@ class SettingsDetailActivity : TerminalActivity() {
     private fun androidx.compose.foundation.lazy.LazyListScope.avfItems() {
         item {
             SettingsSection(R.string.section_resources) {
-                IntegerSetting(KEY_AVF_MEMORY, R.string.memory, R.string.avf_memory_support, R.string.unit_mib, runtimePreferences.getInt(KEY_AVF_MEMORY, 0), 0..32768, zeroIsAutomatic = true) {
+                IntegerSetting(KEY_AVF_MEMORY, R.string.memory, R.string.avf_memory_support, R.string.unit_mib,
+                    runtimePreferences.getInt(KEY_AVF_MEMORY, 0), AVF_MANUAL_MEMORY_RANGE, zeroIsAutomatic = true) {
                     saveRuntimeInt(KEY_AVF_MEMORY, it)
                 }
                 ChoiceSetting(R.string.virtual_cpu, R.string.virtual_cpu_support,
@@ -413,16 +472,14 @@ class SettingsDetailActivity : TerminalActivity() {
         }
     }
 
+    /**
+     * Section order (search indices, description = item 0): 1 display and toolbar, 2 shell,
+     * 3 links and notifications, 4 kitty, 5 history, 6 haptics, 7 background, 8 devices,
+     * 9 Android permissions. Keep [dev.terminal.app.ui.settingsSearchEntries] in sync.
+     */
     private fun androidx.compose.foundation.lazy.LazyListScope.terminalItems() {
         item {
-            SettingsSection(R.string.usb_title) {
-                ActionSetting(R.string.usb_title, R.string.usb_summary) {
-                    startActivity(Intent(this@SettingsDetailActivity, UsbDevicesActivity::class.java))
-                }
-            }
-        }
-        item {
-            SettingsSection(R.string.section_terminal_customization) {
+            SettingsSection(R.string.settings_section_display_toolbar) {
                 ActionSetting(R.string.toolbar_settings, R.string.toolbar_settings_summary) {
                     startActivity(Intent(this@SettingsDetailActivity, SettingsDetailActivity::class.java)
                         .putExtra(EXTRA_CATEGORY, TOOLBAR))
@@ -452,6 +509,10 @@ class SettingsDetailActivity : TerminalActivity() {
                 BooleanSetting(R.string.login_shell, R.string.login_shell_support, runtimePreferences.getBoolean(KEY_NATIVE_LOGIN, true)) {
                     saveRuntimeBoolean(KEY_NATIVE_LOGIN, it)
                 }
+            }
+        }
+        item {
+            SettingsSection(R.string.settings_section_links_notifications) {
                 BooleanSetting(R.string.terminal_open_links, R.string.terminal_open_links_support,
                     terminalPreferences.getBoolean(KEY_OPEN_LINKS, false)) {
                     terminalPreferences.edit().putBoolean(KEY_OPEN_LINKS, it).apply()
@@ -468,6 +529,10 @@ class SettingsDetailActivity : TerminalActivity() {
                     startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
                 }
+            }
+        }
+        item {
+            SettingsSection(R.string.settings_section_kitty) {
                 BooleanSetting(R.string.kitty_remote_control, R.string.kitty_remote_control_support,
                     runtimePreferences.getBoolean(KEY_KITTY_REMOTE, false)) {
                     saveRuntimeBoolean(KEY_KITTY_REMOTE, it)
@@ -517,16 +582,19 @@ class SettingsDetailActivity : TerminalActivity() {
                     R.string.wake_policy_support,
                     listOf(Choice(R.string.wake_always, "ALWAYS_AWAKE"), Choice(R.string.wake_keep_work, "KEEP_ACTIVE_WORK_RUNNING"), Choice(R.string.wake_battery_optimized, "BATTERY_OPTIMIZED")),
                     wakePolicy,
-                ) {
-                    wakePolicy = it
-                    runtimePreferences.edit().putString(KEY_WAKE_POLICY, it).apply()
-                    runCatching { runtime?.setWakePolicy(it) }
-                }
+                ) { applyWakePolicy(it) }
                 ActionSetting(
                     R.string.battery_optimization,
                     if (batteryOptimizationsIgnored) R.string.battery_optimization_allowed else R.string.battery_optimization_required,
                     action = ::openBatteryOptimizationSettings,
                 )
+            }
+        }
+        item {
+            SettingsSection(R.string.settings_section_devices) {
+                ActionSetting(R.string.usb_title, R.string.usb_summary) {
+                    startActivity(Intent(this@SettingsDetailActivity, UsbDevicesActivity::class.java))
+                }
             }
         }
         item {
@@ -557,77 +625,59 @@ class SettingsDetailActivity : TerminalActivity() {
     }
 
     private fun removeCustomFont(font: CustomTerminalFont) {
-        updateCustomFonts(customFonts.filterNot { it.uri == font.uri && it.style == font.style })
-        if (customFonts.any { it.uri == font.uri }) return
-        CustomTerminalFontStore(this).remove(font.uri)
+        val remaining = removeCustomTerminalFont(customFonts, font)
+        updateCustomFonts(remaining)
+        TerminalAppearance.invalidateCustomFonts()
+        // The app-owned copy goes only when no style still lists it.
+        if (remaining.none { it.uri == font.uri }) CustomTerminalFontStore(this).remove(font.uri)
     }
 
     @Composable
-    private fun SettingsSection(
-        @StringRes title: Int,
-        hasOptions: Boolean = true,
-        footer: @Composable () -> Unit = {},
-        content: @Composable ColumnScope.() -> Unit,
-    ) {
+    private fun SettingsSection(@StringRes title: Int, content: @Composable ColumnScope.() -> Unit) {
         Column(Modifier.fillMaxWidth()) {
-            Text(
-                stringResource(title),
-                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge,
-            )
-            if (hasOptions) SettingsGroup(content = content) else Column(content = content)
-            footer()
+            SettingsSectionTitle(title)
+            SettingsGroup(content = content)
         }
     }
 
+    /**
+     * Number row with the foundation entry dialog (focused field, number keyboard, rule shown
+     * under the field). [zeroIsAutomatic] also accepts 0, shown as "automatic", besides [range].
+     */
     @Composable
-    private fun IntegerSetting(stateKey: String, @StringRes title: Int, @StringRes supporting: Int, @StringRes suffix: Int, initial: Int, range: IntRange, zeroIsAutomatic: Boolean = false, onSave: (Int) -> Unit) {
+    private fun IntegerSetting(stateKey: String, @StringRes title: Int, @StringRes supporting: Int, @StringRes suffix: Int, initial: Int, range: IntRange, zeroIsAutomatic: Boolean = false,
+        preview: (@Composable (value: Int) -> Unit)? = null, onSave: (Int) -> Unit) {
         var committed by rememberSaveable(stateKey, "committed") { mutableIntStateOf(initial) }
-        var draft by rememberSaveable(stateKey, "draft") { mutableStateOf(initial.toString()) }
         var dialogVisible by rememberSaveable(stateKey, "dialog") { mutableStateOf(false) }
         val unit = stringResource(suffix)
-        PreferenceListItem(
-            title = title,
-            supporting = supporting,
-            trailing = { Text(if (zeroIsAutomatic && committed == 0) stringResource(R.string.avf_memory_auto) else "$committed $unit", style = MaterialTheme.typography.labelLarge) },
-            role = Role.Button,
-        ) {
-            draft = committed.toString()
-            dialogVisible = true
-        }
+        val titleText = stringResource(title)
+        val rule = if (zeroIsAutomatic) stringResource(R.string.settings_value_auto_or_range, range.first, range.last)
+            else stringResource(R.string.range_support, range.first, range.last)
+        SettingsValueListItem(
+            title = titleText,
+            supporting = stringResource(supporting),
+            value = if (zeroIsAutomatic && committed == 0) stringResource(R.string.avf_memory_auto) else "$committed $unit",
+            onClick = { dialogVisible = true },
+        )
         if (dialogVisible) {
-            val parsed = validatedIntegerDraft(draft, range)?.takeIf { !zeroIsAutomatic || it == 0 || it >= 512 }
-            val focusManager = LocalFocusManager.current
-            val save = {
-                parsed?.let {
-                    committed = it
-                    onSave(it)
-                    focusManager.clearFocus()
-                    dialogVisible = false
-                }
-                Unit
-            }
-            AlertDialog(
-                onDismissRequest = { dialogVisible = false },
-                title = { Text(stringResource(title)) },
-                text = {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        label = { Text(stringResource(title)) },
-                        supportingText = {
-                            Text(if (parsed == null) stringResource(R.string.range_support, range.first, range.last) else stringResource(supporting))
-                        },
-                        trailingIcon = { Text(unit, Modifier.padding(end = 12.dp)) },
-                        isError = parsed == null,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { save() }),
-                    )
+            SettingsTextEntryDialog(
+                title = titleText,
+                initial = committed.toString(),
+                onConfirm = { text ->
+                    integerSettingValue(text, range, zeroIsAutomatic)?.let {
+                        committed = it
+                        onSave(it)
+                        dialogVisible = false
+                    }
                 },
-                confirmButton = { Button(onClick = save, shapes = ButtonDefaults.shapes(), enabled = parsed != null) { Text(stringResource(R.string.save)) } },
-                dismissButton = { TextButton(onClick = { dialogVisible = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } },
+                onDismiss = { dialogVisible = false },
+                validate = { if (integerSettingValue(it, range, zeroIsAutomatic) == null) rule else null },
+                hint = rule,
+                suffix = unit,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                preview = preview?.let { show ->
+                    @Composable { draft: String -> integerSettingValue(draft, range, zeroIsAutomatic)?.let { show(it) } }
+                },
             )
         }
     }
@@ -644,7 +694,11 @@ class SettingsDetailActivity : TerminalActivity() {
             verticalAlignment = Alignment.CenterVertically,
             shapes = terminalListItemShapes(),
             colors = preferenceListItemColors(),
-            modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch },
+            // The row is the single toggle: expose its switch role and on/off state to TalkBack.
+            modifier = Modifier.fillMaxWidth().semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(checked)
+            },
         ) { Text(stringResource(title)) }
     }
 
@@ -659,11 +713,16 @@ class SettingsDetailActivity : TerminalActivity() {
     }
 
     @Composable
-    private fun ActionSetting(@StringRes title: Int, @StringRes supporting: Int?, supportingText: String? = null, action: () -> Unit) {
+    private fun ActionSetting(@StringRes title: Int, @StringRes supporting: Int?, supportingText: String? = null,
+        enabled: Boolean = true, busy: Boolean = false, action: () -> Unit) {
         ListItem(
             onClick = action,
+            enabled = enabled,
             supportingContent = { Text(supportingText ?: supporting?.let { stringResource(it) }.orEmpty()) },
-            trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) },
+            trailingContent = {
+                if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                else Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
+            },
             verticalAlignment = Alignment.CenterVertically,
             shapes = terminalListItemShapes(),
             colors = preferenceListItemColors(),
@@ -680,25 +739,6 @@ class SettingsDetailActivity : TerminalActivity() {
             Text(stringResource(title), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(supporting), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    }
-
-    @Composable
-    private fun PreferenceListItem(
-        @StringRes title: Int,
-        @StringRes supporting: Int,
-        trailing: @Composable () -> Unit,
-        role: Role,
-        onClick: () -> Unit,
-    ) {
-        ListItem(
-            onClick = onClick,
-            supportingContent = { Text(stringResource(supporting)) },
-            trailingContent = trailing,
-            verticalAlignment = Alignment.CenterVertically,
-            shapes = terminalListItemShapes(),
-            colors = preferenceListItemColors(),
-            modifier = Modifier.fillMaxWidth().semantics { this.role = role },
-        ) { Text(stringResource(title)) }
     }
 
     @Composable
@@ -736,6 +776,71 @@ class SettingsDetailActivity : TerminalActivity() {
         const val KEY_KITTY_GRAPHICS = "kitty-graphics-compatibility"
         const val KEY_NATIVE_LOGIN = "native-login-shell"
         private const val DEFAULT_TERMINAL_TYPE = "xterm-256color"
+        private const val STATE_PENDING_FONT_STYLE = "pending-font-style"
         private val DEFAULT_WAKE_POLICY = WakePolicyStore.DEFAULT_POLICY.name
+
+        /** The saved wake policy; every app connection to the runtime pushes it again. */
+        internal fun savedWakePolicy(context: Context): String =
+            context.getSharedPreferences(RUNTIME_PREFERENCES, Context.MODE_PRIVATE)
+                .getString(KEY_WAKE_POLICY, DEFAULT_WAKE_POLICY) ?: DEFAULT_WAKE_POLICY
+    }
+}
+
+/** Manual AVF memory in MiB; 0 means automatic sizing. */
+internal val AVF_MANUAL_MEMORY_RANGE = 512..32768
+
+/**
+ * Parses a number dialog draft: a whole number in [range], or 0 when [zeroIsAutomatic].
+ * Null means invalid (empty, not a number, or outside the allowed values).
+ */
+internal fun integerSettingValue(draft: String, range: IntRange, zeroIsAutomatic: Boolean): Int? {
+    val value = draft.trim().toIntOrNull() ?: return null
+    return value.takeIf { it in range || zeroIsAutomatic && it == 0 }
+}
+
+/**
+ * Copies picked fonts off the main thread. Held by a ViewModel so the import, its progress and
+ * its result survive rotation; the list is saved to preferences before the screen is told.
+ */
+internal class CustomFontImportModel : ViewModel() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var importing by mutableStateOf(false)
+        private set
+    /** Incremented after a successful import has been saved. */
+    var completed by mutableIntStateOf(0)
+        private set
+    /** Localized message resource of the latest failure; the screen clears it once shown. */
+    var failure by mutableStateOf<Int?>(null)
+
+    fun import(context: Context, preferences: SharedPreferences, uri: Uri, style: CustomTerminalFontStyle) {
+        if (importing) return
+        val app = context.applicationContext
+        importing = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val id = CustomTerminalFontStore(app).import(uri)
+                    val name = runCatching {
+                        app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                    }.getOrNull() ?: uri.lastPathSegment ?: id
+                    val font = CustomTerminalFont(id, name, style)
+                    saveCustomTerminalFonts(preferences, addCustomTerminalFont(customTerminalFonts(preferences), font))
+                    font
+                }
+            }
+            importing = false
+            result.onSuccess {
+                TerminalAppearance.invalidateCustomFonts()
+                completed += 1
+            }.onFailure {
+                android.util.Log.w("TERM", "Custom font import failed", it)
+                failure = CustomTerminalFontStore.importFailureMessage(it)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        scope.cancel()
     }
 }

@@ -12,5 +12,5 @@ internal class SessionInputTarget(
     fun isCurrent(): Boolean = current()
 
     suspend fun write(bytes: ByteArray): Result<Int> = if (isCurrent()) deliver(bytes)
-        else Result.failure(IllegalStateException("세션 연결이 바뀌었거나 종료되었습니다"))
+        else Result.failure(dev.terminal.runtime.RuntimeUserStateException(dev.terminal.runtime.R.string.l10n_rt_session_changed))
 }

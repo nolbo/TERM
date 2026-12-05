@@ -16,6 +16,11 @@ import dev.terminal.bridge.CapabilityGrant
 import dev.terminal.bridge.SharedPreferencesCapabilityGrantStore
 import dev.terminal.runtime.image.RuntimeSetupCoordinator
 import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserText
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.requireUser
+import dev.terminal.runtime.runtimeFailureText
+import dev.terminal.runtime.userError
 import dev.terminal.runtime.api.RuntimeConfig
 import dev.terminal.runtime.session.EnvironmentRuntime
 import dev.terminal.runtime.api.RuntimeState
@@ -116,7 +121,7 @@ class VmRuntimeService : Service() {
     private val terminalSinks = java.util.concurrent.ConcurrentHashMap<Pair<String, android.os.IBinder>, dev.terminal.runtime.session.QueuedTerminalSink>()
     private val terminalDeaths = java.util.concurrent.ConcurrentHashMap<Pair<String, android.os.IBinder>, android.os.IBinder.DeathRecipient>()
     private val terminalOperations = TerminalOperationQueue(CoroutineScope(scope.coroutineContext + Dispatchers.IO),
-        onFailure = { notifyOperationError("터미널 화면 변경", it.userMessage()) })
+        onFailure = { notifyOperationError(getString(R.string.l10n_rt_op_terminal_update), it.userMessage()) })
     private fun terminalOperation(sessionId: String, operation: suspend () -> Unit) {
         check(terminalOperations.offer(sessionId, operation)) { "Terminal state queue is full or closed" }
     }
@@ -131,7 +136,7 @@ class VmRuntimeService : Service() {
     private val orderedSessionInput = OrderedSessionInput(CoroutineScope(scope.coroutineContext + Dispatchers.IO),
         onFailure = { id, failure ->
             recordAvfSession("session.input.failed", id, error = failure, limited = true)
-            notifyOperationError("입력 전송", failure.userMessage())
+            notifyOperationError(getString(R.string.l10n_rt_op_input), failure.userMessage())
         })
     private var wakeExpiryJob: Job? = null
     private val reconnectJobs = ConcurrentHashMap<EnvironmentId, Pair<ReconnectBackoff, Job>>()
@@ -239,7 +244,7 @@ class VmRuntimeService : Service() {
                 }
                 updateWakeState()
                 updateServiceLifetime()
-            }.onFailure { notifyOperationError("AVF 내부저장소 접근 해제", it.userMessage()) }
+            }.onFailure { notifyOperationError(getString(R.string.l10n_rt_op_avf_storage_revoke), it.userMessage()) }
         }
     }
     private val sharedFolders by lazy {
@@ -253,10 +258,9 @@ class VmRuntimeService : Service() {
         environmentRegistry.transaction(storageDefaults()) { all() })
     /** Preparation locks and sharedFolderManagement must both be held by the caller. */
     private suspend fun verifySharedFolderIdle(id: String, directory: java.io.File?) {
-        val registry = ensureSessionRegistry() ?: error("Cannot verify sessions")
-        check(registry.verifiedWorkspaceSessions(workspaces.snapshot().memberships.keys)?.isEmpty() == true) {
-            "공유 저장소로 전환하기 전에 모든 세션을 닫으세요."
-        }
+        val registry = ensureSessionRegistry() ?: userError(R.string.l10n_rt_sessions_unverified)
+        checkUser(registry.verifiedWorkspaceSessions(workspaces.snapshot().memberships.keys)?.isEmpty() == true,
+            R.string.l10n_rt_shared_switch_close_sessions)
         dev.terminal.runtime.storage.AvfSharedDirectoryLeases(filesDir).owners(id).forEach {
             avfSharedDirectoryVerifier.verifyStoppedInstance(it).getOrThrow()
         }
@@ -338,17 +342,18 @@ class VmRuntimeService : Service() {
         }
         override fun saveSharedFolder(folderJson: String): String {
             return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { sharedFolderManagement.withLock {
-                require(folderJson.toByteArray().size <= 16 * 1024)
+                requireUser(folderJson.toByteArray().size <= 16 * 1024, R.string.l10n_rt_shared_settings_too_large)
                 val requested = dev.terminal.runtime.storage.SharedFolder.parse(JSONObject(folderJson))
                 val environments = environmentRegistry.transaction(storageDefaults()) { all() }
-                require(requested.environments.all { id -> environments.any { it.id == id } }) { "Environment was removed" }
-                require(requested.environments.none { id -> environments.any { it.id == id && it.runtime == EnvironmentRuntime.AVF } }) { "AVF는 공유 디렉토리를 지원하지 않습니다." }
+                requireUser(requested.environments.all { id -> environments.any { it.id == id } }, R.string.l10n_rt_environment_removed)
+                requireUser(requested.environments.none { id -> environments.any { it.id == id && it.runtime == EnvironmentRuntime.AVF } },
+                    R.string.l10n_rt_shared_avf_unsupported)
                 // Backing storage is host-owned metadata; an edit cannot move it back or invent a path.
                 val existing = sharedFolders.all().firstOrNull { it.id == requested.id }
                 val folder = requested.copy(androidStorage = existing?.androidStorage == true)
                 if (folder.androidStorage) {
-                    check(android.os.Environment.isExternalStorageManager()) { "최신 공유 데이터를 앱 전용 저장소로 복사하려면 모든 파일 접근 권한이 필요합니다." }
-                    check(!sharedFolderJobs.hasActive()) { "앱 전용 저장소로 전환하기 전에 파일 작업을 완료하거나 취소하세요." }
+                    checkUser(android.os.Environment.isExternalStorageManager(), R.string.l10n_rt_shared_restore_permission_required)
+                    checkUser(!sharedFolderJobs.hasActive(), R.string.l10n_rt_shared_switch_finish_jobs)
                     preparationLocks.withAll {
                         verifySharedFolderIdle(folder.id, existing?.let { sharedFolders.directory(it) })
                         sharedFolders.restorePrivateStorage(folder)
@@ -361,10 +366,11 @@ class VmRuntimeService : Service() {
         }
         override fun deleteSharedFolder(folderId: String): String {
             return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { sharedFolderManagement.withLock {
-                check(!sharedFolderJobs.hasActive()) { "Finish or cancel file operations before deleting a Shared Directory" }
+                checkUser(!sharedFolderJobs.hasActive(), R.string.l10n_rt_shared_delete_finish_jobs)
                 preparationLocks.withAll {
-                    val registry = ensureSessionRegistry() ?: error("Cannot verify sessions")
-                    check(registry.verifiedWorkspaceSessions(workspaces.snapshot().memberships.keys)?.isEmpty() == true) { "Close all sessions before deleting Shared Directory data" }
+                    val registry = ensureSessionRegistry() ?: userError(R.string.l10n_rt_sessions_unverified)
+                    checkUser(registry.verifiedWorkspaceSessions(workspaces.snapshot().memberships.keys)?.isEmpty() == true,
+                        R.string.l10n_rt_shared_delete_close_sessions)
                     val leases = dev.terminal.runtime.storage.AvfSharedDirectoryLeases(filesDir)
                     val owners = leases.owners(folderId)
                     if (owners.isNotEmpty()) {
@@ -398,10 +404,10 @@ class VmRuntimeService : Service() {
         }
         override fun saveWorkspace(workspaceJson: String): String {
             return runCatching {
-                require(workspaceJson.toByteArray().size <= 64 * 1024)
+                requireUser(workspaceJson.toByteArray().size <= 64 * 1024, R.string.l10n_rt_workspace_too_large)
                 val workspace = dev.terminal.runtime.workspace.Workspace.parse(JSONObject(workspaceJson))
                 val profiles = environmentRegistry.transaction(storageDefaults()) { profiles() }.mapTo(mutableSetOf()) { it.id }
-                require(workspace.launches.all { it.profileId in profiles }) { "Profile was removed" }
+                requireUser(workspace.launches.all { it.profileId in profiles }, R.string.l10n_rt_workspace_profile_removed)
                 workspaces.save(workspace)
                 ""
             }.exceptionOrNull()?.userMessage().orEmpty()
@@ -413,7 +419,7 @@ class VmRuntimeService : Service() {
             return runCatching {
                 require(workspaceIdsJson.toByteArray().size <= 16 * 1024) { "Workspace order is too large" }
                 val ids = JSONArray(workspaceIdsJson)
-                require(ids.length() <= 128) { "Workspace limit reached" }
+                requireUser(ids.length() <= 128, R.string.l10n_rt_workspace_limit)
                 workspaces.reorder(List(ids.length()) { ids.getString(it) })
                 ""
             }.exceptionOrNull()?.userMessage().orEmpty()
@@ -421,7 +427,7 @@ class VmRuntimeService : Service() {
         override fun deleteEmptyTemporaryWorkspace(workspaceId: String): String {
             return runCatching {
                 kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                    val registry = sessionClient as? UnifiedSessionRegistry ?: error("Cannot verify sessions")
+                    val registry = sessionClient as? UnifiedSessionRegistry ?: userError(R.string.l10n_rt_sessions_unverified)
                     val liveIds = registry.verifiedWorkspaceSessions(workspaces.snapshot().memberships.keys)
                     workspaces.deleteEmptyTemporary(workspaceId, liveIds, workspaceLaunches.values.toSet())
                 }
@@ -437,8 +443,8 @@ class VmRuntimeService : Service() {
         }
         override fun moveSessionToWorkspace(sessionId: String, workspaceId: String?): String {
             return runCatching {
-                val registry = sessionClient as? UnifiedSessionRegistry ?: error("Runtime unavailable")
-                check(registry.launchOf(sessionId) != null || registry.storageOf(sessionId) != null) { "Session not found" }
+                val registry = sessionClient as? UnifiedSessionRegistry ?: userError(R.string.l10n_rt_session_service_unavailable)
+                checkUser(registry.launchOf(sessionId) != null || registry.storageOf(sessionId) != null, R.string.l10n_rt_session_not_found)
                 workspaces.move(sessionId, workspaceId)
                 scope.launch { collectTemporaryWorkspaces(); sessionSnapshots.republish() }
                 ""
@@ -519,7 +525,7 @@ class VmRuntimeService : Service() {
                         }
                     }
                 } catch (failure: Exception) {
-                    error = if (failure is kotlinx.coroutines.CancellationException) "패키지 목록 초기화가 중단되었습니다. 다시 시도할 수 있습니다."
+                    error = if (failure is kotlinx.coroutines.CancellationException) getString(R.string.l10n_rt_package_init_cancelled)
                         else failure.userMessage()
                 } finally {
                     imageInitializationJobs.remove(requestId)
@@ -543,7 +549,7 @@ class VmRuntimeService : Service() {
                     trackedEnvironmentOperation {
                         preparationLocks.withStorage(SessionRuntime.AVF, storageId) {
                             val environment = environmentForStorage(SessionRuntime.AVF, storageId)
-                            val client = ensureSessionRegistry() ?: error("Runtime unavailable")
+                            val client = ensureSessionRegistry() ?: userError(R.string.l10n_rt_session_service_unavailable)
                             client.deleteStorageIfIdle(SessionRuntime.AVF, storageId) { release ->
                                 val owner = newAvfMaintenanceBackend()
                                 val instance = requireNotNull(environment.runtimeMetadata.vmInstanceId)
@@ -565,7 +571,7 @@ class VmRuntimeService : Service() {
                         }
                     }
                 } catch (failure: Exception) {
-                    error = if (failure is kotlinx.coroutines.CancellationException) "AVF 업데이트가 중단되었습니다. 기존 환경은 보존됩니다."
+                    error = if (failure is kotlinx.coroutines.CancellationException) getString(R.string.l10n_rt_image_update_cancelled)
                         else failure.userMessage()
                 } finally {
                     imageInitializationJobs.remove(requestId)
@@ -589,7 +595,7 @@ class VmRuntimeService : Service() {
             return runCatching {
                 environmentRegistry.transaction(storageDefaults()) {
                     val id = EnvironmentId(environmentId)
-                    require(!enabled || requireEnvironment(id).runtime != EnvironmentRuntime.AVF) { "AVF는 Android 저장소 공유를 지원하지 않습니다." }
+                    requireUser(!enabled || requireEnvironment(id).runtime != EnvironmentRuntime.AVF, R.string.l10n_rt_environment_android_storage_avf)
                     setInternalStorageAccess(id, enabled)
                 }
                 ""
@@ -605,7 +611,7 @@ class VmRuntimeService : Service() {
             return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 trackedEnvironmentOperation {
                     val environment = environmentRegistry.transaction(storageDefaults()) { requireEnvironment(EnvironmentId(environmentId)) }
-                    val client = ensureSessionRegistry() ?: error("Runtime unavailable")
+                    val client = ensureSessionRegistry() ?: userError(R.string.l10n_rt_session_service_unavailable)
                     when (operation) {
                         "START" -> {
                             val profile = dev.terminal.runtime.session.SessionProfile("environment:${environment.id}", environment.name,
@@ -615,12 +621,12 @@ class VmRuntimeService : Service() {
                                 resolve = { environmentRegistry.transaction(storageDefaults()) { resolveLaunch(profile.resolve(environment)) } },
                                 key = { it.runtime to it.storageId },
                             ) { spec ->
-                                check(ensureEnvironmentControllerLocked(spec, client)) { "Environment cannot start" }
+                                checkUser(ensureEnvironmentControllerLocked(spec, client), R.string.l10n_rt_environment_start_failed)
                                 explicitlyStartedEnvironments.add(environment.id)
                             }
                         }
                         "STOP" -> preparationLocks.withStorage(environment.sessionRuntime, environment.storage.id) {
-                            check(environmentRuntimeState(environment, client) != null) { "Cannot verify environment runtime state" }
+                            checkUser(environmentRuntimeState(environment, client) != null, R.string.l10n_rt_environment_state_unknown)
                             val owner = environmentBackends[environment.id]
                             sessionSnapshots.mutateAndRefresh(client) { runCatching {
                                 client.stopEnvironmentIfIdle(environment) { owner?.stop(StopMode.GRACEFUL)?.getOrThrow() }
@@ -631,9 +637,8 @@ class VmRuntimeService : Service() {
                         "INSTALL", "REPAIR" -> installRootlessEnvironment(environment, client)
                         "UPDATE_COMPONENTS", "UPDATE_IMAGE" -> {
                             check(environment.sessionRuntime == SessionRuntime.AVF && hasAvfPrivileges())
-                            check(!getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE).getBoolean(KEY_AVF_PROTECTED, false)) {
-                                "이미지 업데이트는 비보호 AVF VM에서만 지원됩니다."
-                            }
+                            checkUser(!getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE).getBoolean(KEY_AVF_PROTECTED, false),
+                                R.string.l10n_rt_image_update_protected)
                             RuntimeSetupCoordinator(applicationContext).requestImageUpdate(environment.storage.id,
                                 if (operation == "UPDATE_COMPONENTS") "components" else "rebase")
                         }
@@ -642,7 +647,7 @@ class VmRuntimeService : Service() {
                         "ROLLBACK_IMAGE", "DISCARD_IMAGE_HISTORY" -> {
                             check(environment.sessionRuntime == SessionRuntime.AVF)
                             preparationLocks.withStorage(SessionRuntime.AVF, environment.storage.id) {
-                                check(!RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id)) { "이미지 작업 중입니다." }
+                                checkUser(!RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id), R.string.l10n_rt_image_operation_active)
                                 client.deleteStorageIfIdle(SessionRuntime.AVF, environment.storage.id) { release ->
                                     val owner = newAvfMaintenanceBackend()
                                     val instance = requireNotNull(environment.runtimeMetadata.vmInstanceId)
@@ -670,7 +675,8 @@ class VmRuntimeService : Service() {
         override fun measureStorageUsageJson(runtimeType: String, storageId: String): String {
             val key = dev.terminal.runtime.session.StorageRegistry.Key(requireNotNull(SessionRuntime.fromWireName(runtimeType)), storageId)
             return kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                preparationLocks.withStorage(key.runtime, key.storageId) {
+                // Measuring a large tree must not report the Environment as busy and disable its actions.
+                preparationLocks.withMeasurement(key.runtime, key.storageId) {
                     storageRegistry.transaction { check(key in keys() || key.storageId == "legacy") { "Storage not found" } }
                     try {
                         storageRegistry.measureUsage(key).json().toString()
@@ -799,7 +805,7 @@ class VmRuntimeService : Service() {
                 try {
                     if (launch != null) sessionSnapshots.republish()
                     val client = ensureSessionRegistry()
-                        ?: throw IllegalStateException("세션 런타임에 연결할 수 없습니다")
+                        ?: userError(R.string.l10n_rt_session_service_unavailable)
                     migrateLegacyStorages(client)
                     recoverInterruptedRootlessMigration(client)
                     preparationLocks.withStorage(
@@ -810,7 +816,7 @@ class VmRuntimeService : Service() {
                         // Resolved before any runtime starts; the content never enters the stored launch snapshot.
                         val sshIdentity = spec.ssh?.identityKey?.takeIf(String::isNotEmpty)?.let { id ->
                             dev.terminal.runtime.session.SshKeyStore.inFilesDir(filesDir).read(id)
-                                ?: throw IllegalStateException("가져온 SSH 키를 찾을 수 없습니다. 프로필에서 키 파일을 다시 선택하세요")
+                                ?: userError(R.string.l10n_rt_ssh_key_missing)
                         }
                         if (requestedRuntime == SessionRuntime.AVF) ConnectionDiagnostics.record("session.launch.request",
                             spec.environmentId?.value, details = mapOf("storage" to spec.storageId,
@@ -868,7 +874,7 @@ class VmRuntimeService : Service() {
                                     pendingAvfLaunches.fail(launch, it.userMessage())
                                     sessionSnapshots.republish()
                                 }
-                                Log.e(TAG, "session.create failed runtime=${requestedRuntime.wireName} cause=${it.javaClass.simpleName}: ${it.userMessage()}")
+                                Log.e(TAG, "session.create failed runtime=${requestedRuntime.wireName} cause=${it.javaClass.simpleName}: ${it.logMessage()}")
                                 notifyOperationError(if (launch != null) operation else "${RuntimeOperations.SESSION_CREATE}:${requestedRuntime.wireName}:${spec.storageId}", it.userMessage())
                             }
                         result.snapshot?.onFailure {
@@ -876,7 +882,7 @@ class VmRuntimeService : Service() {
                                 pendingAvfLaunches.fail(launch, it.userMessage())
                                 sessionSnapshots.republish()
                             }
-                            notifyOperationError(if (launch != null) operation else "세션 목록 새로고침", it.userMessage())
+                            notifyOperationError(if (launch != null) operation else getString(R.string.l10n_rt_op_session_refresh), it.userMessage())
                         }
                     }
                 } catch (failure: Throwable) {
@@ -896,7 +902,7 @@ class VmRuntimeService : Service() {
             rows: Int, cols: Int, cellWidth: Int, cellHeight: Int, paletteJson: String) = terminalOperation(sessionId) {
             val key = sessionId to listener.asBinder()
             try {
-                val registry = ensureSessionRegistry() ?: error("세션 런타임에 연결할 수 없습니다")
+                val registry = ensureSessionRegistry() ?: userError(R.string.l10n_rt_session_service_unavailable)
                 lateinit var sink: dev.terminal.runtime.session.QueuedTerminalSink
                 sink = dev.terminal.runtime.session.QueuedTerminalSink(cacheDir, listener, callbackWorkers) { error ->
                     ConnectionDiagnostics.record("terminal.delivery.failed", code = error.javaClass.simpleName)
@@ -948,7 +954,7 @@ class VmRuntimeService : Service() {
 
         override fun configureTerminal(sessionId: String, rows: Int, cols: Int, cellWidth: Int, cellHeight: Int,
             paletteJson: String) = terminalOperation(sessionId) {
-            val registry = sessionClient as? UnifiedSessionRegistry ?: error("세션 런타임에 연결되어 있지 않습니다")
+            val registry = sessionClient as? UnifiedSessionRegistry ?: userError(R.string.l10n_rt_session_service_unavailable)
             registry.configureTerminal(sessionId, rows, cols, cellWidth, cellHeight, terminalPalette(paletteJson))
         }
 
@@ -965,21 +971,21 @@ class VmRuntimeService : Service() {
             resetReconnectBackoff()
             focusedSession = sessionId
             val client = ensureSessionClient()
-                ?: throw IllegalStateException("세션 런타임에 연결할 수 없습니다")
+                ?: userError(R.string.l10n_rt_session_service_unavailable)
             val result = sessionSnapshots.mutateAndRefresh(client) { client.attach(sessionId) }
             result.operation
-                .onFailure { notifyOperationError("세션 연결", it.userMessage()) }
-            result.snapshot?.onFailure { notifyOperationError("세션 목록 새로고침", it.userMessage()) }
+                .onFailure { notifyOperationError(getString(R.string.l10n_rt_op_session_attach), it.userMessage()) }
+            result.snapshot?.onFailure { notifyOperationError(getString(R.string.l10n_rt_op_session_refresh), it.userMessage()) }
         }
 
         override fun detachSession(sessionId: String) = launchRuntimeOperation {
             recordAvfSession("session.detach.request", sessionId)
             val client = sessionClient
-                ?: throw IllegalStateException("세션 런타임에 연결되어 있지 않습니다")
+                ?: userError(R.string.l10n_rt_session_service_unavailable)
             val result = sessionSnapshots.mutateAndRefresh(client) { client.detach(sessionId) }
             result.operation
-                .onFailure { notifyOperationError("세션 분리", it.userMessage()) }
-            result.snapshot?.onFailure { notifyOperationError("세션 목록 새로고침", it.userMessage()) }
+                .onFailure { notifyOperationError(getString(R.string.l10n_rt_op_session_detach), it.userMessage()) }
+            result.snapshot?.onFailure { notifyOperationError(getString(R.string.l10n_rt_op_session_refresh), it.userMessage()) }
         }
 
         override fun writeSessionInput(sessionId: String, bytes: ByteArray) {
@@ -990,7 +996,7 @@ class VmRuntimeService : Service() {
             if (admission != OrderedSessionInput.Admission.ACCEPTED) {
                 recordAvfSession("session.input.rejected", sessionId, admission?.name ?: "UNAVAILABLE", limited = true,
                     details = orderedSessionInput.diagnostics() + ("bytes" to bytes.size.toString()))
-                notifyOperationError("입력 전송", "입력 대기열이 가득 찼거나 세션 연결을 사용할 수 없습니다")
+                notifyOperationError(getString(R.string.l10n_rt_op_input), getString(R.string.l10n_rt_input_unavailable))
             }
         }
 
@@ -999,16 +1005,16 @@ class VmRuntimeService : Service() {
             terminalOperation(sessionId) {
                 if (!latestResizeRequests.isLatest(request)) return@terminalOperation
                 val client = sessionClient
-                    ?: throw IllegalStateException("세션 런타임에 연결되어 있지 않습니다")
+                    ?: userError(R.string.l10n_rt_session_service_unavailable)
                 client.resize(sessionId, rows.toUShortDimension(), cols.toUShortDimension())
-                    .onFailure { notifyOperationError("터미널 크기 변경", it.userMessage()) }
+                    .onFailure { notifyOperationError(getString(R.string.l10n_rt_op_terminal_resize), it.userMessage()) }
             }
         }
 
         override fun renameSession(sessionId: String, title: String) = launchRuntimeOperation {
             sessionSnapshots.rename(sessionId, title)
-                .onSuccess { kitty.renamed(sessionId, title) }
-                .onFailure { notifyOperationError("세션 이름 변경", it.userMessage()) }
+                .onSuccess { if (title.isBlank()) kitty.titleCleared(sessionId) else kitty.renamed(sessionId, title) }
+                .onFailure { notifyOperationError(getString(R.string.l10n_rt_op_session_rename), it.userMessage()) }
         }
 
         override fun terminateSession(sessionId: String) = launchRuntimeOperation {
@@ -1019,7 +1025,7 @@ class VmRuntimeService : Service() {
             }
             val client = sessionClient
             if (client == null) {
-                notifySessionTerminationFailed(sessionId, "세션 런타임에 연결되어 있지 않습니다")
+                notifySessionTerminationFailed(sessionId, getString(R.string.l10n_rt_session_service_unavailable))
                 return@launchRuntimeOperation
             }
             val runtime = (client as? UnifiedSessionRegistry)?.runtimeOf(sessionId)?.wireName ?: "UNKNOWN"
@@ -1033,10 +1039,10 @@ class VmRuntimeService : Service() {
                     Log.i(TAG, "session.terminate success id=$sessionId runtime=$runtime revision=${snapshot?.revision} count=${snapshot?.sessions?.size}")
                 }
                 .onFailure {
-                    Log.w(TAG, "session.terminate failed id=$sessionId runtime=$runtime cause=${it.javaClass.simpleName}: ${it.userMessage()}")
+                    Log.w(TAG, "session.terminate failed id=$sessionId runtime=$runtime cause=${it.javaClass.simpleName}: ${it.logMessage()}")
                     notifySessionTerminationFailed(sessionId, it.userMessage())
                 }
-            result.snapshot?.onFailure { notifyOperationError("세션 목록 새로고침", it.userMessage()) }
+            result.snapshot?.onFailure { notifyOperationError(getString(R.string.l10n_rt_op_session_refresh), it.userMessage()) }
         }
 
         override fun setWakePolicy(policy: String) {
@@ -1090,7 +1096,7 @@ class VmRuntimeService : Service() {
         override fun prepareRootless(runtimeType: String) = launchRuntimeOperation(trackAsWork = true, errorOperation = "$ROOTLESS_SETUP_OPERATION:$runtimeType") {
             val selected = SessionRuntime.fromWireName(runtimeType)
             val rootless = rootlessBackends[selected]
-                ?: throw IllegalArgumentException("알 수 없는 Rootless 환경: $runtimeType")
+                ?: throw IllegalArgumentException("Unknown Userspace Linux runtime: $runtimeType")
             migrateLegacyStorages(ensureSessionRegistry())
             recoverInterruptedRootlessMigration(sessionClient as? UnifiedSessionRegistry)
             val storageId = legacyStorageId(requireNotNull(selected))
@@ -1112,7 +1118,7 @@ class VmRuntimeService : Service() {
         override fun removeRootless(runtimeType: String, removeHome: Boolean) = launchRuntimeOperation(trackAsWork = true, errorOperation = "ROOTLESS_REMOVE:$runtimeType") {
             val selected = SessionRuntime.fromWireName(runtimeType)
             val rootless = rootlessBackends[selected]
-                ?: throw IllegalArgumentException("알 수 없는 Rootless 환경: $runtimeType")
+                ?: throw IllegalArgumentException("Unknown Userspace Linux runtime: $runtimeType")
             preparationLocks.withStorage(requireNotNull(selected), legacyStorageId(selected)) {
                 try {
                     // Image management does not require starting an Environment.
@@ -1162,7 +1168,7 @@ class VmRuntimeService : Service() {
                         listener.onSessionsChanged(snapshot.revision, sessions)
                         listener.onSessionTaskCompletionsChanged(taskNotifications.completionsJson())
                         focus?.let { listener.onSessionFocusRequested(it) }
-                        avfConnectionIssues.values.take(16).forEach { listener.onOperationError("AVF 연결", it.message) }
+                        avfConnectionIssues.values.take(16).forEach { listener.onOperationError(getString(R.string.l10n_rt_op_avf_connection), it.message) }
                     } finally { initialized.countDown() }
                 }
             }
@@ -1197,8 +1203,13 @@ class VmRuntimeService : Service() {
         taskNotifications.setFocusedSessions(notificationFocusByListener.values.filterNotNull().toSet())
     }
 
+    /** Service text (AIDL messages, notifications) follows the app language before Android 13 too. */
+    override fun getResources(): android.content.res.Resources =
+        baseContext?.let { dev.terminal.runtime.RuntimeLanguage.localized(it).resources } ?: super.getResources()
+
     override fun onCreate() {
         super.onCreate()
+        RuntimeUserText.install(this)
         ConnectionDiagnostics.initialize(filesDir)
         ConnectionDiagnostics.record("runtime.create")
         cacheDir.listFiles { file -> file.name.startsWith("terminal-checkpoint-") && file.name.endsWith(".tmp") }
@@ -1321,7 +1332,7 @@ class VmRuntimeService : Service() {
             val environment = environmentForStorage(SessionRuntime.AVF, storageId)
             val root = dev.terminal.runtime.session.SessionStorage.root(filesDir, SessionRuntime.AVF, storageId).toPath()
             if (dev.terminal.image.AvfPackageInitialization.completedAt(root) != null) return@withStorage
-            check(dev.terminal.image.AvfPackageInitialization.isRequired(root)) { "이 이미지에는 자동 패키지 목록 초기화 요청이 없습니다." }
+            checkUser(dev.terminal.image.AvfPackageInitialization.isRequired(root), R.string.l10n_rt_package_init_not_requested)
             val registry = ensureSessionRegistry() ?: error("Runtime unavailable")
             val wasStarted = environment.id in startedEnvironmentBackends
             val profile = dev.terminal.runtime.session.SessionProfile("image-init:${environment.id}", environment.name,
@@ -1329,8 +1340,8 @@ class VmRuntimeService : Service() {
             val spec = environmentRegistry.transaction(storageDefaults()) { resolveLaunch(profile.resolve(environment)) }
             try {
                 progress(dev.terminal.runtime.image.AvfImageInstallPhase.BOOT)
-                check(ensureEnvironmentControllerLocked(spec, registry, imageProgress = progress)) { "AVF 초기 실행을 준비할 수 없습니다." }
-                check(dev.terminal.image.AvfPackageInitialization.completedAt(root) != null) { "패키지 목록 갱신이 완료되지 않았습니다." }
+                checkUser(ensureEnvironmentControllerLocked(spec, registry, imageProgress = progress), R.string.l10n_rt_package_init_boot_failed)
+                checkUser(dev.terminal.image.AvfPackageInitialization.completedAt(root) != null, R.string.l10n_rt_package_init_incomplete)
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable) {
                     val owner = environmentBackends[environment.id]
@@ -1364,13 +1375,13 @@ class VmRuntimeService : Service() {
         progress: (dev.terminal.runtime.image.AvfImageInstallPhase) -> Unit = {}) {
         if (!dev.terminal.image.AvfPackageInitialization.isRequired(root) ||
             dev.terminal.image.AvfPackageInitialization.completedAt(root) != null) return
-        val avf = owner as? dev.terminal.runtime.avf.AvfBackend ?: error("AVF 초기화 소유자가 없습니다.")
+        val avf = owner as? dev.terminal.runtime.avf.AvfBackend ?: error("No AVF initialization owner")
         progress(dev.terminal.runtime.image.AvfImageInstallPhase.APT_REFRESH)
         val completedAt = dev.terminal.runtime.image.AvfPackageInitializer.initialize(avf.connectImageInitializer().getOrThrow())
         dev.terminal.image.AvfPackageInitialization.markComplete(root, completedAt)
     }
 
-    private fun launchRuntimeOperation(trackAsWork: Boolean = false, errorOperation: String = "런타임 작업", block: suspend () -> Unit) {
+    private fun launchRuntimeOperation(trackAsWork: Boolean = false, errorOperation: String? = null, block: suspend () -> Unit) {
         scope.launch(Dispatchers.Main.immediate) {
             if (trackAsWork) {
                 resetReconnectBackoff()
@@ -1382,7 +1393,7 @@ class VmRuntimeService : Service() {
                 runCatching { withContext(Dispatchers.Default) { block() } }
                     .onFailure {
                         if (it !is dev.terminal.runtime.rootless.RootlessInstallationCancelledException)
-                            notifyOperationError(errorOperation, it.userMessage())
+                            notifyOperationError(errorOperation ?: getString(R.string.l10n_rt_op_environment), it.userMessage())
                     }
             } finally {
                 if (trackAsWork) {
@@ -1432,8 +1443,8 @@ class VmRuntimeService : Service() {
             // their notification and may be retried with the same action.
             Result.success(Unit)
         }
-        result.operation.onFailure { notifyOperationError("모든 세션 종료", it.userMessage()) }
-        result.snapshot?.onFailure { notifyOperationError("세션 목록 새로고침", it.userMessage()) }
+        result.operation.onFailure { notifyOperationError(getString(R.string.l10n_rt_op_end_all_sessions), it.userMessage()) }
+        result.snapshot?.onFailure { notifyOperationError(getString(R.string.l10n_rt_op_session_refresh), it.userMessage()) }
     }
 
     private fun notifyRuntimeChoices() {
@@ -1460,16 +1471,15 @@ class VmRuntimeService : Service() {
                 if (taskNotifications.activity(id, events) { sessionNotificationTitle(id) }) updateWakeState()
             }, onRemoved = { ids -> ids.forEach { id ->
                 runCatching { forgetSessionMetadata(id) }.onFailure {
-                    notifyOperationError("세션 정리", it.userMessage())
+                    notifyOperationError(getString(R.string.l10n_rt_op_session_cleanup), it.userMessage())
                 }
             } }, restoreLaunch = { id -> getSharedPreferences("session-launches", MODE_PRIVATE).getString(id, null)
                 ?.let { runCatching { SessionLaunchSpec.fromJson(it) }.getOrNull() } }, recordLaunch = { id, spec ->
                 resetReconnectBackoff()
                 getSharedPreferences("session-launches", MODE_PRIVATE).edit().putString(id, spec.toJson().toString()).commit()
             }, beforeCreate = {
-                check(!dev.terminal.runtime.rootless.RootlessNativeMigration.pending(java.io.File(filesDir, "rootless").toPath())) {
-                    dev.terminal.runtime.rootless.RootlessNativeMigration.PENDING_MESSAGE
-                }
+                dev.terminal.runtime.checkUser(!dev.terminal.runtime.rootless.RootlessNativeMigration.pending(java.io.File(filesDir, "rootless").toPath()),
+                    dev.terminal.runtime.rootless.RootlessNativeMigration.PENDING_MESSAGE)
             }, remoteCommand = { source, command -> kitty.execute(source, command) },
                 terminalStates = dev.terminal.runtime.session.RuntimeTerminalState(
                     getSharedPreferences("terminal-ui", MODE_PRIVATE).getInt("scrollback-rows", 10_000)),
@@ -1492,9 +1502,10 @@ class VmRuntimeService : Service() {
                     when (event) {
                         is SessionEvent.OutputGap -> if (registry.hasSessionOwner(event.sessionId)) {
                             recordAvfSession("session.output.gap", event.sessionId, event.droppedBytes.toString())
-                            notifyOperationError("터미널 출력 누락", if (event.droppedBytes < 0)
-                                "연결이 끊긴 구간의 출력 일부가 누락됐을 수 있습니다."
-                                else "출력이 밀려 오래된 출력 ${event.droppedBytes}바이트를 버렸습니다.")
+                            notifyOperationError(getString(R.string.l10n_rt_op_output_dropped), if (event.droppedBytes < 0)
+                                getString(R.string.l10n_rt_output_dropped_reconnect)
+                                else resources.getQuantityString(R.plurals.l10n_rt_output_dropped_bytes,
+                                    event.droppedBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), event.droppedBytes))
                         }
                         is SessionEvent.Resized -> Unit // Consumed inside the registry before forwarding.
                         is SessionEvent.Output -> if (registry.hasSessionOwner(event.sessionId))
@@ -1530,6 +1541,9 @@ class VmRuntimeService : Service() {
         val client = ensureSessionRegistry()
         val sessions = client?.cachedSessions().orEmpty().filter { it.state != dev.terminal.protocol.SessionStatus.EXITED }
         val (environments, profiles) = environmentRegistry.transaction(storageDefaults()) { all() to profiles() }
+        // One installation query for every AVF Environment keeps this binder call quick.
+        val installing = RuntimeSetupCoordinator(applicationContext).activeInstallations(
+            environments.filter { it.sessionRuntime == SessionRuntime.AVF }.map { it.storage.id })
         return JSONArray(environments.sortedWith(compareBy({ it.runtime.ordinal }, { it.name }, { it.id.value })).map { environment ->
             val linked = profiles.filter { it.environmentId == environment.id }
             val active = sessions.filter { client?.environmentOf(it.id) == environment.id }
@@ -1542,7 +1556,7 @@ class VmRuntimeService : Service() {
                 else -> owner.observeState().first().takeUnless { it is RuntimeState.Failed }
             }
             val busy = preparationLocks.isLocked(environment.sessionRuntime, environment.storage.id) ||
-                (environment.sessionRuntime == SessionRuntime.AVF && RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id))
+                (environment.sessionRuntime == SessionRuntime.AVF && environment.storage.id in installing)
             val removableState = state != null && state !is RuntimeState.Preparing && state !is RuntimeState.Booting && state !is RuntimeState.Stopping
             val usage = storageRegistry.cachedUsage(environment.storageKey)
             environment.toJson().put("environmentId", environment.id.value).put("sessionRuntime", environment.sessionRuntime.wireName)
@@ -1707,7 +1721,7 @@ class VmRuntimeService : Service() {
     private suspend fun removeEnvironmentSoftwareOwner(environment: Environment, client: UnifiedSessionRegistry?,
         removeHome: Boolean, release: suspend () -> Unit) {
         if (environment.sessionRuntime == SessionRuntime.AVF) {
-            check(!RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id)) { "이미지 설치 중에는 Debian을 제거할 수 없습니다." }
+            checkUser(!RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id), R.string.l10n_rt_environment_remove_while_installing)
             check(environment.storage.id != "legacy") { "Legacy VM identity must be adopted before removing Debian" }
             val owner = environmentBackends[environment.id]
             if (owner != null) {
@@ -1738,7 +1752,7 @@ class VmRuntimeService : Service() {
         val environment = environmentRegistry.transaction(storageDefaults()) { requireEnvironment(id) }
         preparationLocks.withAll {
             if (environment.sessionRuntime == SessionRuntime.AVF) {
-                check(!RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id)) { "이미지 설치 중에는 Debian을 제거할 수 없습니다." }
+                checkUser(!RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id), R.string.l10n_rt_environment_remove_while_installing)
             }
             val state = environmentRuntimeState(environment, client)
             check(canVerifyPersistedAvfRemoval(environment, client) || hasNoAvfInstance(environment, client) ||
@@ -1819,7 +1833,7 @@ class VmRuntimeService : Service() {
                 environmentBackends.filterValues { it === backend }.keys.forEach(::clearEnvironmentStart)
                 Log.i(TAG, "Recovered interrupted Rootless migration runtime=${runtime.wireName}")
             },
-            deferred = { Log.w(TAG, "Interrupted Rootless migration recovery deferred: ${it.userMessage()}") })
+            deferred = { Log.w(TAG, "Interrupted Rootless migration recovery deferred: ${it.logMessage()}") })
         when (outcome) {
             dev.terminal.runtime.rootless.InterruptedMigrationRecovery.Outcome.NONE -> Unit
             dev.terminal.runtime.rootless.InterruptedMigrationRecovery.Outcome.UNKNOWN_OWNER ->
@@ -1882,7 +1896,7 @@ class VmRuntimeService : Service() {
         val executionEnvironment = requireNotNull(spec.executionEnvironment)
         if (spec.runtime in rootlessBackends && !installationApproved &&
             !rootlessEnvironmentBackend(executionEnvironment).hasInstalledImage()) {
-            error("배포판이 설치되어 있지 않습니다. 프로필을 선택하고 설치를 승인하세요.")
+            userError(R.string.l10n_rt_environment_not_installed)
         }
         if (spec.runtime == SessionRuntime.AVF && installationApproved) {
             require(checkSelfPermission("android.permission.MANAGE_VIRTUAL_MACHINE") == android.content.pm.PackageManager.PERMISSION_GRANTED &&
@@ -2036,7 +2050,7 @@ class VmRuntimeService : Service() {
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (error: Exception) {
                             ConnectionDiagnostics.record("vm.owner.reconcile.failed", id.value, error = error)
-                            reportAvfIssue(environment, "${environment.name}: AVF 상태를 확인하지 못했습니다. 기존 세션과 데이터는 보존됩니다.", false)
+                            reportAvfIssue(environment, getString(R.string.l10n_rt_avf_status_unknown, environment.name), false)
                         }
                     }
                     if (hasEnvironmentDemand(id) && environment.storage.id in registry.disconnectedStorages(SessionRuntime.AVF)) {
@@ -2078,7 +2092,7 @@ class VmRuntimeService : Service() {
                 try {
                     when (event) {
                         is AvfPlatformEvent.SharingUnavailable -> reportAvfIssue(environment,
-                            "${environment.name}: 공유 디렉토리 연결을 복구하지 못했습니다. 세션과 VM은 유지됩니다. 공유를 다시 사용하려면 작업을 저장하고 환경을 중지한 뒤 시작하세요.", true)
+                            getString(R.string.l10n_rt_avf_share_recovery_failed, environment.name), true)
                         AvfPlatformEvent.Stopped, is AvfPlatformEvent.Failed -> {
                             pendingAvfStopChecks[environment.id] = AvfStopCheck(environment)
                             reconnectJobs[environment.id]?.first?.reset()
@@ -2088,7 +2102,7 @@ class VmRuntimeService : Service() {
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {
                     ConnectionDiagnostics.record("vm.owner.reconcile.failed", environment.id.value, error = error)
-                    reportAvfIssue(environment, "${environment.name}: AVF 상태를 확인하지 못했습니다. 기존 세션과 데이터는 보존됩니다.", false)
+                    reportAvfIssue(environment, getString(R.string.l10n_rt_avf_status_unknown, environment.name), false)
                 }
             }
         }
@@ -2102,7 +2116,7 @@ class VmRuntimeService : Service() {
             if (previous?.requiresNewBoot == true && !requiresNewBoot) previous
             else issue.also { changed = previous != issue }
         }
-        if (changed) notifyOperationError("AVF 연결", message)
+        if (changed) notifyOperationError(getString(R.string.l10n_rt_op_avf_connection), message)
     }
 
     private suspend fun reconcileStoppedAvfOwner(environment: Environment, owner: AvfBackend) {
@@ -2124,9 +2138,8 @@ class VmRuntimeService : Service() {
             val lostCount = removed.count { it in activeIds }
             ConnectionDiagnostics.record("vm.owner.lost", environment.id.value, lostCount.toString())
             if (lostCount > 0 || hadBackgroundWork) reportAvfIssue(environment,
-                "${environment.name}: VM 종료를 확인했습니다. " +
-                    (if (lostCount > 0) "종료된 세션 ${lostCount}개를 정리했습니다. " else "환경의 프로세스가 종료되었습니다. ") +
-                    "저장된 환경 데이터는 유지되며 프로필로 새 세션을 열 수 있습니다.", true)
+                if (lostCount > 0) resources.getQuantityString(R.plurals.l10n_rt_avf_vm_stopped_sessions, lostCount, environment.name, lostCount)
+                else getString(R.string.l10n_rt_avf_vm_stopped, environment.name), true)
             updateWakeState()
             updateServiceLifetime()
             notifyRuntimeChoices()
@@ -2216,7 +2229,7 @@ class VmRuntimeService : Service() {
     private suspend fun refreshSessions(client: SessionController) {
         collectTemporaryWorkspaces()
         sessionSnapshots.refresh(client)
-            .onFailure { Log.w(TAG, "session.refresh failed cause=${it.javaClass.simpleName}: ${it.userMessage()}") }
+            .onFailure { Log.w(TAG, "session.refresh failed cause=${it.javaClass.simpleName}: ${it.logMessage()}") }
     }
 
     private fun publishSessionSnapshot(snapshot: SessionSnapshot) {
@@ -2351,7 +2364,10 @@ class VmRuntimeService : Service() {
         guestWorkEnvironments.clear()
     }
 
-    private fun Throwable.userMessage(): String = message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
+    /** Localized text for the user; internal failures are logged and reported generically. */
+    private fun Throwable.userMessage(): String = runtimeFailureText(this)
+    /** Diagnostic text for logs only; never sent to the app. */
+    private fun Throwable.logMessage(): String = message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
 
     @Synchronized private fun updateWakeState() {
         wakeController.update(wakePolicies.get(), environmentWorkState(
@@ -2422,8 +2438,8 @@ class VmRuntimeService : Service() {
                 is RootlessStatus.EnvironmentRequired -> "ENVIRONMENT_REQUIRED"
             })
             put("detail", if (cancelled) progress!!.update.detail else when (rootless) {
-                RootlessStatus.Checking -> progress?.update?.detail ?: "${distribution.displayName} 상태를 확인하고 있습니다"
-                RootlessStatus.Ready -> "${distribution.displayName} 기본 구성과 셸 실행 확인 완료"
+                RootlessStatus.Checking -> progress?.update?.detail ?: getString(R.string.l10n_rt_status_checking, distribution.displayName)
+                RootlessStatus.Ready -> getString(R.string.l10n_rt_status_ready, distribution.displayName)
                 is RootlessStatus.Error -> rootless.reason
                 is RootlessStatus.SetupRequired -> rootless.reason
                 is RootlessStatus.EnvironmentRequired -> rootless.reason
@@ -2445,7 +2461,7 @@ class VmRuntimeService : Service() {
     private fun runtimeStatusJson(): String = JSONObject().apply {
         put(SessionRuntime.NATIVE.wireName, JSONObject().apply {
             put("available", true)
-            put("detail", "프로필의 실행 환경에서 바로 시작할 수 있습니다")
+            put("detail", getString(R.string.l10n_rt_status_native_ready))
         })
         RootlessDistribution.entries.forEach { distribution ->
             put(distribution.runtime.wireName, rootlessStatusJson(rootlessBackends.getValue(distribution.runtime), distribution))
@@ -2458,15 +2474,15 @@ class VmRuntimeService : Service() {
     }.toString()
 
     private fun runtimeUnavailableReason(runtime: SessionRuntime): String = when (runtime) {
-        SessionRuntime.NATIVE -> "Native 런타임이 이 제품 변형에서 준비되지 않았습니다"
+        SessionRuntime.NATIVE -> getString(R.string.l10n_rt_unavailable_native)
         SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH -> when (val status = rootlessBackends.getValue(runtime).status()) {
-            RootlessStatus.Checking -> "선택한 Rootless 환경을 준비하고 있습니다"
-            RootlessStatus.Ready -> "선택한 Rootless 세션을 시작할 수 없습니다"
+            RootlessStatus.Checking -> getString(R.string.l10n_rt_unavailable_userspace_checking)
+            RootlessStatus.Ready -> getString(R.string.l10n_rt_unavailable_userspace_ready)
             is RootlessStatus.Error -> status.reason
             is RootlessStatus.SetupRequired -> status.reason
             is RootlessStatus.EnvironmentRequired -> status.reason
         }
-        SessionRuntime.AVF -> "AVF는 지원 기기, 특권 권한, 시스템 SDK 드라이버가 필요합니다"
+        SessionRuntime.AVF -> getString(R.string.l10n_rt_unavailable_avf)
     }
 
     private fun Int.toUShortDimension(): UShort {
@@ -2515,12 +2531,13 @@ class VmRuntimeService : Service() {
 
     private fun notificationContent(): Pair<Int, String> = publishedSessions.runningCount.let { count ->
         count to if (count > 0) "" else if (explicitlyStartedEnvironments.isNotEmpty())
-            "실행 중인 환경 ${explicitlyStartedEnvironments.size}개" else "실행 환경 작업 중"
+            resources.getQuantityString(R.plurals.l10n_rt_notification_environments, explicitlyStartedEnvironments.size,
+                explicitlyStartedEnvironments.size) else getString(R.string.l10n_rt_notification_working)
     }
 
     private fun createNotificationChannel() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Linux runtime", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL_ID, getString(R.string.l10n_rt_notification_channel), NotificationManager.IMPORTANCE_LOW),
         )
     }
 
@@ -2537,14 +2554,16 @@ class VmRuntimeService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_notification_terminal)
         .setContentTitle(
-            if (publishedSessions.runningCount > 0) "실행 중인 세션 ${publishedSessions.runningCount}개"
-            else if (explicitlyStartedEnvironments.isNotEmpty()) "실행 중인 환경 ${explicitlyStartedEnvironments.size}개"
-            else "실행 환경 작업 중",
+            if (publishedSessions.runningCount > 0) resources.getQuantityString(R.plurals.l10n_rt_notification_sessions,
+                publishedSessions.runningCount, publishedSessions.runningCount)
+            else if (explicitlyStartedEnvironments.isNotEmpty()) resources.getQuantityString(R.plurals.l10n_rt_notification_environments,
+                explicitlyStartedEnvironments.size, explicitlyStartedEnvironments.size)
+            else getString(R.string.l10n_rt_notification_working),
         )
         .setContentText(
-            if (publishedSessions.runningCount > 0) "터미널을 닫아도 세션은 백그라운드에서 계속 실행됩니다."
-            else if (explicitlyStartedEnvironments.isNotEmpty()) "환경 상세에서 실행 환경을 중지할 수 있습니다."
-            else "요청한 실행 환경의 작업을 처리하고 있습니다.",
+            getString(if (publishedSessions.runningCount > 0) R.string.l10n_rt_notification_sessions_text
+                else if (explicitlyStartedEnvironments.isNotEmpty()) R.string.l10n_rt_notification_environments_text
+                else R.string.l10n_rt_notification_working_text),
         )
         .setOngoing(true)
         .setAutoCancel(false)
@@ -2567,7 +2586,7 @@ class VmRuntimeService : Service() {
                 )
                 addAction(Notification.Action.Builder(
                     android.graphics.drawable.Icon.createWithResource(this@VmRuntimeService, android.R.drawable.ic_menu_close_clear_cancel),
-                    "모든 세션 종료",
+                    getString(R.string.l10n_rt_notification_end_all),
                     terminateIntent,
                 ).build())
             }

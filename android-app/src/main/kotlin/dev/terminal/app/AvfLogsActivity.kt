@@ -1,7 +1,5 @@
 package dev.terminal.app
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -32,7 +30,8 @@ class AvfLogsActivity : TerminalActivity() {
         super.onCreate(savedInstanceState)
         compose {
             AvfLogsScreen(snapshot, loading, changing, error, { finish() }, ::refresh,
-                { enabled -> change { store.setEnabled(enabled) } }, { change { store.clear() } }, ::copy)
+                { enabled -> change { store.setEnabled(enabled) } }, { change { store.clear() } },
+                onErrorShown = { error = null })
         }
     }
 
@@ -67,11 +66,5 @@ class AvfLogsActivity : TerminalActivity() {
                 error = getString(R.string.avf_logs_change_failed)
             } finally { changing = false; loading = false }
         }
-    }
-
-    private fun copy(text: String) {
-        runCatching { getSystemService(ClipboardManager::class.java)
-            .setPrimaryClip(ClipData.newPlainText(getString(R.string.avf_logs_title), text)) }
-            .onFailure { error = getString(R.string.avf_logs_copy_failed) }
     }
 }

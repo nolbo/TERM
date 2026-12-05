@@ -3,6 +3,37 @@ package dev.terminal.app.ui
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** LazyColumn keys of the USB screen sections; settings search opens the screen at one of them. */
+internal object UsbSectionKeys {
+    const val INTRO = "usb-intro"
+    const val DEVICES = "usb-devices"
+    const val REQUESTS = "usb-requests"
+    const val GRANTS = "usb-grants"
+    const val STORAGE = "usb-storage"
+    const val HELP = "usb-help"
+
+    /** Search section numbers (SettingsSearchTarget.sectionIndex for "usb"); 0 opens at the top. */
+    fun forSearchSection(section: Int): String? = when (section) {
+        1 -> DEVICES
+        2 -> REQUESTS
+        3 -> GRANTS
+        4 -> STORAGE
+        5 -> HELP
+        else -> null
+    }
+
+    /** Item order of a loaded screen: pending requests come before devices. */
+    fun loadedOrder(requestsPending: Boolean): List<String> = buildList {
+        add(INTRO)
+        if (requestsPending) add(REQUESTS)
+        add(DEVICES)
+        if (!requestsPending) add(REQUESTS)
+        add(GRANTS)
+        add(STORAGE)
+        add(HELP)
+    }
+}
+
 /** A display-only, allowlisted projection. No diagnostic JSON is rendered verbatim. */
 internal data class UsbSettingsSnapshot(
     val supported: Boolean,
@@ -63,3 +94,15 @@ internal data class UsbAccessUi(
 
 private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList()
     else (0 until length()).mapNotNull { optJSONObject(it) }
+
+/** Saveable form of an open confirmation: "ACTION\nid" (IDs never contain a newline). */
+internal fun encodeUsbSettingsCommand(command: UsbSettingsCommand): String = "${command.action.name}\n${command.id}"
+
+internal fun decodeUsbSettingsCommand(value: String): UsbSettingsCommand? {
+    val action = UsbSettingsAction.entries.firstOrNull { it.name == value.substringBefore('\n', "") } ?: return null
+    return UsbSettingsCommand(action, value.substringAfter('\n'))
+}
+
+/** Session ID to the title its tab shows; the USB state itself carries only session IDs. */
+internal fun usbSessionTitles(sessions: List<SessionUi>): Map<String, String> =
+    sessions.associate { it.id to it.title.ifBlank { it.initialTitle } }.filterValues { it.isNotBlank() }

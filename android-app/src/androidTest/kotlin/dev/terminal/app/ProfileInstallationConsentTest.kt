@@ -266,7 +266,8 @@ class ProfileInstallationConsentTest {
                         service.createSessionFromSpec(SessionProfiles(context).resolve(profile).toJson().toString(), 24, 80)
                         await("Ordinary launch must require consent") { errors.isNotEmpty() }
                         assertEquals(1, errors.size)
-                        assertTrue(errors.single(), errors.single().contains("설치를 승인"))
+                        val consent = context.getString(dev.terminal.runtime.R.string.l10n_rt_environment_not_installed)
+                        assertTrue(errors.single(), errors.single().contains(consent))
                         assertFalse(ProfileInstallationStatus.fromJson(service.getEnvironmentSoftwareJson(environment.id.value))
                             .state == ProfileInstallationState.INSTALLED)
                         assertEquals(before, JSONArray(service.sessionsJson).length())

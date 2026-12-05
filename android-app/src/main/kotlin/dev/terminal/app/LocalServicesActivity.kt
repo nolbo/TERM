@@ -1,16 +1,13 @@
 package dev.terminal.app
 
 import android.content.*
-import android.net.Uri
 import android.os.Bundle
 import android.os.IBinder
-import android.widget.Toast
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.LocalServicesScreen
 import dev.terminal.app.ui.LocalServicesSnapshot
 import dev.terminal.app.ui.TerminalActivity
-import dev.terminal.runtime.forwarding.LocalService
 import dev.terminal.runtime.ipc.ILocalServicesListener
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.lifecycle.VmRuntimeService
@@ -56,7 +53,7 @@ class LocalServicesActivity : TerminalActivity() {
             LocalServicesScreen(snapshot, loading, unavailable, saving, actionError,
                 { finish() }, ::refresh,
                 onForward = { id, port, protocol, done -> mutate(done) { it.updateLocalServiceForwarding(id, port, protocol) } },
-                onCopy = ::copy, onBrowse = ::browse, onDismissError = { actionError = null })
+                onDismissError = { actionError = null })
         }
     }
     override fun onStart() {
@@ -95,8 +92,9 @@ class LocalServicesActivity : TerminalActivity() {
         if (!bound) bindRuntime() else refreshRequests.trySend(Unit)
     }
     private fun mutate(done: () -> Unit, action: (IRuntimeService) -> String) {
-        val service = runtime ?: return
         if (saving) return
+        // Shown in the open editor; the user can retry once the runtime is connected again.
+        val service = runtime ?: run { actionError = "RUNTIME_UNAVAILABLE"; return }
         saving = true; actionError = null
         lifecycleScope.launch {
             try {
@@ -105,18 +103,6 @@ class LocalServicesActivity : TerminalActivity() {
                 refreshRequests.trySend(Unit)
             } finally { saving = false }
         }
-    }
-    private fun copy(value: String) {
-        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-            .setPrimaryClip(ClipData.newPlainText(getString(R.string.local_services_android_address), value))
-        Toast.makeText(this, getString(R.string.local_services_copied, value), Toast.LENGTH_SHORT).show()
-    }
-    private fun browse(service: LocalService) {
-        val url = service.browserUrl ?: return
-        val uri = Uri.parse(url)
-        if (uri.scheme !in setOf("http", "https") || uri.host != "127.0.0.1" || uri.port !in 1..65_535) return
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
-            .onFailure { Toast.makeText(this, R.string.local_services_browser_unavailable, Toast.LENGTH_LONG).show() }
     }
     companion object {
         fun intent(context: Context) = Intent(context, LocalServicesActivity::class.java)

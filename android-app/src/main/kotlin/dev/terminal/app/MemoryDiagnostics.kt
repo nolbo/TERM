@@ -15,6 +15,27 @@ internal fun memoryRatio(bytes: Long?, total: Long?): Float? {
     return (bytes.toDouble() / total).toFloat()
 }
 
+/**
+ * Category colors (RGB) for the memory composition bar and legend, one per memory area. They only
+ * tell categories apart, never severity, and each value is also written out as text. The light set
+ * keeps at least 3:1 contrast on light surfaces, the dark set on dark surfaces (WCAG 1.4.11).
+ */
+internal val memoryAreaLightColors = listOf(0x8E6CB8, 0x9A6B00, 0xB5476A, 0x6B7A2E, 0xA0522D, 0x6B7480, 0x5B5FA8)
+internal val memoryAreaDarkColors = listOf(0xC4ADD9, 0xD8B477, 0xD694A7, 0xADB183, 0xC5916F, 0xAFB5BD, 0x9983B6)
+
+/** WCAG contrast ratio between two opaque RGB colors. */
+internal fun rgbContrastRatio(first: Int, second: Int): Double {
+    fun luminance(rgb: Int): Double {
+        fun channel(shift: Int): Double {
+            val value = ((rgb shr shift) and 0xFF) / 255.0
+            return if (value <= 0.03928) value / 12.92 else Math.pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+    val (light, dark) = listOf(luminance(first), luminance(second)).sortedDescending()
+    return (light + 0.05) / (dark + 0.05)
+}
+
 internal data class MemoryCompositionSegments(val fractions: List<Double>, val difference: Long)
 
 /** Keeps the measured PSS denominator; never normalizes summary values into a new total. */

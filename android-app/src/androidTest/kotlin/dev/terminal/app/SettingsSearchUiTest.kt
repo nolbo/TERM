@@ -86,7 +86,7 @@ class SettingsSearchUiTest {
         try {
             val intent = Intent(context, SettingsDetailActivity::class.java)
                 .putExtra(SettingsDetailActivity.EXTRA_CATEGORY, SettingsDetailActivity.TERMINAL)
-                .putExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 5)
+                .putExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 6)
             ActivityScenario.launch<SettingsDetailActivity>(intent).use { scenario ->
                 waitFor { it.text?.toString() == context.getString(R.string.haptic_feedback) }
                 waitFor { it.text?.toString() == context.getString(R.string.haptic_scroll) }
@@ -118,7 +118,7 @@ class SettingsSearchUiTest {
             .putExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 1)
         ActivityScenario.launch<SettingsDetailActivity>(intent).use { scenario ->
             waitFor { it.text?.toString() == context.getString(R.string.settings_terminal_title) }
-            waitFor { it.text?.toString() == context.getString(R.string.usb_title) }
+            waitFor { it.text?.toString() == context.getString(R.string.settings_section_display_toolbar) }
             scenario.onActivity {
                 assertEquals(SettingsDetailActivity.TERMINAL, it.intent.getStringExtra(SettingsDetailActivity.EXTRA_CATEGORY))
                 assertEquals(0, it.intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, -1))

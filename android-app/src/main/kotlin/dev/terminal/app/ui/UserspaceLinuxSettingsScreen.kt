@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -35,21 +36,22 @@ import dev.terminal.runtime.rootless.RootlessDnsPolicy
 
 @Composable
 internal fun UserspaceLinuxSettingsScreen(screen: String, policy: RootlessDnsPolicy?,
-    unavailable: Boolean, saving: Boolean, saveFailed: Boolean, sectionIndex: Int,
-    onBack: () -> Unit, onOpen: (String) -> Unit, onSave: (RootlessDnsPolicy) -> Unit) {
-    val dns = screen == UserspaceLinuxSettingsActivity.DNS
+    unavailable: Boolean, saving: Boolean, error: String?, sectionIndex: Int,
+    onBack: () -> Unit, onOpen: (String) -> Unit, onSave: (RootlessDnsPolicy) -> Unit, onErrorShown: () -> Unit = {}) {
     val unknown = stringResource(if (unavailable) R.string.userspace_info_unavailable else R.string.userspace_checking)
-    SettingsPageScaffold(stringResource(if (dns) R.string.userspace_dns else R.string.settings_userspace_title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(),
+    if (screen == UserspaceLinuxSettingsActivity.DNS) {
+        if (policy == null) SettingsEditorPage(stringResource(R.string.userspace_dns), stringResource(R.string.userspace_dns_support),
+            error, saving, newItem = false, dirty = false, canSave = false, onBack = onBack, onSave = {},
+            onErrorShown = onErrorShown) { Text(unknown, Modifier.padding(horizontal = 4.dp)) }
+        else DnsEditor(policy, saving, error, onBack, onSave, onErrorShown)
+    } else SettingsPageScaffold(stringResource(R.string.settings_userspace_title), onBack) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding),
             state = rememberLazyListState(initialFirstVisibleItemIndex = sectionIndex.coerceIn(0, 1)),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            item { Guidance(if (dns) R.string.userspace_dns_support else R.string.settings_rootless_description) }
+            item { Guidance(R.string.settings_rootless_description) }
             item {
-                if (dns) {
-                    if (policy == null) Text(unknown, Modifier.padding(horizontal = 4.dp))
-                    else DnsEditor(policy, saving, saveFailed, onBack, onSave)
-                } else EngineSection(R.string.userspace_network) {
+                EngineSection(R.string.userspace_network) {
                     EngineLink(R.string.userspace_dns, policy?.let { stringResource(
                         if (it.mode == RootlessDnsPolicy.ANDROID) R.string.userspace_dns_android else R.string.userspace_dns_custom)
                     } ?: unknown) { onOpen(UserspaceLinuxSettingsActivity.DNS) }
@@ -63,8 +65,7 @@ internal fun UserspaceLinuxSettingsScreen(screen: String, policy: RootlessDnsPol
 private fun EngineSection(@StringRes title: Int, groupModifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        Text(stringResource(title), Modifier.padding(start = 16.dp, bottom = 8.dp),
-            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        SettingsSectionTitle(title)
         SettingsGroup(groupModifier, content = content)
     }
 }
@@ -84,13 +85,15 @@ private fun Guidance(@StringRes text: Int) {
 }
 
 @Composable
-private fun DnsEditor(saved: RootlessDnsPolicy, saving: Boolean, saveFailed: Boolean,
-    onCancel: () -> Unit, onSave: (RootlessDnsPolicy) -> Unit) {
+private fun DnsEditor(saved: RootlessDnsPolicy, saving: Boolean, error: String?,
+    onBack: () -> Unit, onSave: (RootlessDnsPolicy) -> Unit, onErrorShown: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf(saved.mode) }
     var servers by rememberSaveable { mutableStateOf(saved.servers.toTypedArray()) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var serverInput by rememberSaveable { mutableStateOf("") }
     val draft = runCatching { RootlessDnsPolicy.parse(mode, servers.joinToString("\n")) }.getOrNull()
+    val dirty = dnsDraftDirty(saved, mode, servers.toList())
+    val needsServer = mode == RootlessDnsPolicy.CUSTOM && servers.isEmpty()
     val sizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val layoutDirection = LocalLayoutDirection.current
@@ -101,7 +104,9 @@ private fun DnsEditor(saved: RootlessDnsPolicy, saving: Boolean, saveFailed: Boo
         end = itemPadding.calculateEndPadding(layoutDirection) - 12.dp,
         top = itemPadding.calculateTopPadding(), bottom = itemPadding.calculateBottomPadding(),
     )
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    SettingsEditorPage(stringResource(R.string.userspace_dns), stringResource(R.string.userspace_dns_support), error, saving,
+        newItem = false, dirty = dirty, canSave = dirty && draft != null, onBack = onBack,
+        onSave = { draft?.let(onSave) }, onErrorShown = onErrorShown) {
         EngineSection(R.string.userspace_dns_mode, Modifier.selectableGroup()) {
             listOf(RootlessDnsPolicy.ANDROID to R.string.userspace_dns_android,
                 RootlessDnsPolicy.CUSTOM to R.string.userspace_dns_custom).forEach { (value, label) ->
@@ -140,21 +145,18 @@ private fun DnsEditor(saved: RootlessDnsPolicy, saving: Boolean, saveFailed: Boo
                         ListItem(onClick = { serverInput = ""; adding = true },
                             enabled = !saving && servers.size < RootlessDnsPolicy.MAX_SERVERS,
                             leadingContent = { Icon(painterResource(R.drawable.ic_material_symbol_add_24), null) },
-                            supportingContent = { Text(stringResource(if (servers.size >= RootlessDnsPolicy.MAX_SERVERS)
-                                R.string.userspace_dns_limit else R.string.userspace_dns_input_help)) },
+                            // Custom mode cannot be saved without a server; say so where the server is added.
+                            supportingContent = { Text(stringResource(when {
+                                servers.size >= RootlessDnsPolicy.MAX_SERVERS -> R.string.userspace_dns_limit
+                                needsServer -> R.string.misc_userspace_dns_server_required
+                                else -> R.string.userspace_dns_input_help
+                            }), color = if (needsServer) MaterialTheme.colorScheme.error else Color.Unspecified) },
                             verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
                             colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.userspace_dns_add_server))
                         }
                     }
                 }
-            }
-        }
-        if (saveFailed) Text(stringResource(R.string.userspace_dns_save_failed), color = MaterialTheme.colorScheme.error)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            TextButton(onCancel, enabled = !saving, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) }
-            Button({ draft?.let(onSave) }, enabled = draft != null && !saving, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(R.string.save))
             }
         }
     }
@@ -165,6 +167,10 @@ private fun DnsEditor(saved: RootlessDnsPolicy, saving: Boolean, saveFailed: Boo
         })
 }
 
+/** Android mode ignores the server list, so only the custom list counts as a change there. */
+internal fun dnsDraftDirty(saved: RootlessDnsPolicy, mode: String, servers: List<String>): Boolean =
+    mode != saved.mode || (mode == RootlessDnsPolicy.CUSTOM && servers != saved.servers)
+
 @Composable
 private fun DnsServerDialog(input: String, onInput: (String) -> Unit, servers: List<String>, saving: Boolean,
     onDismiss: () -> Unit, onAdd: (String) -> Unit) {
@@ -174,9 +180,9 @@ private fun DnsServerDialog(input: String, onInput: (String) -> Unit, servers: L
     val duplicate = validAddress != null && validAddress in servers
     val canAdd = validAddress != null && !duplicate && !saving && servers.size < RootlessDnsPolicy.MAX_SERVERS
     val add = { if (canAdd) onAdd(checkNotNull(validAddress)) }
-    AlertDialog(onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.userspace_dns_add_server)) },
-        text = {
+    TextEntryAlertDialog(onDismissRequest = onDismiss,
+        title = stringResource(R.string.userspace_dns_add_server),
+        content = {
             OutlinedTextField(input, onInput, Modifier.fillMaxWidth(), enabled = !saving, singleLine = true,
                 label = { Text(stringResource(R.string.userspace_dns_address)) },
                 isError = input.isNotBlank() && (validAddress == null || duplicate),

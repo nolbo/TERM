@@ -81,6 +81,7 @@ internal class KittyRemoteCoordinator(
 
     fun title(sessionId: String): String? = titles[sessionId]
     fun renamed(sessionId: String, title: String) { titles[sessionId] = title }
+    fun titleCleared(sessionId: String) { titles.remove(sessionId) }
     fun exited(sessionId: String) { grants.remove(sessionId) }
     fun forget(sessionId: String) { grants.remove(sessionId); identities.remove(sessionId); titles.remove(sessionId) }
     /** Disabling remote control revokes every existing grant; re-enabling never restores them. */

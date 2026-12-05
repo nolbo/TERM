@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import dev.terminal.app.ui.AvfImageInstallProgress
+import dev.terminal.app.ui.DestructiveConfirmDialog
 import dev.terminal.app.ui.settingsItemSurface
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.image.BundledAvfImageCatalog
@@ -109,21 +110,29 @@ import kotlinx.coroutines.withContext
         }
     }
     confirmedAction?.let { action ->
-        val title = when (action) {
-            "UPDATE_COMPONENTS" -> R.string.avf_update_components
-            "UPDATE_IMAGE" -> R.string.avf_update_image
-            "ROLLBACK_IMAGE" -> R.string.avf_rollback_image
-            else -> R.string.avf_discard_history
+        val confirm = { confirmedAction = null; onManage(action) }
+        val dismiss = { confirmedAction = null }
+        when (action) {
+            // Updates keep the current data: an ordinary confirmation naming the action.
+            "UPDATE_COMPONENTS", "UPDATE_IMAGE" -> {
+                val components = action == "UPDATE_COMPONENTS"
+                AlertDialog(onDismissRequest = dismiss,
+                    title = { Text(stringResource(if (components) R.string.env_avf_update_components_title else R.string.env_avf_update_image_title)) },
+                    text = { Text(stringResource(if (components) R.string.avf_update_components_help else R.string.avf_update_image_help)) },
+                    confirmButton = { Button(onClick = confirm, shapes = ButtonDefaults.shapes()) {
+                        Text(stringResource(R.string.env_avf_update_confirm))
+                    } },
+                    dismissButton = { TextButton(onClick = dismiss, shapes = ButtonDefaults.shapes()) {
+                        Text(stringResource(R.string.cancel))
+                    } })
+            }
+            // Rollback replaces the current image and discarding deletes the kept images.
+            "ROLLBACK_IMAGE" -> DestructiveConfirmDialog(stringResource(R.string.env_avf_rollback_title),
+                stringResource(R.string.avf_rollback_image_help), stringResource(R.string.env_avf_rollback_confirm),
+                onConfirm = confirm, onDismiss = dismiss)
+            else -> DestructiveConfirmDialog(stringResource(R.string.env_avf_discard_title),
+                stringResource(R.string.avf_discard_history_help), stringResource(R.string.delete),
+                onConfirm = confirm, onDismiss = dismiss)
         }
-        val help = when (action) {
-            "UPDATE_COMPONENTS" -> R.string.avf_update_components_help
-            "UPDATE_IMAGE" -> R.string.avf_update_image_help
-            "ROLLBACK_IMAGE" -> R.string.avf_rollback_image_help
-            else -> R.string.avf_discard_history_help
-        }
-        AlertDialog(onDismissRequest = { confirmedAction = null }, title = { Text(stringResource(title)) },
-            text = { Text(stringResource(help)) },
-            confirmButton = { TextButton(onClick = { confirmedAction = null; onManage(action) }) { Text(stringResource(android.R.string.ok)) } },
-            dismissButton = { TextButton(onClick = { confirmedAction = null }) { Text(stringResource(android.R.string.cancel)) } })
     }
 }

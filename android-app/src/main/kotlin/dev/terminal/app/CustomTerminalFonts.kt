@@ -47,6 +47,14 @@ internal fun serializeCustomTerminalFonts(fonts: List<CustomTerminalFont>): Stri
         }
     }.toString()
 
+/** Appends [font] at the lowest priority of its style; adding the same font and style again keeps one entry. */
+internal fun addCustomTerminalFont(fonts: List<CustomTerminalFont>, font: CustomTerminalFont): List<CustomTerminalFont> =
+    (fonts + font).distinctBy { it.uri to it.style }
+
+/** Removes [font] from its style only; the same file listed under the other style stays. */
+internal fun removeCustomTerminalFont(fonts: List<CustomTerminalFont>, font: CustomTerminalFont): List<CustomTerminalFont> =
+    fonts.filterNot { it.uri == font.uri && it.style == font.style }
+
 /** Applies a new order for one style; the other style keeps its positions in the shared list. */
 internal fun reorderCustomTerminalFonts(
     fonts: List<CustomTerminalFont>,

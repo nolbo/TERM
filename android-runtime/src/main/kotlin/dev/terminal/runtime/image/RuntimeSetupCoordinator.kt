@@ -15,18 +15,19 @@ import kotlin.coroutines.resumeWithException
 
 /** Explicit installation downloads the selected distribution and requests service-owned initialization. */
 class RuntimeSetupCoordinator(private val context: Context) {
+    init { dev.terminal.runtime.RuntimeUserText.install(context) }
     /** Explicit Environment action only; never called from session startup. */
     suspend fun requestImageUpdate(storageId: String, operation: String) {
         require(operation in setOf("components", "rebase"))
         val distribution = distributionForStorage(context, storageId)
-        check(BundledAvfImageCatalog.find(distribution) != null) { "승인된 AVF 이미지가 없습니다." }
+        dev.terminal.runtime.checkUser(BundledAvfImageCatalog.find(distribution) != null, dev.terminal.runtime.R.string.l10n_rt_image_not_approved)
         dev.terminal.runtime.session.StorageRegistry(context.filesDir).transaction {
             val key = dev.terminal.runtime.session.StorageRegistry.Key(dev.terminal.runtime.session.SessionRuntime.AVF, storageId)
             validateConnection(key)
             kotlinx.coroutines.runBlocking {
                 val manager = RemoteWorkManager.getInstance(context)
-                check(manager.getWorkInfos(WorkQuery.fromUniqueWorkNames(installationWorkNames(storageId)))
-                    .awaitImageOperation().none { !it.state.isFinished }) { "이미지 작업이 이미 진행 중입니다." }
+                dev.terminal.runtime.checkUser(manager.getWorkInfos(WorkQuery.fromUniqueWorkNames(installationWorkNames(storageId)))
+                    .awaitImageOperation().none { !it.state.isFinished }, dev.terminal.runtime.R.string.l10n_rt_image_operation_active)
                 manager.enqueueUniqueWork(DebianImageDownloadWorker.workName(storageId), androidx.work.ExistingWorkPolicy.KEEP,
                     listOf(DebianImageDownloadWorker.request(distribution.releaseId, storageId, imageGeneration(key), operation)))
                     .awaitImageOperation()
@@ -35,14 +36,11 @@ class RuntimeSetupCoordinator(private val context: Context) {
     }
     /** Called only after installation consent, including the initial VM/package preparation. */
     suspend fun requestImageInstallation(storageId: String, releaseId: String? = null) {
-        if (releaseId != null) check(BundledAvfImageCatalog.find(releaseId) != null) {
-            "이 제품 빌드에 AVF 설치 이미지가 등록되지 않았습니다."
-        }
+        if (releaseId != null) dev.terminal.runtime.checkUser(BundledAvfImageCatalog.find(releaseId) != null, dev.terminal.runtime.R.string.l10n_rt_image_not_bundled)
         val distribution = distributionForStorage(context, storageId)
         val selectedReleaseId = releaseId ?: distribution.releaseId
-        check(BundledAvfImageCatalog.find(selectedReleaseId)?.distribution == distribution) {
-            "이 제품 빌드에 AVF 설치 이미지가 등록되지 않았습니다."
-        }
+        dev.terminal.runtime.checkUser(BundledAvfImageCatalog.find(selectedReleaseId)?.distribution == distribution,
+            dev.terminal.runtime.R.string.l10n_rt_image_not_bundled)
         val imageRoot = dev.terminal.runtime.session.SessionStorage.root(context.filesDir,
             dev.terminal.runtime.session.SessionRuntime.AVF, storageId).toPath()
         dev.terminal.runtime.session.StorageRegistry(context.filesDir) {
@@ -53,9 +51,8 @@ class RuntimeSetupCoordinator(private val context: Context) {
             val pending = dev.terminal.image.AvfPackageInitialization.isRequired(imageRoot) &&
                 dev.terminal.image.AvfPackageInitialization.completedAt(imageRoot) == null
             if (!installed || pending) {
-                check(installed || !Files.exists(imageRoot, LinkOption.NOFOLLOW_LINKS)) {
-                    "이미지 저장공간에 기존 파일이 있어 자동으로 교체할 수 없습니다."
-                }
+                dev.terminal.runtime.checkUser(installed || !Files.exists(imageRoot, LinkOption.NOFOLLOW_LINKS),
+                    dev.terminal.runtime.R.string.l10n_rt_image_storage_occupied)
                 // Enqueue and removal use the same process-shared lock; no late request can
                 // recreate an image between the remover's final work check and file deletion.
                 kotlinx.coroutines.runBlocking {
@@ -81,11 +78,29 @@ class RuntimeSetupCoordinator(private val context: Context) {
             .awaitImageOperation()
     }
 
+    /**
+     * Storage IDs among [storageIds] with an unfinished installation, from one WorkManager query.
+     * An Environment list would otherwise make one cross-process call per AVF Environment.
+     */
+    suspend fun activeInstallations(storageIds: Collection<String>): Set<String> {
+        val sources = storageIds.distinct().associateWith(::installationStorageIds)
+        if (sources.isEmpty()) return emptySet()
+        val unfinished = RemoteWorkManager.getInstance(context)
+            .getWorkInfos(WorkQuery.fromUniqueWorkNames(sources.values.flatten().distinct().map(DebianImageDownloadWorker::workName)))
+            .awaitImageOperation().filter { !it.state.isFinished }.map { it.tags }
+        return activeInstallationStorages(sources, unfinished)
+            ?: sources.keys.filterTo(mutableSetOf()) { isInstallationActive(it) }
+    }
+
     /** Metadata adoption never renames an already-enqueued legacy installation. */
-    internal fun installationWorkNames(storageId: String): List<String> = buildList {
-        add(DebianImageDownloadWorker.workName(storageId))
-        if (dev.terminal.runtime.session.SessionStorage.isMigratedLegacy(context.filesDir,
-                dev.terminal.runtime.session.SessionRuntime.AVF, storageId)) add(DebianImageDownloadWorker.workName("legacy"))
+    internal fun installationWorkNames(storageId: String): List<String> =
+        installationStorageIds(storageId).map(DebianImageDownloadWorker::workName)
+
+    /** The storage IDs whose installation work belongs to [storageId] (a migrated legacy storage keeps "legacy"). */
+    private fun installationStorageIds(storageId: String): List<String> = buildList {
+        add(storageId)
+        if (storageId != "legacy" && dev.terminal.runtime.session.SessionStorage.isMigratedLegacy(context.filesDir,
+                dev.terminal.runtime.session.SessionRuntime.AVF, storageId)) add("legacy")
     }
 
     /** Wait only for an installation already requested by the user; never enqueue from session startup. */
@@ -107,13 +122,15 @@ class RuntimeSetupCoordinator(private val context: Context) {
             }
             when (work?.state) {
                 WorkInfo.State.SUCCEEDED -> {
-                    check(Files.exists(imageRoot, LinkOption.NOFOLLOW_LINKS)) { "AVF 환경 설정에서 배포판 이미지를 설치하세요." }
+                    dev.terminal.runtime.checkUser(Files.exists(imageRoot, LinkOption.NOFOLLOW_LINKS), dev.terminal.runtime.R.string.l10n_rt_image_install_required)
                     return
                 }
-                WorkInfo.State.FAILED -> error(work.outputData.getString(DebianImageDownloadWorker.KEY_ERROR)
-                    ?: "AVF 이미지 자동 설치 실패")
-                WorkInfo.State.CANCELLED -> error("AVF 이미지 설치가 취소되었습니다.")
-                null -> error("AVF 환경 설정에서 배포판 이미지를 설치하세요.")
+                // The worker stores localized text for the app; reuse it, or the generic installation failure.
+                WorkInfo.State.FAILED -> throw work.outputData.getString(DebianImageDownloadWorker.KEY_ERROR)
+                    ?.takeIf(String::isNotBlank)?.let { dev.terminal.runtime.RuntimeLocalizedTextException(it) }
+                    ?: dev.terminal.runtime.RuntimeUserStateException(dev.terminal.runtime.R.string.l10n_rt_image_install_failed)
+                WorkInfo.State.CANCELLED -> dev.terminal.runtime.userError(dev.terminal.runtime.R.string.l10n_rt_image_install_cancelled)
+                null -> dev.terminal.runtime.userError(dev.terminal.runtime.R.string.l10n_rt_image_install_required)
                 else -> delay(1_000)
             }
         }
@@ -128,6 +145,20 @@ internal fun distributionForStorage(context: Context, storageId: String): dev.te
         requireNotNull(forStorage(dev.terminal.runtime.session.StorageRegistry.Key(
             dev.terminal.runtime.session.SessionRuntime.AVF, storageId)).distribution).avfDistribution
     }
+
+/**
+ * [sources] maps each storage ID to the storage IDs its installation work is tagged with; [unfinishedTags]
+ * are the tags of unfinished work. Null when a work item has no storage tag (enqueued before tags existed),
+ * so the caller falls back to per-storage queries.
+ */
+internal fun activeInstallationStorages(sources: Map<String, List<String>>, unfinishedTags: List<Set<String>>): Set<String>? {
+    val active = mutableSetOf<String>()
+    for (tags in unfinishedTags) {
+        active += tags.firstOrNull { it.startsWith(AvfImageInstallMonitor.STORAGE_TAG) }
+            ?.removePrefix(AvfImageInstallMonitor.STORAGE_TAG) ?: return null
+    }
+    return sources.filterValues { ids -> ids.any { it in active } }.keys
+}
 
 private suspend fun <T> com.google.common.util.concurrent.ListenableFuture<T>.awaitImageOperation(): T =
     suspendCancellableCoroutine { continuation ->

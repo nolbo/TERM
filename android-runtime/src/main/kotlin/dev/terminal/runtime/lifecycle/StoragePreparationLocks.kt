@@ -13,8 +13,20 @@ internal class StoragePreparationLocks {
     private var active = 0
     private var drained = CompletableDeferred<Unit>().apply { complete(Unit) }
 
+    /** Storages whose lock is held only to measure their size; that read must not mark them busy. */
+    private val measuring = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<SessionRuntime, String>>()
+
     fun isLocked(runtime: SessionRuntime, storageId: String = "legacy") =
-        locks[runtime to storageId]?.isLocked == true
+        (runtime to storageId).let { key -> locks[key]?.isLocked == true && key !in measuring }
+
+    /** Excludes preparation and deletion like [withStorage], but [isLocked] stays false while it runs. */
+    suspend fun <T> withMeasurement(runtime: SessionRuntime, storageId: String, block: suspend () -> T): T =
+        withStorage(runtime, storageId) {
+            val key = runtime to storageId
+            // Only the lock holder writes this key, so add and remove cannot interleave.
+            measuring += key
+            try { block() } finally { measuring -= key }
+        }
 
     suspend fun <T> withStorage(runtime: SessionRuntime, storageId: String = "legacy", block: suspend () -> T): T =
         withStorage({ runtime to storageId }, { it }) { block() }

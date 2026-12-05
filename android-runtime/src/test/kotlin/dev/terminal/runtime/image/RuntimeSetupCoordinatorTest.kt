@@ -13,6 +13,17 @@ import org.junit.Test
 class RuntimeSetupCoordinatorTest {
     private val setup = RuntimeSetupCoordinator(ContextWrapper(null))
 
+    @Test fun oneInstallationQueryMapsUnfinishedWorkBackToEveryEnvironment() {
+        val tag = AvfImageInstallMonitor.STORAGE_TAG
+        val sources = mapOf("a" to listOf("a"), "b" to listOf("b"), "adopted" to listOf("adopted", "legacy"))
+        assertEquals(emptySet<String>(), activeInstallationStorages(sources, emptyList()))
+        assertEquals(setOf("b"), activeInstallationStorages(sources, listOf(setOf("${tag}b", "other"))))
+        // Legacy work still counts for the adopted storage that owns it.
+        assertEquals(setOf("a", "adopted"), activeInstallationStorages(sources, listOf(setOf("${tag}a"), setOf("${tag}legacy"))))
+        // Untagged work cannot be attributed, so the caller queries each storage instead.
+        assertNull(activeInstallationStorages(sources, listOf(setOf("${tag}a"), setOf("untagged"))))
+    }
+
     @Test fun adoptedLegacyVmKeepsItsPendingInstallWorkWhileFreshVmsRemainIndependent() = runBlocking {
         withImageDirectory { files ->
             val context = object : ContextWrapper(null) { override fun getFilesDir() = files.toFile() }
@@ -80,8 +91,9 @@ class RuntimeSetupCoordinatorTest {
         withImageDirectory { parent ->
             val root = parent.resolve("missing")
             val failure = runCatching { setup.requestImageInstallation("legacy", "not-in-catalog") }.exceptionOrNull()
-            assertTrue(failure is IllegalStateException)
-            assertTrue(failure!!.message.orEmpty().contains("등록되지 않았습니다"))
+            assertTrue(failure is dev.terminal.runtime.RuntimeUserStateException)
+            assertEquals(dev.terminal.runtime.R.string.l10n_rt_image_not_bundled,
+                (failure as dev.terminal.runtime.RuntimeUserStateException).messageRes)
             assertFalse(Files.exists(root))
         }
     }

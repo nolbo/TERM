@@ -2,10 +2,6 @@
 
 package dev.terminal.app.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -78,11 +74,10 @@ internal fun InstallationProgress(
                 }
             }
             error?.takeIf { it.isNotBlank() }?.let { message ->
-                TextButton(onClick = {
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                        .setPrimaryClip(ClipData.newPlainText("TERM installation error", message))
-                    Toast.makeText(context, R.string.install_error_copied, Toast.LENGTH_SHORT).show()
-                }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.copy_error)) }
+                val clipLabel = stringResource(R.string.term_install_error_clip_label)
+                val snackbar = LocalPageSnackbar.current
+                TextButton(onClick = { copyToClipboard(context, clipLabel, message, snackbar) },
+                    shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.copy_error)) }
             }
             if (progress != null) RootlessProgressIndicator(progress, running = active)
             else if (active) LinearWavyProgressIndicator(Modifier.fillMaxWidth())

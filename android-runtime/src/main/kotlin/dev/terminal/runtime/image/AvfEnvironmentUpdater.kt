@@ -36,16 +36,15 @@ internal class AvfEnvironmentUpdater(private val backend: AvfBackend, private va
         recover(root, instanceId)
         backend.verifyStoppedInstance(instanceId).getOrThrow()
         val old = AvfImageVerifier.verifyInstalled(root, distribution) as? ImageVerification.Ready
-            ?: error("기존 AVF 이미지의 무결성을 확인할 수 없습니다.")
+            ?: dev.terminal.runtime.userError(dev.terminal.runtime.R.string.l10n_rt_image_integrity_installed)
         val next = AvfImageVerifier.verify(downloaded, distribution) as? ImageVerification.Ready
-            ?: error("새 AVF 이미지의 무결성을 확인할 수 없습니다.")
-        check(AvfImageVerifier.sha256(downloaded.resolve(AvfImageLayout.MANIFEST_FILE)) ==
-            catalog.find(distribution.releaseId)?.manifestSha256) { "승인된 이미지 카탈로그와 일치하지 않습니다." }
-        check(next.manifest.maintenanceVersion == 1) { "새 AVF 이미지가 게스트 관리 기능을 지원하지 않습니다." }
-        check(next.manifest.formatVersion >= old.manifest.formatVersion) { "이전 디스크 형식으로 업데이트할 수 없습니다. 이전 세대 복구를 사용하세요." }
-        if (operation == "components") check(AvfImageUpdateChecker.kind(old.manifest, next.manifest) == AvfImageUpdateKind.COMPONENTS) {
-            "커널 또는 루트 디스크 형식이 다른 이미지입니다. 전체 이미지 업데이트를 사용하세요."
-        }
+            ?: dev.terminal.runtime.userError(dev.terminal.runtime.R.string.l10n_rt_image_integrity_new)
+        dev.terminal.runtime.checkUser(AvfImageVerifier.sha256(downloaded.resolve(AvfImageLayout.MANIFEST_FILE)) ==
+            catalog.find(distribution.releaseId)?.manifestSha256, dev.terminal.runtime.R.string.l10n_rt_image_catalog_mismatch)
+        dev.terminal.runtime.checkUser(next.manifest.maintenanceVersion == 1, dev.terminal.runtime.R.string.l10n_rt_image_no_maintenance)
+        dev.terminal.runtime.checkUser(next.manifest.formatVersion >= old.manifest.formatVersion, dev.terminal.runtime.R.string.l10n_rt_image_older_format)
+        if (operation == "components") dev.terminal.runtime.checkUser(AvfImageUpdateChecker.kind(old.manifest, next.manifest) == AvfImageUpdateKind.COMPONENTS,
+            dev.terminal.runtime.R.string.l10n_rt_image_full_update_required)
         val work = Files.createDirectory(root.resolve(AvfImageTransitions.MAINTENANCE))
         val candidate = work.resolve("candidate")
         var stopped = false

@@ -27,6 +27,19 @@ class BackupTransportTest {
         assertTrue(runCatching { BackupTransport.Reader(ByteArrayInputStream(reordered), "stream-password".toCharArray()).use { it.readBytes() } }.isFailure)
     }
 
+    @Test fun failuresCarryStableCodesForTheApp() {
+        val bytes = ByteArrayOutputStream().also { output -> BackupTransport.Writer(output, "right-password".toCharArray()).use {
+            it.write(ByteArray(16)); it.finish()
+        } }.toByteArray()
+        val wrong = runCatching { BackupTransport.Reader(ByteArrayInputStream(bytes), "wrong-password".toCharArray()).use { it.readBytes() } }
+        assertEquals(BackupErrorCode.WRONG_PASSWORD, backupErrorCode(requireNotNull(wrong.exceptionOrNull())))
+        assertEquals(BackupErrorCode.INCOMPATIBLE, backupErrorCode(RuntimeException(IncompatibleBackupException("x86_64"))))
+        assertEquals(BackupErrorCode.UNSUPPORTED_FORMAT, backupErrorCode(UnsupportedBackupFormatException("v9")))
+        assertEquals(BackupErrorCode.BUSY, backupErrorCode(EnvironmentChangedDuringBackupException("grew")))
+        assertEquals(BackupErrorCode.DAMAGED, backupErrorCode(java.io.EOFException()))
+        assertEquals("", backupErrorCode(IllegalStateException("other")))
+    }
+
     @Test fun gzipRejectsCrcDamageConcatenationAndBufferedTrailingBytes() {
         val compressed = ByteArrayOutputStream().also { output -> GZIPOutputStream(output).use { it.write("payload".toByteArray()) } }.toByteArray()
         BackupGzipInputStream(compressed.inputStream()).use { assertEquals("payload", it.readBytes().toString(Charsets.UTF_8)) }

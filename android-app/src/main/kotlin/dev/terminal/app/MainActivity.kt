@@ -3,6 +3,7 @@
 package dev.terminal.app
 
 import android.Manifest
+import androidx.annotation.StringRes
 import android.content.pm.PackageManager
 import android.os.Build
 import android.content.ComponentName
@@ -23,6 +24,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -30,6 +36,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
@@ -46,16 +54,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -101,6 +113,7 @@ import dev.terminal.runtime.lifecycle.VmRuntimeService
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -125,6 +138,20 @@ import dev.terminal.app.ui.TerminalChromeColors
 import dev.terminal.app.ui.TerminalSheetBackdrop
 import dev.terminal.app.ui.ToolbarTaskCompletion
 import dev.terminal.app.ui.WorkspaceMoveDialog
+import dev.terminal.app.ui.DestructiveConfirmDialog
+import dev.terminal.app.ui.LocalPageSnackbar
+import dev.terminal.app.ui.ProfileStatusFailure
+import dev.terminal.app.ui.TerminalStatusChip
+import dev.terminal.app.ui.ToolbarHeightReporter
+import dev.terminal.app.ui.aboveBottomInset
+import dev.terminal.app.ui.classifyProfileStatusFailure
+import dev.terminal.app.ui.parseRootlessProgress
+import dev.terminal.app.ui.profileStatusFailureMessage
+import dev.terminal.app.ui.rememberPageSnackbar
+import dev.terminal.app.ui.rootlessProgressJson
+import dev.terminal.app.ui.runtimeOperationLabel
+import dev.terminal.app.ui.userFacingMessage
+import dev.terminal.app.ui.workspaceFilterName
 import dev.terminal.app.ui.avfLaunchTab
 import dev.terminal.app.ui.avfLaunchTabReplacements
 import dev.terminal.runtime.image.AvfImageInstallMonitor
@@ -182,7 +209,8 @@ class MainActivity : TerminalActivity() {
                 if (generation != bindingGeneration) return@launch
                 requests.forEach { result ->
                     result.exceptionOrNull()?.let { error ->
-                        feedbackMessage = if (error is MissingWorkspaceProfile) getString(R.string.workspace_profile_missing) else error.message
+                        feedbackMessage = if (error is MissingWorkspaceProfile) getString(R.string.workspace_profile_missing)
+                            else userFacingMessage(error, R.string.term_workspace_launch_failed)
                     }
                 }
                 workspaceStartupQueue = workspaceStartupQueue + requests.mapNotNull { it.getOrNull() }
@@ -210,13 +238,9 @@ class MainActivity : TerminalActivity() {
             else -> state.selected == pendingWorkspace
         } else state.includes(session.id)
     }
-    private fun refreshWorkspaces() {
-        runtime?.let { service -> applyWorkspaces(runCatching {
-            WorkspaceRegistry.State.parse(service.workspacesJson)
-        }) }
-    }
     private fun applyWorkspaces(result: Result<WorkspaceRegistry.State>) {
-        result.onSuccess { workspaceState = it }.onFailure { feedbackMessage = it.message }
+        result.onSuccess { workspaceState = it }
+            .onFailure { feedbackMessage = userFacingMessage(it, R.string.term_workspaces_load_failed) }
     }
     /** Reads the workspace registry on [Dispatchers.IO]; [then] runs on the main thread. */
     private fun refreshWorkspacesAsync(then: () -> Unit = {}) {
@@ -247,22 +271,34 @@ class MainActivity : TerminalActivity() {
             }.onFailure { onFailure() }
         }
     }
-    private fun workspaceMutation(action: (IRuntimeService) -> String) {
-        safeRuntimeCall { service ->
-            val error = action(service)
-            if (error.isNotEmpty()) feedbackMessage = error
-            refreshWorkspaces()
-            selectVisibleWorkspaceSession()
+    /**
+     * Runs a workspace registry mutation and the following registry read in order on [workspaceCalls];
+     * [onSuccess] receives the updated registry on the main thread when the service reported no error.
+     */
+    private fun workspaceMutation(onSuccess: (WorkspaceRegistry.State) -> Unit = {}, action: (IRuntimeService) -> String) {
+        runtimeRetry.reset()
+        val service = runtime ?: return reportRuntimeUnavailable()
+        val generation = bindingGeneration
+        lifecycleScope.launch {
+            val result = withContext(workspaceCalls) {
+                runCatching { action(service) to WorkspaceRegistry.State.parse(service.workspacesJson) }
+            }
+            if (generation != bindingGeneration) return@launch
+            result.onSuccess { (error, state) ->
+                workspaceState = state
+                if (error.isNotEmpty()) feedbackMessage = error else onSuccess(state)
+                selectVisibleWorkspaceSession()
+            }.onFailure {
+                feedbackMessage = userFacingMessage(it, R.string.term_workspace_change_failed)
+                handleRuntimeDisconnect()
+            }
         }
     }
     private fun selectWorkspaceFilter(filter: String) {
         val entering = workspaceState.selected != filter
         rememberWorkspaceLayout()
-        workspaceMutation { service ->
-            service.selectWorkspace(filter).also { error ->
-                if (error.isEmpty() && entering) queueWorkspaceStartups(
-                    WorkspaceRegistry.State.parse(service.workspacesJson))
-            }
+        workspaceMutation(onSuccess = { state -> if (entering) queueWorkspaceStartups(state) }) { service ->
+            service.selectWorkspace(filter)
         }
     }
     private fun selectVisibleWorkspaceSession(preferred: String? = null) {
@@ -303,12 +339,13 @@ class MainActivity : TerminalActivity() {
         val profile = profiles.firstOrNull { it.id == launch.profileId }
         if (profile == null) { feedbackMessage = getString(R.string.workspace_profile_missing); return }
         runCatching { selectLaunchSpec(launch.resolve(profile, sessionProfiles::resolve)) }
-            .onFailure { feedbackMessage = it.message }
+            .onFailure { feedbackMessage = userFacingMessage(it, R.string.term_workspace_launch_failed) }
     }
     private fun selectLaunchSpec(spec: SessionLaunchSpec,
         workspaceId: String? = workspaceState.selected.takeUnless { it in setOf("all", "unassigned") },
         workspaceStartup: Boolean = false) {
         if (!workspaceStartup) workspaceStartupQueue = emptyList()
+        runtimeError = null
         selectedLaunchWorkspace = workspaceId
         sessionProfilePickerVisible = false
         profileInstallToConfirm = null
@@ -350,14 +387,30 @@ class MainActivity : TerminalActivity() {
     private var workspaceLayouts = emptyMap<String, TerminalPaneState>()
     private var layoutWorkspaceId: String? = null
     private var ignoreInitialRuntimeFocus = false
-    private var runtimeMessage by mutableStateOf("")
+    /** Runtime binding as shown to the user; never an error text. */
+    private enum class RuntimeConnection { Connected, Connecting, Reconnecting }
+    private var runtimeConnection by mutableStateOf(RuntimeConnection.Connecting)
+    /** The last operation failure, shown in the empty state until the next launch or session. */
+    private var runtimeError by mutableStateOf<String?>(null)
+    /** Start time (elapsed realtime) of each AVF launch request created here. */
+    private val avfLaunchStartedAt = mutableMapOf<String, Long>()
+    /** AVF launch requests the user cancelled after the runtime received them; their results are dismissed. */
+    private val cancelledAvfLaunches = mutableSetOf<String>()
+    private val cancelCleanupRequested = mutableSetOf<String>()
+    /**
+     * Cancelled requests not yet confirmed by a snapshot of the current binding (restored from an
+     * earlier Activity or a lost connection); the first snapshot forgets those it no longer reports.
+     */
+    private val unverifiedCancelledAvfLaunches = mutableSetOf<String>()
+    /** Workspace registry calls take a cross-process lock; run them in order, off the main thread. */
+    private val workspaceCalls: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var feedbackMessage by mutableStateOf<String?>(null)
     private var sessionProfilePickerVisible by mutableStateOf(false)
     private var sessionProfilePickerReturnMode = ToolbarSheetMode.Default
     private var avfLaunchFailure by mutableStateOf<String?>(null)
     private var pendingRename by mutableStateOf<SessionUi?>(null)
     private var pendingTermination by mutableStateOf<SessionUi?>(null)
-    private data class WorkspaceTerminationRequest(val filter: String, val name: String, val sessionIds: List<String>)
+    private data class WorkspaceTerminationRequest(val filter: String, val sessionIds: List<String>)
     private var pendingWorkspaceTermination by mutableStateOf<WorkspaceTerminationRequest?>(null)
     private var terminatingSessionIds by mutableStateOf(emptySet<String>())
     private var rootlessVisible by mutableStateOf(false)
@@ -462,7 +515,8 @@ class MainActivity : TerminalActivity() {
                 taskCompletions = List(pending.length()) { index ->
                     val item = pending.getJSONObject(index)
                     ToolbarTaskCompletion(item.getLong("id"), item.getString("title"),
-                        if (item.isNull("exitCode")) null else item.getInt("exitCode"))
+                        if (item.isNull("exitCode")) null else item.getInt("exitCode"),
+                        item.optString("sessionId").ifEmpty { null })
                 }
             }
         }
@@ -503,8 +557,17 @@ class MainActivity : TerminalActivity() {
         override fun onSessionTerminationFailed(sessionId: String, message: String) = runOnUiThread {
             if (generation == bindingGeneration) {
                 terminatingSessionIds = failSessionTermination(terminatingSessionIds, sessionId)
-                val feedback = getString(R.string.operation_failed, getString(R.string.terminate), message)
-                runtimeMessage = getString(R.string.runtime_error_prompt, feedback)
+                // A cancelled AVF launch whose result could not be closed becomes visible again.
+                runtimeSessionRows.firstOrNull { it.id == sessionId }?.launchRequestId
+                    ?.takeIf { it in cancelledAvfLaunches }?.let { requestId ->
+                        cancelledAvfLaunches -= requestId
+                        cancelCleanupRequested -= requestId
+                        persistAvfCancellations()
+                        renderSessionProjection()
+                    }
+                val feedback = getString(R.string.operation_failed, getString(R.string.terminate),
+                    message.ifBlank { getString(R.string.term_terminate_failed) })
+                runtimeError = feedback
                 feedbackMessage = feedback
             }
         }
@@ -549,14 +612,20 @@ class MainActivity : TerminalActivity() {
             if (operationCode == RuntimeOperations.SESSION_CREATE &&
                 operation.substringAfter(':', "").substringBefore(':') == "AVF") {
                 val requestId = operation.split(':').getOrNull(3)
-                    ?: sessions.lastOrNull { it.runtime == "AVF" && it.pendingLaunch && it.launchError == message }
+                    // Search the unfiltered rows so a cancelled launch's failure is matched and dismissed.
+                    ?: (runtimeSessionRows + avfLaunches.unconfirmed)
+                        .lastOrNull { it.runtime == "AVF" && it.pendingLaunch && it.launchError == message }
                         ?.let { it.launchRequestId ?: it.id }
+                // A launch the user cancelled is dismissed silently.
+                if (requestId != null && requestId in cancelledAvfLaunches) return@runOnUiThread
                 showAvfLaunchFailure(message, requestId)
                 return@runOnUiThread
             }
-            val feedback = getString(R.string.operation_failed,
-                if (operationCode == RuntimeOperations.SESSION_CREATE) getString(R.string.operation_session_create) else operationCode, message)
-            runtimeMessage = getString(R.string.runtime_error_prompt, feedback)
+            // Codes are localized; the service sends other operation names as readable text.
+            val operationName = runtimeOperationLabel(operationCode)?.let { getString(it) } ?: operationCode
+            val feedback = getString(R.string.operation_failed, operationName,
+                message.ifBlank { getString(R.string.base_error_generic) })
+            runtimeError = feedback
             feedbackMessage = feedback
             if ((rootlessInstallInFlight || rootlessVisible) && operation.substringAfter(':', "").substringBefore(':') == rootlessInstallRuntime &&
                 operation.substringAfter(':', "").substringAfter(':', "legacy") == (rootlessLaunchSpec?.storageId ?: "legacy")) {
@@ -612,7 +681,8 @@ class MainActivity : TerminalActivity() {
                         }
                         softwareChangeSubscription.connect(connected)
                         updateRuntimeChoices(runtimeStatus)
-                        runtimeMessage = ""
+                        runtimeConnection = RuntimeConnection.Connected
+                        runtimeError = null
                         submitPendingAvfLaunches()
                         handleLaunchIntent(intent)
                     }.onFailure { handleRuntimeDisconnect() }
@@ -645,7 +715,96 @@ class MainActivity : TerminalActivity() {
         outState.putString("avf-launch-failure", avfLaunchFailure)
         outState.putString("launch-workspace", selectedLaunchWorkspace)
         outState.putString("workspace-startup-queue", encodeWorkspaceStartupLaunches(workspaceStartupQueue))
+        saveTransientState(outState)
         super.onSaveInstanceState(outState)
+    }
+
+    /** Open dialogs, confirmations, install progress and latched modifiers survive recreation and process death. */
+    private fun saveTransientState(outState: Bundle) {
+        pendingRename?.let {
+            outState.putString("pending-rename", it.id)
+            outState.putString("pending-rename-title", it.title)
+            outState.putBoolean("pending-rename-explicit", it.hasExplicitTabTitle)
+        }
+        pendingTermination?.let {
+            outState.putString("pending-termination", it.id)
+            outState.putString("pending-termination-title", it.title)
+        }
+        pendingWorkspaceTermination?.let {
+            outState.putString("pending-workspace-termination", it.filter)
+            outState.putStringArrayList("pending-workspace-termination-ids", ArrayList(it.sessionIds))
+        }
+        outState.putBoolean("session-profile-picker-visible", sessionProfilePickerVisible)
+        outState.putString("session-profile-picker-return-mode", sessionProfilePickerReturnMode.name)
+        outState.putBoolean("rootless-visible", rootlessVisible)
+        outState.putBoolean("rootless-running", rootlessRunning)
+        outState.putBoolean("rootless-can-cancel", rootlessCanCancel)
+        outState.putBoolean("rootless-cancelling", rootlessCancelling)
+        outState.putString("rootless-install-runtime", rootlessInstallRuntime)
+        outState.putString("rootless-status", rootlessStatus)
+        outState.putString("rootless-detail", rootlessDetail)
+        outState.putString("rootless-error", rootlessError)
+        rootlessProgress?.let { outState.putString("rootless-progress", rootlessProgressJson(it).toString()) }
+        outState.putBooleanArray("terminal-modifiers", booleanArrayOf(terminalModifiers.controlPressed,
+            terminalModifiers.altPressed, terminalModifiers.shiftPressed))
+        outState.putString("avf-launch-started", JSONObject().apply {
+            avfLaunchStartedAt.forEach { (id, started) -> put(id, started) }
+        }.toString())
+        outState.putStringArrayList("avf-launch-cancelled", ArrayList(cancelledAvfLaunches))
+    }
+
+    private fun restoreTransientState(saved: Bundle) {
+        pendingRename = saved.getString("pending-rename")?.let { id ->
+            SessionUi(id, "", saved.getString("pending-rename-title").orEmpty(), "UNKNOWN",
+                hasExplicitTabTitle = saved.getBoolean("pending-rename-explicit"))
+        }
+        pendingTermination = saved.getString("pending-termination")?.let { id ->
+            SessionUi(id, "", saved.getString("pending-termination-title").orEmpty(), "UNKNOWN")
+        }
+        pendingWorkspaceTermination = saved.getString("pending-workspace-termination")?.let { filter ->
+            WorkspaceTerminationRequest(filter, saved.getStringArrayList("pending-workspace-termination-ids").orEmpty())
+        }
+        sessionProfilePickerVisible = saved.getBoolean("session-profile-picker-visible")
+        sessionProfilePickerReturnMode = saved.getString("session-profile-picker-return-mode")?.let { name ->
+            ToolbarSheetMode.entries.firstOrNull { it.name == name }
+        } ?: ToolbarSheetMode.Default
+        rootlessVisible = saved.getBoolean("rootless-visible")
+        rootlessRunning = saved.getBoolean("rootless-running", rootlessInstallInFlight)
+        rootlessCanCancel = saved.getBoolean("rootless-can-cancel")
+        rootlessCancelling = saved.getBoolean("rootless-cancelling")
+        saved.getString("rootless-install-runtime")?.let { rootlessInstallRuntime = it }
+        saved.getString("rootless-status")?.let { rootlessStatus = it }
+        saved.getString("rootless-detail")?.let { rootlessDetail = it }
+        rootlessError = saved.getString("rootless-error")
+        rootlessProgress = saved.getString("rootless-progress")?.let { encoded ->
+            runCatching { parseRootlessProgress(JSONObject(encoded)) }.getOrNull()
+        }
+        saved.getBooleanArray("terminal-modifiers")?.takeIf { it.size == 3 }?.let { (control, alt, shift) ->
+            terminalModifiers.controlPressed = control
+            terminalModifiers.altPressed = alt
+            terminalModifiers.shiftPressed = shift
+            syncModifierState()
+        }
+        saved.getString("avf-launch-started")?.let { encoded ->
+            runCatching {
+                val started = JSONObject(encoded)
+                started.keys().forEach { id -> avfLaunchStartedAt[id] = started.getLong(id) }
+            }
+        }
+        cancelledAvfLaunches += saved.getStringArrayList("avf-launch-cancelled").orEmpty()
+    }
+
+    /** Cancelled AVF launches outlive this Activity: the runtime keeps booting the VM after it finishes. */
+    private fun restorePersistedAvfCancellations() {
+        val stored = getSharedPreferences("terminal-ui-state", MODE_PRIVATE)
+            .getStringSet(KEY_CANCELLED_AVF_LAUNCHES, null).orEmpty()
+        unverifiedCancelledAvfLaunches += stored - cancelledAvfLaunches
+        cancelledAvfLaunches += stored
+    }
+
+    private fun persistAvfCancellations() {
+        getSharedPreferences("terminal-ui-state", MODE_PRIVATE).edit()
+            .putStringSet(KEY_CANCELLED_AVF_LAUNCHES, cancelledAvfLaunches.toSet()).apply()
     }
 
     private fun observeTerminalSessions() {
@@ -704,7 +863,7 @@ class MainActivity : TerminalActivity() {
         avfLaunches.restore(savedInstanceState)
         avfLaunchFailure = savedInstanceState?.getString("avf-launch-failure")
         sessions = orderSessionTabs(avfLaunches.unconfirmed, sessionTabOrder)
-        runtimeMessage = getString(R.string.runtime_connecting_prompt)
+        runtimeConnection = RuntimeConnection.Connecting
         rootlessStatus = getString(R.string.rootless_setup_required)
         rootlessDetail = getString(R.string.rootless_setup_initial)
         terminalChromeColors = TerminalChromeColors(Color(TerminalAppearance.backgroundColor(terminalPreferences())))
@@ -716,6 +875,8 @@ class MainActivity : TerminalActivity() {
             onWebLink = ::openTerminalWebLink,
             modifiers = terminalModifiers,
         )
+        savedInstanceState?.let(::restoreTransientState)
+        restorePersistedAvfCancellations()
         compose(systemBarBackground = { if (activeSessionId != null) terminalChromeColors.background else null }) { TerminalScreen() }
         val notificationPreferences = getSharedPreferences("notification-permission", MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -849,6 +1010,8 @@ class MainActivity : TerminalActivity() {
     private fun TerminalScreenContent() {
         val edgeToEdgeTerminal = activeSessionId != null
         val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
+        // Landscape cutouts and side navigation bars must not cover terminal text.
+        val sideInsets = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
         val terminalTopInset = if (edgeToEdgeTerminal) topInsets.getTop(LocalDensity.current) else 0
         val terminalPaddingPixels = with(LocalDensity.current) { terminalPaddingDp.dp.roundToPx() }
         val screenBackgroundColor = if (activeSessionId == null) {
@@ -860,10 +1023,29 @@ class MainActivity : TerminalActivity() {
             sessionWithDisplayTitles(session, applicationTerminalTitles[session.id])
         }
         val snackbarHost = remember { SnackbarHostState() }
+        val pageSnackbar = rememberPageSnackbar(snackbarHost)
         LaunchedEffect(feedbackMessage) {
             feedbackMessage?.let {
-                snackbarHost.showSnackbar(it)
+                pageSnackbar.showError(it)
                 feedbackMessage = null
+            }
+        }
+        // Overlays (snackbars, empty state, status) stay above the toolbar sheet and the keyboard.
+        val toolbarHeight = remember { mutableIntStateOf(0) }
+        val launchPreparing = profileLaunchToCheck != null || profileInstallationToLaunch != null
+        val connectionStatus = when {
+            runtimeConnection == RuntimeConnection.Reconnecting -> stringResource(R.string.term_runtime_reconnecting)
+            runtimeConnection == RuntimeConnection.Connecting -> stringResource(R.string.term_runtime_connecting)
+            launchPreparing -> stringResource(R.string.term_session_preparing)
+            else -> null
+        }
+        // Brief rebinds (e.g. returning to the app) do not flash the indicator.
+        var statusChipVisible by remember { mutableStateOf(false) }
+        LaunchedEffect(connectionStatus != null) {
+            statusChipVisible = false
+            if (connectionStatus != null) {
+                delay(STATUS_CHIP_DELAY_MS)
+                statusChipVisible = true
             }
         }
         // AVF image work runs in WorkManager in this process; the runtime cannot report its transitions.
@@ -889,27 +1071,43 @@ class MainActivity : TerminalActivity() {
         LaunchedEffect(profileLaunchToCheck, profileLaunchCheckRevision) {
             val spec = profileLaunchToCheck ?: return@LaunchedEffect
             val revision = profileLaunchCheckRevision
-            while (runtime == null) {
-                if (activityStarted) bindRuntime()
-                delay(200)
+            fun current() = profileLaunchToCheck == spec && profileLaunchCheckRevision == revision
+            val environmentId = spec.environmentId
+            if (environmentId == null) {
+                profileLaunchToCheck = null
+                feedbackMessage = getString(R.string.term_profile_environment_missing)
+                return@LaunchedEffect
             }
-            val service = checkNotNull(runtime)
-            val status = withContext(Dispatchers.IO) {
-                runCatching { ProfileInstallationStatus.fromJson(service.getEnvironmentSoftwareJson(checkNotNull(spec.environmentId).value)) }
-                    .getOrElse { ProfileInstallationStatus(ProfileInstallationState.UNKNOWN) }
+            val service = awaitRuntime()
+            if (!current()) return@LaunchedEffect
+            if (service == null) {
+                profileLaunchToCheck = null
+                feedbackMessage = getString(R.string.term_launch_timeout)
+                return@LaunchedEffect
             }
-            if (profileLaunchToCheck != spec || profileLaunchCheckRevision != revision) return@LaunchedEffect
+            val result = withContext(Dispatchers.IO) { runCatching { service.getEnvironmentSoftwareJson(environmentId.value) } }
+            if (!current()) return@LaunchedEffect
             profileLaunchToCheck = null
-            profileInstallationStatuses = profileInstallationStatuses + (checkNotNull(spec.environmentId) to status)
-            launchCheckedProfile(spec, status)
+            result.onSuccess { json ->
+                val status = ProfileInstallationStatus.fromJson(json)
+                profileInstallationStatuses = profileInstallationStatuses + (environmentId to status)
+                launchCheckedProfile(spec, status)
+            }.onFailure { failure ->
+                feedbackMessage = when (val kind = classifyProfileStatusFailure(failure)) {
+                    ProfileStatusFailure.Unknown -> userFacingMessage(failure, profileStatusFailureMessage(kind))
+                    else -> getString(profileStatusFailureMessage(kind))
+                }
+            }
         }
         LaunchedEffect(profileInstallationToLaunch) {
             val spec = profileInstallationToLaunch ?: return@LaunchedEffect
-            while (runtime == null) {
-                if (activityStarted) bindRuntime()
-                delay(200)
-            }
+            val service = awaitRuntime()
+            if (profileInstallationToLaunch != spec) return@LaunchedEffect
             profileInstallationToLaunch = null
+            if (service == null) {
+                feedbackMessage = getString(R.string.term_launch_timeout)
+                return@LaunchedEffect
+            }
             if (spec.runtime.wireName in rootlessRuntimeIds) showRootlessProfilePreparation(spec, installationApproved = true)
             else createSession(spec, installationApproved = true)
         }
@@ -919,30 +1117,45 @@ class MainActivity : TerminalActivity() {
                 profileInstallToConfirm != null || profileInstallationToLaunch != null || rootlessInstallInFlight ||
                 avfLaunchFailure != null) return@LaunchedEffect
             val launch = workspaceStartupQueue.first()
-            safeRuntimeCall { service ->
-                val state = WorkspaceRegistry.State.parse(service.workspacesJson)
+            val service = runtime ?: return@LaunchedEffect
+            val generation = bindingGeneration
+            // The registry read takes a cross-process lock; a changed queue cancels this effect first.
+            val state = withContext(workspaceCalls) { runCatching { WorkspaceRegistry.State.parse(service.workspacesJson) } }
+            if (generation != bindingGeneration) return@LaunchedEffect
+            state.onSuccess { latest ->
                 workspaceStartupQueue = workspaceStartupQueue.drop(1)
-                if (state.workspaces.any { it.id == launch.workspaceId }) selectLaunchSpec(launch.spec, launch.workspaceId, workspaceStartup = true)
-            }
+                if (latest.workspaces.any { it.id == launch.workspaceId }) selectLaunchSpec(launch.spec, launch.workspaceId, workspaceStartup = true)
+            }.onFailure { handleRuntimeDisconnect() }
         }
+        CompositionLocalProvider(LocalPageSnackbar provides pageSnackbar) {
         Scaffold(
             containerColor = screenBackgroundColor,
-            snackbarHost = { SnackbarHost(snackbarHost) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { scaffoldPadding -> Box(Modifier.fillMaxSize().padding(scaffoldPadding).imePadding()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val toolbarMaxHeight = (maxHeight * 0.6f).coerceAtMost(480.dp)
+                // The toolbar compacts its Default anchor when this leaves the terminal too little room.
+                val toolbarAvailableHeight = maxHeight
+                // The sheet's navigation-bar padding (under imePadding) and the terminal's top inset
+                // also come out of the terminal's share.
+                val toolbarTerminalInsets = with(LocalDensity.current) {
+                    (WindowInsets.navigationBars.exclude(WindowInsets.ime).getBottom(this) + terminalTopInset).toDp()
+                }
                 TerminalToolbarLayout(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         AvfImageInstallationUi(avfImageInstallations)
                         if (activeSessionId == null) {
-                            Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets)) {
-                                TerminalEmptyState(runtimeMessage)
-                            }
+                            // The empty state is drawn above the toolbar sheet; see below.
+                            Spacer(Modifier.weight(1f).fillMaxWidth())
                         } else if (sessions.firstOrNull { it.id == activeSessionId }?.pendingLaunch == true) {
                             val loadingSession = sessions.first { it.id == activeSessionId }
                             AvfSessionLaunchPane(loadingSession,
-                                Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets))
+                                startedAtElapsedMs = loadingSession.launchRequestId?.let(avfLaunchStartedAt::get),
+                                onCancel = { terminate(loadingSession.id) },
+                                onRetry = { retryAvfLaunch(loadingSession) },
+                                onClose = { terminate(loadingSession.id) },
+                                modifier = Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets)
+                                    .windowInsetsPadding(sideInsets))
                         } else {
                             val paneComposition = rememberCompositionContext()
                             val paneHaptics = rememberUpdatedState(LocalTerminalHaptics.current)
@@ -972,11 +1185,12 @@ class MainActivity : TerminalActivity() {
                                     layout.release()
                                     if (terminalPaneLayout === layout) terminalPaneLayout = null
                                 },
-                                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                                modifier = Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(sideInsets).clipToBounds(),
                             )
                         }
                     }
                     val toolbarSessionId = activeSessionId
+                    ToolbarHeightReporter(onHeight = { toolbarHeight.intValue = it }) {
                     TerminalToolbar(
                         config = toolbarConfig.visibleConfig(sessionsOnly = visibleSessions.isEmpty()),
                         mode = toolbarSheetMode,
@@ -985,11 +1199,25 @@ class MainActivity : TerminalActivity() {
                             if (it == ToolbarSheetMode.Hidden) sessionProfilePickerVisible = false
                         },
                         maxHeight = toolbarMaxHeight,
+                        availableHeight = toolbarAvailableHeight,
+                        terminalInsetsHeight = toolbarTerminalInsets,
                         colors = if (activeSessionId == null) TerminalChromeColors(screenBackgroundColor) else terminalChromeColors,
                         cornerColors = terminalSheetBackdrop.colors(screenBackgroundColor),
                         pageNavigationEnabled = visibleSessions.isNotEmpty() && !sessionProfilePickerVisible,
                         taskCompletion = taskCompletions.firstOrNull().takeIf { taskCompletionVisible },
                         onTaskCompletionShown = { id -> safeRuntimeCall { it.acknowledgeSessionTaskCompletion(id) } },
+                        onTaskCompletionClick = { completion ->
+                            safeRuntimeCall { it.acknowledgeSessionTaskCompletion(completion.id) }
+                            completion.sessionId?.let { id ->
+                                if (sessions.any { it.id == id }) {
+                                    // Workspace mutations finish asynchronously; attach once the group is selected.
+                                    if (!workspaceState.includes(id)) workspaceMutation(onSuccess = { attach(id) }) {
+                                        it.selectWorkspace(workspaceState.memberships[id] ?: WorkspaceRegistry.UNASSIGNED)
+                                    } else attach(id)
+                                } else feedbackMessage = getString(R.string.session_task_session_missing)
+                            }
+                        },
+                        onBackDismiss = if (sessionProfilePickerVisible) ({ sessionProfilePickerVisible = false }) else null,
                     ) { tool, interactive ->
                         // Session navigation keeps its scroll position across tab switches.
                         androidx.compose.runtime.key(if (tool == SESSIONS_TOOL) SESSIONS_TOOL else toolbarSessionId, tool) {
@@ -1064,7 +1292,20 @@ class MainActivity : TerminalActivity() {
                             }
                         }
                     }
+                    }
                 }
+            }
+            if (activeSessionId == null) {
+                TerminalEmptyState(connectionStatus, runtimeError, onNewSession = ::showSessionProfilePicker,
+                    modifier = Modifier.fillMaxSize().aboveBottomInset { toolbarHeight.intValue }
+                        .windowInsetsPadding(topInsets).windowInsetsPadding(sideInsets))
+            }
+            Box(Modifier.fillMaxSize().aboveBottomInset { toolbarHeight.intValue }.windowInsetsPadding(sideInsets)) {
+                if (activeSessionId != null && statusChipVisible && connectionStatus != null) {
+                    TerminalStatusChip(connectionStatus, Modifier.align(Alignment.TopCenter)
+                        .windowInsetsPadding(topInsets).padding(top = 8.dp))
+                }
+                SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter))
             }
             if (edgeToEdgeTerminal) {
                 Spacer(
@@ -1077,6 +1318,7 @@ class MainActivity : TerminalActivity() {
                 )
             }
         } }
+        }
 
         profileInstallToConfirm?.let { spec ->
             ProfileInstallationDialog(spec, ::approveProfileInstallation, onDismiss = { profileInstallToConfirm = null })
@@ -1092,47 +1334,47 @@ class MainActivity : TerminalActivity() {
         avfLaunchFailure?.let { message ->
             AlertDialog(
                 onDismissRequest = { avfLaunchFailure = null },
-                title = { Text(getString(R.string.avf_session_start_failed)) },
-                text = { Text(message) },
+                title = { Text(stringResource(R.string.avf_session_start_failed)) },
+                text = {
+                    // The runtime's detail is secondary; the localized summary leads.
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.term_avf_launch_failed_message))
+                        if (message.isNotBlank()) SelectionContainer {
+                            Text(message, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
                 confirmButton = {
-                    TextButton(onClick = { avfLaunchFailure = null }) {
-                        Text(getString(R.string.close))
+                    TextButton(onClick = { avfLaunchFailure = null }, shapes = ButtonDefaults.shapes()) {
+                        Text(stringResource(R.string.close))
                     }
                 },
             )
         }
         pendingTermination?.let { session ->
             val title = session.title.ifBlank { stringResource(R.string.shell_default_title) }
-            AlertDialog(
-                onDismissRequest = { pendingTermination = null },
-                title = { Text(stringResource(R.string.terminate_session_title)) },
-                text = { Text(stringResource(R.string.terminate_session_message, title)) },
-                confirmButton = {
-                    Button(onClick = { pendingTermination = null; terminate(session.id) }, shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.terminate))
-                    }
-                },
-                dismissButton = { TextButton(onClick = { pendingTermination = null }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } },
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.terminate_session_title),
+                message = stringResource(R.string.terminate_session_message, title),
+                confirmLabel = stringResource(R.string.terminate),
+                onConfirm = { pendingTermination = null; terminate(session.id) },
+                onDismiss = { pendingTermination = null },
             )
         }
         pendingWorkspaceTermination?.let { request ->
-            AlertDialog(
-                onDismissRequest = { pendingWorkspaceTermination = null },
-                title = { Text(stringResource(R.string.workspace_close_sessions_title)) },
-                text = { Text(stringResource(R.string.workspace_close_sessions_message, request.name)) },
-                confirmButton = {
-                    Button(onClick = {
-                        pendingWorkspaceTermination = null
-                        terminateWorkspaceSessions(request)
-                    }, shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.workspace_close_sessions))
-                    }
+            // Same filter naming as the workspace selector, resolved when the dialog is shown.
+            val name = workspaceFilterName(workspaceState.copy(selected = request.filter))
+            val count = request.sessionIds.size
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.workspace_close_sessions_title),
+                message = pluralStringResource(R.plurals.term_close_all_message, count, name, count),
+                confirmLabel = stringResource(R.string.workspace_close_sessions),
+                onConfirm = {
+                    pendingWorkspaceTermination = null
+                    terminateWorkspaceSessions(request)
                 },
-                dismissButton = {
-                    TextButton(onClick = { pendingWorkspaceTermination = null }, shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                },
+                onDismiss = { pendingWorkspaceTermination = null },
             )
         }
         pendingRename?.let { session ->
@@ -1207,11 +1449,22 @@ class MainActivity : TerminalActivity() {
 
     /** Both operation callbacks and owner snapshots report a failure through the same dialog. */
     private fun showAvfLaunchFailure(message: String, requestId: String?) {
-        if (requestId == null || avfLaunches.presentedFailures.add(requestId)) avfLaunchFailure = message
+        if (requestId == null) {
+            avfLaunchFailure = message
+            return
+        }
+        if (!avfLaunches.presentedFailures.add(requestId)) return
+        // The active tab's launch pane already shows the failure with Retry and Close.
+        val active = sessions.firstOrNull { it.id == activeSessionId }
+        if (active != null && (active.launchRequestId == requestId || active.id == requestId)) return
+        avfLaunchFailure = message
     }
 
     private fun renderSessionProjection() {
-        val combined = runtimeSessionRows + avfLaunches.unconfirmed
+        dismissCancelledAvfLaunches()
+        val runtimeRows = if (cancelledAvfLaunches.isEmpty()) runtimeSessionRows
+            else runtimeSessionRows.filter { it.launchRequestId !in cancelledAvfLaunches }
+        val combined = runtimeRows + avfLaunches.unconfirmed
         val replacements = avfLaunchTabReplacements(combined)
         avfLaunches.focusHandoffs += sessions.filter { it.pendingLaunch }.mapNotNull { replacements[it.id] }
         sessionTabOrder = sessionTabOrder.map { replacements[it] ?: it }
@@ -1222,22 +1475,19 @@ class MainActivity : TerminalActivity() {
         val tabUpdate = reconcileSessionTabs(sessions, activeSessionId, terminatingSessionIds, updated)
         val removedSessionIds = tabUpdate.removedSessionIds
         sessions = updated
+        selectVisibleWorkspaceSession(tabUpdate.activeSessionId)
+        // After the active tab is settled, so its own failure stays in its launch pane.
         updated.filter { it.runtime == "AVF" && it.pendingLaunch }.forEach { launch ->
             launch.launchError?.let { showAvfLaunchFailure(it, launch.launchRequestId ?: launch.id) }
         }
-        selectVisibleWorkspaceSession(tabUpdate.activeSessionId)
         notificationSessionId?.let { requested ->
             if (updated.any { it.id == requested }) {
-                if (!workspaceState.includes(requested) && runtime != null) {
-                    safeRuntimeCall { service ->
-                        service.selectWorkspace(workspaceState.memberships[requested]
-                            ?: WorkspaceRegistry.UNASSIGNED)
-                        refreshWorkspaces()
-                        selectVisibleWorkspaceSession()
-                    }
-                }
-                attach(requested)
                 notificationSessionId = null
+                if (!workspaceState.includes(requested) && runtime != null) {
+                    // The session becomes visible once the runtime switched to its group.
+                    val target = workspaceState.memberships[requested] ?: WorkspaceRegistry.UNASSIGNED
+                    workspaceMutation(onSuccess = { attach(requested) }) { it.selectWorkspace(target) }
+                } else attach(requested)
             } else if (lastSessionRevision > 0) {
                 notificationSessionId = null
                 feedbackMessage = getString(R.string.session_task_session_missing)
@@ -1245,6 +1495,7 @@ class MainActivity : TerminalActivity() {
         }
         terminatingSessionIds = tabUpdate.pendingTerminationIds
         pendingRename = pendingRename?.let { pending -> updated.firstOrNull { it.id == pending.id } }
+        pendingTermination = pendingTermination?.let { pending -> updated.firstOrNull { it.id == pending.id } }
         workspaceMoveSession = workspaceMoveSession?.let { pending -> updated.firstOrNull { it.id == pending.id } }
 
         if (rootlessInstallInFlight) {
@@ -1267,7 +1518,66 @@ class MainActivity : TerminalActivity() {
             terminalStore.remove(id)
             applicationTerminalTitles = applicationTerminalTitles - id
         }
+        // An earlier failure is stale once a session is shown again.
+        if (activeSessionId != null) runtimeError = null
         refreshRuntimeChoices()
+    }
+
+    /**
+     * Closes what the runtime reports for cancelled AVF launches: a created session is ended and a
+     * failed request is dismissed. A request is forgotten once its cleanup ran and it is gone.
+     */
+    private fun dismissCancelledAvfLaunches() {
+        if (cancelledAvfLaunches.isEmpty()) return
+        val before = cancelledAvfLaunches.size
+        val reported = runtimeSessionRows.filter { it.launchRequestId in cancelledAvfLaunches }
+        val snapshotKnown = runtime != null && lastSessionRevision >= 0
+        cancelledAvfLaunches.removeAll { id ->
+            (id in cancelCleanupRequested || (snapshotKnown && id in unverifiedCancelledAvfLaunches)) &&
+                reported.none { it.launchRequestId == id }
+        }
+        if (snapshotKnown) unverifiedCancelledAvfLaunches.clear()
+        cancelCleanupRequested.retainAll(cancelledAvfLaunches)
+        if (cancelledAvfLaunches.size != before) persistAvfCancellations()
+        val service = runtime ?: return
+        val generation = bindingGeneration
+        reported.filter { !it.pendingLaunch || it.launchError != null }.forEach { row ->
+            val requestId = row.launchRequestId ?: return@forEach
+            if (!cancelCleanupRequested.add(requestId)) return@forEach
+            RuntimeCalls.execute {
+                runCatching { service.terminateSession(row.id) }.onFailure { failure ->
+                    // Retry with the next snapshot instead of leaving the hidden VM running.
+                    runOnUiThread { if (generation == bindingGeneration) cancelCleanupRequested -= requestId }
+                    throw failure
+                }
+            }
+        }
+    }
+
+    /** Cancels a preparing AVF launch; a request the runtime already received is dismissed when it reports. */
+    private fun cancelAvfLaunch(session: SessionUi) {
+        val requestId = session.launchRequestId ?: return
+        val sent = requestId in avfLaunches.submitted || avfLaunches.unconfirmed.none { it.launchRequestId == requestId }
+        avfLaunches.unconfirmed = avfLaunches.unconfirmed.filterNot { it.launchRequestId == requestId }
+        avfLaunches.submitted -= requestId
+        avfLaunches.installationApproved -= requestId
+        if (sent) {
+            cancelledAvfLaunches += requestId
+            persistAvfCancellations()
+        } else avfLaunches.workspaces.remove(requestId)
+        avfLaunchStartedAt.remove(requestId)
+        renderSessionProjection()
+        feedbackMessage = getString(R.string.term_avf_launch_cancelled)
+    }
+
+    /** Closes a failed AVF launch tab and starts the same launch again through the normal checks. */
+    private fun retryAvfLaunch(session: SessionUi) {
+        val spec = session.launchSpec ?: return
+        val requestId = session.launchRequestId
+        val workspace = if (requestId != null && avfLaunches.workspaces.containsKey(requestId)) avfLaunches.workspaces[requestId]
+            else workspaceState.selected.takeUnless { it in setOf(WorkspaceRegistry.ALL, WorkspaceRegistry.UNASSIGNED) }
+        terminate(session.id)
+        selectLaunchSpec(spec, workspace)
     }
 
     private fun attach(id: String) {
@@ -1536,71 +1846,97 @@ class MainActivity : TerminalActivity() {
     }
 
     private fun requestWorkspaceSessionTermination() {
-        val targets = sessions.filter(::workspaceIncludes).filter {
-            it.id !in terminatingSessionIds && (!it.pendingLaunch || it.launchError != null)
-        }
+        val targets = sessions.filter(::workspaceIncludes).filter { it.id !in terminatingSessionIds }
         if (targets.isEmpty()) return
-        val filter = workspaceState.selected
-        val name = when (filter) {
-            "all" -> getString(R.string.workspace_all)
-            "unassigned" -> getString(R.string.workspace_unassigned)
-            else -> workspaceState.workspaces.firstOrNull { it.id == filter }?.name.orEmpty()
-        }
-        val request = WorkspaceTerminationRequest(filter, name, targets.map { it.id })
-        if (targets.all { it.pendingLaunch } || terminalPreferences().getBoolean(KEY_SKIP_SESSION_CLOSE_CONFIRMATION, false)) {
-            terminateWorkspaceSessions(request)
-        } else {
-            pendingWorkspaceTermination = request
-        }
+        val request = WorkspaceTerminationRequest(workspaceState.selected, targets.map { it.id })
+        // Ending several sessions always asks first; only closing launch tabs skips the question.
+        if (targets.all { it.pendingLaunch }) terminateWorkspaceSessions(request)
+        else pendingWorkspaceTermination = request
     }
 
     private fun terminateWorkspaceSessions(request: WorkspaceTerminationRequest) {
-        safeRuntimeCall { service ->
-            // Keep the clicked IDs, and exclude sessions moved out of the group while confirming.
-            val state = WorkspaceRegistry.State.parse(service.workspacesJson)
-                .copy(selected = request.filter)
+        // Keep the clicked IDs, and exclude sessions moved out of the group while confirming.
+        fun terminateMembers(latest: WorkspaceRegistry.State) {
+            val state = latest.copy(selected = request.filter)
             request.sessionIds.forEach { id ->
                 sessions.firstOrNull { it.id == id }?.let { session ->
                     if (workspaceIncludes(session, state)) terminate(id)
                 }
             }
         }
+        runtimeRetry.reset()
+        val service = runtime
+        if (service == null) {
+            // Launch tabs close locally; runtime sessions report that the runtime is reconnecting.
+            terminateMembers(workspaceState)
+            return
+        }
+        val generation = bindingGeneration
+        lifecycleScope.launch {
+            val result = withContext(workspaceCalls) { runCatching { WorkspaceRegistry.State.parse(service.workspacesJson) } }
+            if (generation != bindingGeneration) return@launch
+            result.onSuccess(::terminateMembers).onFailure {
+                feedbackMessage = userFacingMessage(it, R.string.term_terminate_failed)
+                handleRuntimeDisconnect()
+            }
+        }
     }
 
     private fun terminate(id: String) {
-        if (id in terminatingSessionIds || sessions.none { it.id == id }) return
-        val pending = sessions.firstOrNull { it.id == id && it.pendingLaunch }
-        if (pending != null && pending.launchError == null) return
+        if (id in terminatingSessionIds) return
+        val session = sessions.firstOrNull { it.id == id } ?: return
+        if (session.pendingLaunch && session.launchError == null) {
+            cancelAvfLaunch(session)
+            return
+        }
         if (avfLaunches.unconfirmed.any { it.id == id }) {
-            avfLaunches.unconfirmed.first { it.id == id }.launchRequestId?.let(avfLaunches.submitted::remove)
+            avfLaunches.unconfirmed.first { it.id == id }.launchRequestId?.let {
+                avfLaunches.submitted.remove(it)
+                avfLaunchStartedAt.remove(it)
+            }
             avfLaunches.unconfirmed = avfLaunches.unconfirmed.filterNot { it.id == id }
             renderSessionProjection()
             return
         }
-        val service = runtime
-        if (service == null) {
-            feedbackMessage = getString(R.string.runtime_connecting_prompt)
-            bindRuntime()
-            return
-        }
+        val service = runtime ?: return reportRuntimeUnavailable()
         terminatingSessionIds = requestSessionTermination(sessions, terminatingSessionIds, id)
         runCatching { service.terminateSession(id) }
             .onFailure {
                 terminatingSessionIds = failSessionTermination(terminatingSessionIds, id)
+                feedbackMessage = userFacingMessage(it, R.string.term_terminate_failed)
                 handleRuntimeDisconnect()
             }
     }
 
+    /** An empty [title] clears the explicit name and restores the automatic title. */
     private fun renameSession(id: String, title: String) {
-        val validated = validatedSessionTitle(title) ?: return
-        val service = runtime
-        if (service == null) {
-            feedbackMessage = getString(R.string.runtime_connecting_prompt)
-            bindRuntime()
-            return
-        }
+        val validated = if (title.isBlank()) "" else validatedSessionTitle(title) ?: return
+        val service = runtime ?: return reportRuntimeUnavailable()
         runCatching { service.renameSession(id, validated) }
-            .onFailure { handleRuntimeDisconnect() }
+            .onFailure {
+                feedbackMessage = userFacingMessage(it, R.string.term_rename_failed)
+                handleRuntimeDisconnect()
+            }
+    }
+
+    /** Feedback for a user action that needs the runtime while it is (re)connecting. */
+    private fun reportRuntimeUnavailable() {
+        feedbackMessage = getString(R.string.term_runtime_connecting)
+        if (activityStarted) bindRuntime()
+    }
+
+    /** Waits for the runtime binding; null once it stayed unavailable for [RUNTIME_WAIT_MS] while started. */
+    private suspend fun awaitRuntime(): IRuntimeService? {
+        var waited = 0L
+        while (true) {
+            runtime?.let { return it }
+            if (activityStarted) {
+                bindRuntime()
+                waited += RUNTIME_POLL_MS
+            }
+            if (waited >= RUNTIME_WAIT_MS) return null
+            delay(RUNTIME_POLL_MS)
+        }
     }
 
     /**
@@ -1614,7 +1950,7 @@ class MainActivity : TerminalActivity() {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching { sessionProfiles.all() to sessionProfiles.environments().associateBy { it.id } }
             }.getOrElse { error ->
-                feedbackMessage = error.message
+                feedbackMessage = userFacingMessage(error, R.string.term_profiles_load_failed)
                 then(profiles)
                 return@launch
             }
@@ -1627,8 +1963,7 @@ class MainActivity : TerminalActivity() {
     private fun refreshRuntimeChoicesForNewSession(): Boolean {
         refreshProfiles()
         if (runtime == null) {
-            feedbackMessage = getString(R.string.runtime_connecting_prompt)
-            bindRuntime()
+            reportRuntimeUnavailable()
             return false
         }
         refreshRuntimeChoices()
@@ -1661,7 +1996,7 @@ class MainActivity : TerminalActivity() {
 
     private fun cancelRootlessInstall() {
         if (rootlessCancelling) return
-        safeRuntimeCall { service ->
+        safeRuntimeCall(R.string.term_install_cancel_failed) { service ->
             rootlessCancelling = service.cancelRootlessInstallation(rootlessInstallRuntime,
                 rootlessLaunchSpec?.storageId ?: "legacy")
         }
@@ -1675,6 +2010,7 @@ class MainActivity : TerminalActivity() {
         if (spec.runtime == SessionRuntime.AVF) {
             avfLaunchFailure = null
             val requestId = UUID.randomUUID().toString()
+            avfLaunchStartedAt[requestId] = SystemClock.elapsedRealtime()
             avfLaunches.workspaces[requestId] = selectedLaunchWorkspace
             if (installationApproved) avfLaunches.installationApproved += requestId
             val launch = avfLaunchTab(requestId, spec)
@@ -1683,7 +2019,7 @@ class MainActivity : TerminalActivity() {
             renderSessionProjection()
             submitPendingAvfLaunches()
         } else {
-            safeRuntimeCall { service ->
+            safeRuntimeCall(R.string.term_session_create_failed) { service ->
                 service.createSessionInWorkspace(spec.toJson().toString(), UUID.randomUUID().toString(), selectedLaunchWorkspace, installationApproved, 24, 80)
             }
         }
@@ -1738,40 +2074,51 @@ class MainActivity : TerminalActivity() {
     private fun handleLaunchIntent(intent: Intent) {
         intent.getStringExtra("workspace-launch")?.let { encoded ->
             val filter = intent.getStringExtra("workspace-id") ?: WorkspaceRegistry.UNASSIGNED
-            safeRuntimeCall { service ->
-                intent.removeExtra("workspace-launch")
-                rememberWorkspaceLayout()
-                val error = service.selectWorkspace(filter)
-                if (error.isNotEmpty()) feedbackMessage = error else {
-                    refreshWorkspaces()
-                    selectVisibleWorkspaceSession()
-                    runCatching { selectLaunchSpec(SessionLaunchSpec.fromJson(encoded)) }
-                        .onFailure { feedbackMessage = it.message }
-                }
+            if (runtime == null) {
+                // Keep the extra; the launch runs once the runtime is connected.
+                safeRuntimeCall { }
+                return@let
             }
+            intent.removeExtra("workspace-launch")
+            rememberWorkspaceLayout()
+            // The registry call runs in order with other workspace mutations, off the main thread.
+            workspaceMutation(onSuccess = {
+                runCatching { selectLaunchSpec(SessionLaunchSpec.fromJson(encoded)) }
+                    .onFailure { feedbackMessage = userFacingMessage(it, R.string.term_workspace_launch_failed) }
+            }) { it.selectWorkspace(filter) }
         }
         intent.getStringExtra(SessionNotificationSettings.EXTRA_SESSION_ID)?.let { id ->
             notificationSessionId = id
             if (sessions.any { it.id == id }) {
-                if (!workspaceState.includes(id)) workspaceMutation {
-                    it.selectWorkspace(workspaceState.memberships[id] ?: WorkspaceRegistry.UNASSIGNED)
-                }
                 notificationSessionId = null
-                attach(id)
+                if (!workspaceState.includes(id)) {
+                    // The session becomes visible once the runtime switched to its group.
+                    workspaceMutation(onSuccess = { attach(id) }) {
+                        it.selectWorkspace(workspaceState.memberships[id] ?: WorkspaceRegistry.UNASSIGNED)
+                    }
+                } else attach(id)
             }
             // Never create a replacement if the PTY owner has already lost this session.
             intent.removeExtra(SessionNotificationSettings.EXTRA_SESSION_ID)
         }
     }
 
-    private fun safeRuntimeCall(action: (IRuntimeService) -> Unit) {
+    /**
+     * Runs [action] on the bound runtime. A user action passes [failure] (its operation's failure
+     * text) so an unavailable runtime and a failed call are reported; background calls stay quiet.
+     */
+    private fun safeRuntimeCall(@StringRes failure: Int? = null, action: (IRuntimeService) -> Unit) {
         runtimeRetry.reset()
         val service = runtime
         if (service == null) {
+            if (failure != null) feedbackMessage = getString(R.string.term_runtime_connecting)
             if (activityStarted) bindRuntime()
             return
         }
-        runCatching { action(service) }.onFailure { handleRuntimeDisconnect() }
+        runCatching { action(service) }.onFailure {
+            if (failure != null) feedbackMessage = userFacingMessage(it, failure)
+            handleRuntimeDisconnect()
+        }
     }
 
     private fun handleRuntimeDisconnect() {
@@ -1779,6 +2126,9 @@ class MainActivity : TerminalActivity() {
         val disconnected = runtime
         // Project the failed launches without a runtime: no binder call may reach the dead service.
         runtime = null
+        // Cleanup of cancelled AVF launches is retried, and confirmed, against the next connection.
+        cancelCleanupRequested.clear()
+        unverifiedCancelledAvfLaunches += cancelledAvfLaunches
         if (avfLaunches.unconfirmed.isNotEmpty()) {
             avfLaunches.unconfirmed = avfLaunches.unconfirmed.map {
                 if (it.launchRequestId in avfLaunches.submitted)
@@ -1801,7 +2151,7 @@ class MainActivity : TerminalActivity() {
         workspaceStartupConnected = false
         workspaceSessionStateKnown = false
         listener = null
-        runtimeMessage = getString(R.string.runtime_reconnecting_prompt)
+        runtimeConnection = RuntimeConnection.Reconnecting
         if (activityStarted) mainHandler.postDelayed(reconnectRuntime, runtimeRetry.nextDelayMs())
     }
 
@@ -1814,6 +2164,7 @@ class MainActivity : TerminalActivity() {
     private fun bindRuntime() {
         if (bindingRequested) return
         val generation = ++bindingGeneration
+        if (runtimeConnection == RuntimeConnection.Connected) runtimeConnection = RuntimeConnection.Connecting
         listener = createRuntimeListener(generation)
         lastSessionRevision = -1L
         workspaceSessionStateKnown = false
@@ -1830,6 +2181,10 @@ class MainActivity : TerminalActivity() {
 
 }
 
+private const val STATUS_CHIP_DELAY_MS = 500L
+private const val RUNTIME_POLL_MS = 200L
+private const val RUNTIME_WAIT_MS = 20_000L
+
 internal fun sessionShell(runtimeType: String): String = when (runtimeType) {
     "ROOTLESS", "ROOTLESS_UBUNTU", "ROOTLESS_ARCH", "AVF" -> "/bin/bash"
     else -> "/system/bin/sh"
@@ -1842,3 +2197,5 @@ internal fun sessionInitialDirectory(runtimeType: String): String = when (runtim
     "AVF" -> SessionProfile.AVF_HOME_DIRECTORY
     else -> "/"
 }
+
+private const val KEY_CANCELLED_AVF_LAUNCHES = "avf-launch-cancelled"

@@ -42,6 +42,19 @@ internal fun parseRootlessProgress(entry: JSONObject?): RootlessProgressUi? {
         started, updated, positiveLong("finishedAtElapsedMs"))
 }
 
+/** Inverse of [parseRootlessProgress], for saved instance state: `{"progress": {...}}`. */
+internal fun rootlessProgressJson(progress: RootlessProgressUi): JSONObject = JSONObject().put("progress", JSONObject().apply {
+    put("phase", progress.phase)
+    put("label", progress.label)
+    put("detail", progress.detail)
+    progress.fraction?.let { put("fraction", it.toDouble()) }
+    progress.completedBytes?.let { put("completedBytes", it) }
+    progress.totalBytes?.let { put("totalBytes", it) }
+    put("startedAtElapsedMs", progress.startedAtElapsedMs)
+    put("updatedAtElapsedMs", progress.updatedAtElapsedMs)
+    progress.finishedAtElapsedMs?.let { put("finishedAtElapsedMs", it) }
+})
+
 /** Progress applies to the named phase only; no guessed overall percentage or completion time. */
 @Composable
 internal fun RootlessProgressIndicator(progress: RootlessProgressUi, running: Boolean, modifier: Modifier = Modifier) {

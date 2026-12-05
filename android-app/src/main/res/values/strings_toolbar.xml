@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="toolbar_attention_open">Open session</string>
+    <string name="toolbar_session_terminating">Ending</string>
+    <string name="toolbar_history_loading">Loading history…</string>
+    <string name="toolbar_history_no_terminal">History is available once the session starts.</string>
+    <string name="toolbar_history_full_screen">History is unavailable while a full-screen app is running.</string>
+    <string name="toolbar_history_failed">Failed</string>
+    <plurals name="toolbar_history_output_truncated">
+        <item quantity="one">Showing the last %d line.</item>
+        <item quantity="other">Showing the last %d lines.</item>
+    </plurals>
+    <string name="toolbar_workspace_name_empty">Enter a name.</string>
+    <plurals name="toolbar_workspace_name_too_long">
+        <item quantity="one">Use at most %d character.</item>
+        <item quantity="other">Use at most %d characters.</item>
+    </plurals>
+    <string name="toolbar_workspace_name_control">Line breaks and control characters aren\'t allowed.</string>
+</resources>

@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.*
@@ -40,8 +41,7 @@ internal fun DiagnosticsMenuScreen(onBack: () -> Unit, onOpen: (String) -> Unit)
             item { Guidance(R.string.settings_diagnostics_description) }
             diagnosticMenuCategories.forEach { (category, entries) -> item(key = category) {
                 Column(Modifier.fillMaxWidth()) {
-                    Text(stringResource(category), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    SettingsSectionTitle(category)
                     SettingsGroup {
                         entries.forEach { (destination, title) ->
                             ListItem(onClick = { onOpen(destination) },
@@ -60,8 +60,9 @@ internal fun DiagnosticsMenuScreen(onBack: () -> Unit, onOpen: (String) -> Unit)
 private fun Guidance(text: Int) = Text(stringResource(text), Modifier.padding(horizontal = 4.dp),
     style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+/** The refresh action shared by diagnostic pages (runtime checks, crash reports, memory). */
 @Composable
-private fun RefreshRow(loading: Boolean, onRefresh: () -> Unit) {
+internal fun DiagnosticsRefreshRow(loading: Boolean, onRefresh: () -> Unit) {
     SettingsGroup {
         ListItem(onClick = onRefresh, enabled = !loading, leadingContent = {
             if (loading) LoadingIndicator(Modifier.size(24.dp))
@@ -80,20 +81,18 @@ private fun DiagnosticPage(title: Int, description: Int, loading: Boolean, onBac
         LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { Guidance(description) }
-            item { RefreshRow(loading, onRefresh) }
+            item { DiagnosticsRefreshRow(loading, onRefresh) }
             onLogs?.let { open -> item { SettingsGroup {
                 SettingsNavigationRow(stringResource(R.string.avf_logs_title), stringResource(R.string.avf_logs_summary), onClick = open)
             } } }
             sections.forEach { section -> item {
                 Column {
-                    Text(stringResource(section.title), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    SettingsSectionTitle(section.title)
                     SettingsGroup { section.rows.forEach { row ->
-                        ListItem(supportingContent = row.detail?.let { { SelectionContainer { Text(it) } } },
-                                trailingContent = { SelectionContainer { Text(row.value, Modifier.widthIn(max = 180.dp),
-                                    style = MaterialTheme.typography.labelLarge) } },
-                                verticalAlignment = Alignment.CenterVertically, colors = terminalSettingsListItemColors(),
-                                modifier = Modifier.fillMaxWidth().settingsItemSurface()) { Text(row.titleText ?: stringResource(row.title)) }
+                        // Long values (paths, digests) move under the title instead of squeezing it.
+                        SelectionContainer {
+                            SettingsValueListItem(row.titleText ?: stringResource(row.title), row.detail, row.value)
+                        }
                     } }
                     section.note?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -202,7 +201,7 @@ internal fun CrashReportsScreen(reports: List<CrashReport>, loading: Boolean, er
         LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { Guidance(R.string.crash_reports_summary) }
-            item { RefreshRow(loading, onRefresh) }
+            item { DiagnosticsRefreshRow(loading, onRefresh) }
             item {
                 SettingsGroup {
                     when {
@@ -222,7 +221,7 @@ internal fun CrashReportsScreen(reports: List<CrashReport>, loading: Boolean, er
                     }
                 }
             }
-            item { Text(stringResource(R.string.crash_reports_retention, CrashReportStore.MAX_REPORTS),
+            item { Text(pluralStringResource(R.plurals.crash_reports_retention, CrashReportStore.MAX_REPORTS, CrashReportStore.MAX_REPORTS),
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }

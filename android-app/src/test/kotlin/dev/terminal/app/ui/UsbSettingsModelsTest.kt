@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UsbSettingsModelsTest {
+    @Test fun searchSectionsScrollToTheirKeyInEitherOrder() {
+        assertNull(UsbSectionKeys.forSearchSection(0))
+        assertNull(UsbSectionKeys.forSearchSection(6))
+        (1..5).forEach { section ->
+            val key = UsbSectionKeys.forSearchSection(section)!!
+            assertTrue(key in UsbSectionKeys.loadedOrder(requestsPending = true))
+            assertTrue(key in UsbSectionKeys.loadedOrder(requestsPending = false))
+        }
+        assertEquals(1, UsbSectionKeys.loadedOrder(true).indexOf(UsbSectionKeys.REQUESTS))
+        assertEquals(2, UsbSectionKeys.loadedOrder(false).indexOf(UsbSectionKeys.REQUESTS))
+        assertEquals(1, UsbSectionKeys.loadedOrder(false).indexOf(UsbSectionKeys.DEVICES))
+    }
+
     @Test fun absentAndUnknownFieldsDoNotBecomeDisplayData() {
         val empty = UsbSettingsSnapshot.parse(JSONObject())
         assertFalse(empty.supported)
@@ -48,5 +61,23 @@ class UsbSettingsModelsTest {
         assertEquals("/file", data.grants.single().scope)
         assertEquals(UsbStorageUi("root","Drive",true,false), data.storage.single())
         assertEquals(0, data.diagnostics.first().second)
+    }
+
+    @Test fun openConfirmationRoundTripsThroughItsSavedForm() {
+        UsbSettingsAction.entries.forEach { action ->
+            val command = UsbSettingsCommand(action, "id:with spaces/and·symbols")
+            assertEquals(command, decodeUsbSettingsCommand(encodeUsbSettingsCommand(command)))
+        }
+        assertNull(decodeUsbSettingsCommand("UNKNOWN\nid"))
+        assertNull(decodeUsbSettingsCommand("no-separator"))
+    }
+
+    @Test fun sessionTitlesFallBackToTheInitialTitleAndSkipBlankNames() {
+        val titles = usbSessionTitles(listOf(
+            SessionUi(id = "a", runtime = "NATIVE", title = "bash", state = "RUNNING"),
+            SessionUi(id = "b", runtime = "NATIVE", title = "", state = "RUNNING", initialTitle = "Ubuntu"),
+            SessionUi(id = "c", runtime = "NATIVE", title = "", state = "RUNNING", initialTitle = ""),
+        ))
+        assertEquals(mapOf("a" to "bash", "b" to "Ubuntu"), titles)
     }
 }

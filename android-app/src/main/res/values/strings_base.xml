@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="base_discard_title">Discard changes?</string>
+    <string name="base_discard_message">Unsaved changes will be lost.</string>
+    <string name="base_discard_confirm">Discard</string>
+    <string name="base_keep_editing">Keep editing</string>
+    <string name="base_error_generic">Couldn\'t complete the action. Try again.</string>
+    <string name="base_invalid_value">Enter a valid value.</string>
+    <string name="base_copied">Copied to clipboard.</string>
+    <string name="base_copy_failed">Couldn\'t copy to clipboard.</string>
+    <string name="base_no_app_for_link">No app can open this link.</string>
+</resources>

@@ -122,7 +122,7 @@ class WorkspaceStartupDeviceTest {
                 recreateEditor()
                 save() // Dialog Save changes only the Workspace draft.
                 await("Two configurations are selected in the draft") {
-                    node { it.text?.toString() == context.getString(R.string.workspace_startup_count, 2) } != null
+                    node { it.text?.toString() == context.resources.getQuantityString(R.plurals.workspace_startup_count, 2, 2) } != null
                 }
                 assertEquals(workspace, state(runtime).workspaces.single { it.id == workspace.id })
                 text(context.getString(R.string.workspace_startup_launches))
@@ -130,7 +130,7 @@ class WorkspaceStartupDeviceTest {
                 text(context.getString(R.string.cancel))
                 recreateEditor()
                 await("Cancel and recreation retain both selected configurations") {
-                    node { it.text?.toString() == context.getString(R.string.workspace_startup_count, 2) } != null
+                    node { it.text?.toString() == context.resources.getQuantityString(R.plurals.workspace_startup_count, 2, 2) } != null
                 }
                 save()
                 await("Whole Workspace Save persists the selection") {

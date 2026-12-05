@@ -2,6 +2,13 @@ package dev.terminal.runtime.rootless
 
 import android.content.Context
 import android.os.StatFs
+import androidx.annotation.StringRes
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserStateException
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.RuntimeUserText
+import dev.terminal.runtime.runtimeText
+import dev.terminal.runtime.runtimeUserMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -28,40 +35,55 @@ fun interface RootlessProgressReporter {
     }
 }
 
-enum class RootlessPhase(val displayName: String) {
-    WAITING("다른 설치 작업 완료 대기"),
-    EXECUTABLE("실행 파일 확인"),
-    STORAGE("저장 공간 확인"),
-    DOWNLOAD("배포판 이미지 다운로드"),
-    CHECKSUM("무결성 검증"),
-    EXTRACT("안전한 압축 해제"),
-    ACTIVATE("설치 활성화"),
-    MIGRATE("가속 형식 이전"),
-    PACKAGES("배포판 기본 구성 설치"),
-    PACKAGE_INDEX("패키지 저장소 목록 갱신"),
-    PACKAGE_RECOVERY("이전 패키지 작업 확인·복구"),
-    PACKAGE_PLAN("기본 패키지와 의존성 확인"),
-    PACKAGE_DOWNLOAD("패키지 다운로드"),
-    PACKAGE_INSTALL("패키지 압축 해제·설치"),
-    PACKAGE_UPGRADE("기존 패키지 업그레이드"),
-    PACKAGE_CHECK("패키지 무결성·의존성 확인"),
-    PACKAGE_HOOKS("패키지 설치 후처리"),
-    CONFIGURE("배포판 초기 설정"),
-    LOCALE("로케일 생성"),
-    TIMEZONE("시간대 설정 확인"),
-    HOME("사용자 셸 설정 보완"),
-    VERIFY("기본 환경 동작 검증"),
-    VERIFY_PACKAGES("패키지 데이터베이스 검증"),
-    VERIFY_COMMANDS("기본 명령 실행 검증"),
-    VERIFY_LOCALE("로케일·홈·시간대 검증"),
-    READY("Rootless 준비 완료"),
-    CANCELLED("설치 취소됨"),
+/**
+ * Install/setup phases. [displayName] is localized text; it is also the phase value of
+ * `onRootlessProgress`, which the app compares only within the same APK and language.
+ */
+enum class RootlessPhase(@StringRes private val labelRes: Int) {
+    WAITING(R.string.l10n_rt_phase_waiting),
+    EXECUTABLE(R.string.l10n_rt_phase_executable),
+    STORAGE(R.string.l10n_rt_phase_storage),
+    DOWNLOAD(R.string.l10n_rt_phase_download),
+    CHECKSUM(R.string.l10n_rt_phase_checksum),
+    EXTRACT(R.string.l10n_rt_phase_extract),
+    ACTIVATE(R.string.l10n_rt_phase_activate),
+    MIGRATE(R.string.l10n_rt_phase_migrate),
+    PACKAGES(R.string.l10n_rt_phase_packages),
+    PACKAGE_INDEX(R.string.l10n_rt_phase_package_index),
+    PACKAGE_RECOVERY(R.string.l10n_rt_phase_package_recovery),
+    PACKAGE_PLAN(R.string.l10n_rt_phase_package_plan),
+    PACKAGE_DOWNLOAD(R.string.l10n_rt_phase_package_download),
+    PACKAGE_INSTALL(R.string.l10n_rt_phase_package_install),
+    PACKAGE_UPGRADE(R.string.l10n_rt_phase_package_upgrade),
+    PACKAGE_CHECK(R.string.l10n_rt_phase_package_check),
+    PACKAGE_HOOKS(R.string.l10n_rt_phase_package_hooks),
+    CONFIGURE(R.string.l10n_rt_phase_configure),
+    LOCALE(R.string.l10n_rt_phase_locale),
+    TIMEZONE(R.string.l10n_rt_phase_timezone),
+    HOME(R.string.l10n_rt_phase_home),
+    VERIFY(R.string.l10n_rt_phase_verify),
+    VERIFY_PACKAGES(R.string.l10n_rt_phase_verify_packages),
+    VERIFY_COMMANDS(R.string.l10n_rt_phase_verify_commands),
+    VERIFY_LOCALE(R.string.l10n_rt_phase_verify_locale),
+    READY(R.string.l10n_rt_phase_ready),
+    CANCELLED(R.string.l10n_rt_phase_cancelled);
+
+    val displayName: String get() = runtimeText(labelRes)
 }
 
+/**
+ * A failed setup phase. Its text names the phase and, when the cause is a user-facing failure,
+ * that reason; any other cause stays in the logs, never in the text.
+ */
 class RootlessSetupException(
     val phase: RootlessPhase,
     cause: Throwable,
-) : IllegalStateException("${phase.displayName} 실패: ${cause.message ?: cause.javaClass.simpleName}", cause)
+) : IllegalStateException(null as String?, cause), dev.terminal.runtime.RuntimeUserMessage {
+    private val reason: String? = cause.runtimeUserMessage()?.let { RuntimeUserText.format(it.messageRes, it.formatArgs) }
+    override val messageRes: Int = if (reason != null) R.string.l10n_rt_phase_failed else R.string.l10n_rt_phase_failed_plain
+    override val formatArgs: List<Any> = listOfNotNull(phase.displayName, reason)
+    override val message: String get() = RuntimeUserText.format(messageRes, formatArgs)
+}
 
 /** Installs approved distribution rootfs archives; host PRoot executables stay in the APK. */
 class RootlessBootstrapper(
@@ -89,7 +111,7 @@ class RootlessBootstrapper(
     suspend fun installIfNeeded(): Result<Unit> = withContext(Dispatchers.IO) {
         installMutex.withLock {
             if (RootlessNativeMigration.pending(layout.root.parentFile.toPath())) return@withLock Result.failure(
-                IllegalStateException(RootlessNativeMigration.PENDING_MESSAGE))
+                RuntimeUserStateException(RootlessNativeMigration.PENDING_MESSAGE))
             layout.validateInstalledRootfs().fold(
                 onSuccess = { Result.success(Unit) },
                 onFailure = { install() },
@@ -100,7 +122,7 @@ class RootlessBootstrapper(
     suspend fun remove(removeHome: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
         installMutex.withLock {
             runCatching {
-                check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) { RootlessNativeMigration.PENDING_MESSAGE }
+                checkUser(!RootlessNativeMigration.pending(layout.root.parentFile.toPath()), RootlessNativeMigration.PENDING_MESSAGE)
                 validateRemovalPath(layout.root.toPath(), context.filesDir, "Unsafe environment root")
                 val downloads = layout.downloadDirectory(context.cacheDir).toPath()
                 validateRemovalPath(downloads.parent, context.cacheDir, "Unsafe download cache parent")
@@ -136,16 +158,14 @@ class RootlessBootstrapper(
         // ue2 only: NATIVE or UE2_LINK_STORE, decided before anything is extracted.
         var ue2Format: RootlessStorageFormat.LaunchFormat? = null
         var forceEmulation = false
-        phase(RootlessPhase.STORAGE, "ARM64 지원과 설치 여유 공간을 확인하고 있습니다.") {
-            require(ANDROID_ARM64 in android.os.Build.SUPPORTED_ABIS) {
-                "지원되지 않는 ABI입니다: ${android.os.Build.SUPPORTED_ABIS.joinToString()} (필요: $ANDROID_ARM64)"
-            }
+        phase(RootlessPhase.STORAGE, runtimeText(R.string.l10n_rt_progress_storage)) {
+            dev.terminal.runtime.requireUser(ANDROID_ARM64 in android.os.Build.SUPPORTED_ABIS, dev.terminal.runtime.R.string.l10n_rt_unsupported_abi)
             // installIfNeeded() reaches install() only for an invalid rootfs. Reclaim
             // interrupted app-owned state before measuring free space for the retry.
             cleanupIncompleteRootlessInstall(rootfs, downloadDirectory)
-            require(StatFs(context.filesDir.path).availableBytes >= distribution.minimumFreeMiB * 1024 * 1024) {
-                "최소 ${distribution.minimumFreeMiB} MiB의 여유 공간이 필요합니다"
-            }
+            dev.terminal.runtime.requireUser(StatFs(context.filesDir.path).availableBytes >= distribution.minimumFreeMiB * 1024 * 1024,
+                dev.terminal.runtime.R.string.l10n_rt_free_space_required,
+                android.text.format.Formatter.formatShortFileSize(context, distribution.minimumFreeMiB * 1024L * 1024L))
             if (ue2Engine != null) {
                 // Before the download: the extractor must know whether to create hard links itself.
                 val requested = forceUe2LinkEmulation()
@@ -163,20 +183,20 @@ class RootlessBootstrapper(
         val staging = rootfs.parent.resolve(".rootfs-install-${UUID.randomUUID()}")
         var published = false
         try {
-            phase(RootlessPhase.DOWNLOAD, "고정된 ${distribution.displayName} ARM64 이미지를 내려받고 있습니다.") {
+            phase(RootlessPhase.DOWNLOAD, runtimeText(R.string.l10n_rt_progress_download_pinned, distribution.displayName)) {
                 downloadPinnedArchive(archive)
             }
-            phase(RootlessPhase.CHECKSUM, "내려받은 이미지의 SHA-256을 검증하고 있습니다.") {
+            phase(RootlessPhase.CHECKSUM, runtimeText(R.string.l10n_rt_progress_checksum)) {
                 extractor.verifySha256(archive, distribution.sha256) { completed, total ->
-                    reporter.update(RootlessProgressUpdate(RootlessPhase.CHECKSUM, "이미지 SHA-256을 검증하고 있습니다",
+                    reporter.update(RootlessProgressUpdate(RootlessPhase.CHECKSUM, runtimeText(R.string.l10n_rt_progress_checksum_running),
                         if (total > 0) completed.toFloat() / total else null, completed, total))
                 }
             }
-            phase(RootlessPhase.EXTRACT, "검증된 이미지를 격리된 설치 디렉터리에 풀고 있습니다.") {
+            phase(RootlessPhase.EXTRACT, runtimeText(R.string.l10n_rt_progress_extract)) {
                 Files.createDirectory(staging)
                 // The store exists before the first engine command, which may already emulate links.
                 if (linkStore) {
-                    reporter.report(RootlessPhase.EXTRACT, "하드링크를 사용할 수 없어 ue2 링크 저장소로 하드링크를 에뮬레이션합니다")
+                    reporter.report(RootlessPhase.EXTRACT, runtimeText(R.string.l10n_rt_progress_ue2_link_store))
                     Ue2LinkStore.create(store, forceEmulation)
                 }
                 val hardLinks = if (linkStore) RootlessHardLinkWriter { root, links ->
@@ -184,7 +204,7 @@ class RootlessBootstrapper(
                 } else null
                 extractor.extract(archive, staging, hardLinks) { entries, bytes ->
                     reporter.update(RootlessProgressUpdate(RootlessPhase.EXTRACT,
-                        "파일 $entries 개 처리 · ${bytes / (1024 * 1024)} MiB 압축 해제"))
+                        runtimeText(R.string.l10n_rt_progress_extract_count, entries, bytes / (1024 * 1024))))
                 }
                 configureRootlessRootfs(staging, distribution)
                 when {
@@ -195,11 +215,11 @@ class RootlessBootstrapper(
                         RootlessStorageFormat.prepareNewInstallation(staging, RootlessStorageFormat.LaunchFormat.NATIVE, createHardLink)
                     } catch (refused: IllegalArgumentException) {
                         // The early probe passed; the storage stopped keeping hard links meanwhile.
-                        throw IllegalStateException(UE2_NATIVE_LINKS_CHANGED, refused)
+                        throw RuntimeUserStateException(R.string.l10n_rt_ue2_native_links_changed, cause = refused)
                     }
                 }
                 if (RootlessStorageFormat.usesEmulatedLinks(staging)) {
-                    reporter.report(RootlessPhase.EXTRACT, "하드링크를 사용할 수 없어 PRoot 링크 에뮬레이션으로 설치합니다. 파일 가속은 비활성화됩니다")
+                    reporter.report(RootlessPhase.EXTRACT, runtimeText(R.string.l10n_rt_progress_proot_link_emulation))
                 }
                 val stubs = if (linkStore) store.toFile() else null
                 require(Ue2LinkStore.hostFile(stubs, staging.resolve("bin/sh").toFile()).canExecute()) {
@@ -209,7 +229,7 @@ class RootlessBootstrapper(
                     "${distribution.displayName} archive does not contain its package manager"
                 }
             }
-            phase(RootlessPhase.ACTIVATE, "완성된 rootfs를 원자적으로 활성화하고 있습니다.") {
+            phase(RootlessPhase.ACTIVATE, runtimeText(R.string.l10n_rt_progress_activate)) {
                 try {
                     Files.move(staging, rootfs, StandardCopyOption.ATOMIC_MOVE)
                 } catch (_: AtomicMoveNotSupportedException) {
@@ -267,7 +287,7 @@ class RootlessBootstrapper(
                         total += count
                         require(total <= maximumArchiveBytes) { "archive is larger than the approved ${distribution.maximumArchiveMiB} MiB limit" }
                         output.write(buffer, 0, count)
-                        reporter.update(RootlessProgressUpdate(RootlessPhase.DOWNLOAD, "${distribution.displayName} 이미지를 내려받고 있습니다",
+                        reporter.update(RootlessProgressUpdate(RootlessPhase.DOWNLOAD, runtimeText(R.string.l10n_rt_progress_download, distribution.displayName),
                             expected?.let { (total.toFloat() / it).coerceIn(0f, 1f) }, total, expected))
                     }
                 }
@@ -283,8 +303,6 @@ class RootlessBootstrapper(
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 30_000
         const val BUFFER_SIZE = 64 * 1024
-        const val UE2_NATIVE_LINKS_CHANGED = "설치 중 이 기기 저장소의 하드링크 동작이 바뀌어 Userspace 엔진 v2(ue2) 실행환경을 완성하지 못했습니다. " +
-            "다시 시도하세요"
     }
 }
 
@@ -355,8 +373,8 @@ private fun deleteUe2LinkStore(environmentRoot: Path) {
  * space and is cleared.
  */
 internal fun prepareUe2LinkStoreLocation(environmentRoot: Path) {
-    check(!Files.exists(Ue2LinkStore.directory(environmentRoot), NOFOLLOW_LINKS)) { "ue2 링크 저장소가 이미 있습니다" }
-    check(!Ue2LinkStore.containsStubs(environmentRoot.resolve("home"))) { UE2_STALE_HOME_STUBS }
+    check(!Files.exists(Ue2LinkStore.directory(environmentRoot), NOFOLLOW_LINKS)) { "ue2 link store already exists" }
+    checkUser(!Ue2LinkStore.containsStubs(environmentRoot.resolve("home")), UE2_STALE_HOME_STUBS)
     deleteRootlessTreeIfPresent(Ue2LinkStore.sharedMemory(environmentRoot))
 }
 
@@ -378,8 +396,7 @@ internal fun cleanupIncompleteRootlessInstall(rootfs: Path, downloadDirectory: P
 }
 
 
-internal const val UE2_STALE_HOME_STUBS = "홈에 이전 ue2 링크 저장소를 가리키던 하드링크가 남아 있어 새 링크 저장소로 설치할 수 없습니다. " +
-    "그 데이터는 이미 지워졌습니다. 홈까지 함께 제거한 뒤 설치하세요"
+internal val UE2_STALE_HOME_STUBS = R.string.l10n_rt_ue2_stale_home_stubs
 
 private fun deleteRootlessTreeIfPresent(path: Path) {
     if (Files.isDirectory(path, NOFOLLOW_LINKS)) deleteRootlessTree(path) else Files.deleteIfExists(path)

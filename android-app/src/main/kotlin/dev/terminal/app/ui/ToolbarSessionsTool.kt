@@ -2,7 +2,6 @@
 
 package dev.terminal.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.animateColorAsState
@@ -47,22 +46,32 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 import dev.terminal.app.R
 import dev.terminal.runtime.session.EnvironmentId
 import dev.terminal.runtime.session.SessionProfile
@@ -119,7 +128,8 @@ internal fun ToolbarSessionsTool(
     val profileScroll = rememberLazyListState()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val sessionsActive = active && !profilePickerVisible
-    BackHandler(enabled = active && profilePickerVisible, onBack = onDismissProfilePicker)
+    // Back for the picker is owned by TerminalToolbar (onBackDismiss), so it precedes collapsing the sheet.
+    val tabHeight = sessionTabHeight()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val pageTransition = updateTransition(profilePickerVisible, label = "sessionsPage")
@@ -227,25 +237,28 @@ internal fun ToolbarSessionsTool(
                 ?.takeIf { it.temporary && workspaceSessionStateKnown && sessions.isEmpty() &&
                     it.id !in workspaceState.memberships.values }
             // Use the sheet's spatial motion directly; a second animation would lag behind dragging.
-            val headerHeight = ToolbarHotkeyViewportHeight + (48.dp - ToolbarHotkeyViewportHeight) * progress
+            val defaultHeight = LocalToolbarDefaultContentHeight.current
+            val headerHeight = defaultHeight + (48.dp - defaultHeight) * progress
             val headerPadding = 4.dp + 4.dp * progress
             // Isolate the header's changing tab/Workspace structure from the body slots.
             // Otherwise the gap-buffer composer can count the header twice when the picker closes.
             key(workspaceState.selected) { Row(Modifier.fillMaxWidth().height(headerHeight).padding(horizontal = headerPadding),
                 verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).height(48.dp),
+                // Taller tabs at large font scales are clamped to the header by its constraints.
+                Row(Modifier.weight(1f).height(tabHeight),
                     verticalAlignment = Alignment.CenterVertically) {
                     WorkspaceSelector(workspaceState, sessionsActive, onSelectWorkspace, onCreateWorkspace,
                         colors.appBarIcon,
                         showName = showWorkspaceName,
                         modifier = if (showWorkspaceName) Modifier.weight(1f) else Modifier)
                     if (progress < 1f && displayedSessions.isNotEmpty()) {
-                        Box(Modifier.weight(1f).height(48.dp).clipToBounds().graphicsLayer { alpha = 1f - progress }) {
+                        Box(Modifier.weight(1f).height(tabHeight).clipToBounds().graphicsLayer { alpha = 1f - progress }) {
                             CompactSessionTabs(displayedSessions, activeSessionId, presentation.pair,
-                                headerTabScroll, colors, Modifier.fillMaxSize(), tabExits) { session, segment, expansion ->
+                                headerTabScroll, colors, Modifier.fillMaxSize(), tabExits, tabHeight) { session, segment, expansion ->
                                 SessionToolTab(session, session.id == activeSessionId, sessionsActive && progress == 0f && session.id !in exitingIds,
                                     terminatingSessionIds, onSelect, onRename, onMove, onTerminate, colors,
                                     itemModifier = Modifier.sessionTabExit(tabExits[session.id], session.id in exitingIds),
+                                    height = tabHeight,
                                     onInfo = onInfo, horizontal = true,
                                     paneState = paneState, canSplit = canSplit(session), onSplit = onSplit,
                                     onUnsplit = onUnsplit, onSplitDirection = onSplitDirection, groupedPosition = segment,
@@ -261,13 +274,16 @@ internal fun ToolbarSessionsTool(
                                 Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(20.dp))
                         }
                     }
-                    if (emptyPermanentWorkspace != null) IconButton(onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                        onRunWorkspaceStartups()
-                    }, enabled = sessionsActive && workspaceSessionStateKnown && workspaceState.startupLaunches().isNotEmpty(),
-                        shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
-                            stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
+                    // Offer the run action only when the workspace has default sessions to start.
+                    if (emptyPermanentWorkspace != null) {
+                        if (workspaceState.startupLaunches().isNotEmpty()) IconButton(onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onRunWorkspaceStartups()
+                        }, enabled = sessionsActive && workspaceSessionStateKnown,
+                            shapes = IconButtonDefaults.shapes()) {
+                            Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
+                                stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
+                        }
                     }
                     else if (progress == 1f && (sessions.isNotEmpty() || emptyTemporaryWorkspace != null)) IconButton(onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
@@ -284,16 +300,20 @@ internal fun ToolbarSessionsTool(
                             tint = colors.appBarIcon)
                     }
                 }
-                IconButton(onClick = onNew, enabled = sessionsActive, shapes = IconButtonDefaults.shapes()) {
+                IconButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                    onNew()
+                }, enabled = sessionsActive, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(R.drawable.ic_material_symbol_add_24), stringResource(R.string.new_session), tint = colors.appBarIcon)
                 }
                 TerminalSettingsButton(onSettings, enabled = sessionsActive, tint = colors.appBarIcon)
             } }
             Spacer(Modifier.height(8.dp * progress))
-            if (progress > 0f) ReorderableSessionTabs(displayedSessions, activeSessionId, tabsDraggable && exitingIds.isEmpty(), onReorder,
+            if (progress > 0f) ReorderableSessionTabs(displayedSessions, activeSessionId, tabsDraggable, onReorder,
                 Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = progress }, scroll = tabScroll,
                 paneState = paneState, canPair = canPair, onPair = onPair, colors = colors,
-                displayPair = presentation.pair, tabExits = tabExits,
+                displayPair = presentation.pair, tabExits = tabExits, rowHeight = tabHeight,
+                canStart = exitingIds.isEmpty(),
                 splitActions = { modifier, enabled, inactiveGroup ->
                     sessions.firstOrNull { it.id == paneState.splitSessionIds.getOrNull(paneState.focus) }?.let { session ->
                         SplitTabActions(session, modifier, enabled && tabsActive && session.id !in terminatingSessionIds,
@@ -303,7 +323,7 @@ internal fun ToolbarSessionsTool(
                 SessionToolTab(session, session.id == activeSessionId, tabsActive && !dragging && session.id !in exitingIds,
                     terminatingSessionIds, onSelect, onRename, onMove, onTerminate, colors,
                     itemModifier.sessionTabExit(tabExits[session.id], session.id in exitingIds), lifted, onInfo = onInfo,
-                    paneState = paneState, canSplit = canSplit(session), onSplit = onSplit,
+                    height = tabHeight, paneState = paneState, canSplit = canSplit(session), onSplit = onSplit,
                     onUnsplit = onUnsplit, onSplitDirection = onSplitDirection,
                     groupedPosition = segment,
                     inactiveSplitGroup = inactiveGroup)
@@ -312,13 +332,48 @@ internal fun ToolbarSessionsTool(
     }
 }
 
+private val SessionTabMinWidth = 96.dp
+/** Keep the revealed tab clear of the 20dp edge fade. */
+private val SessionTabRevealMargin = 20.dp
+private const val SessionTabRevealMillis = 1_000L
+
+/** Tab height that grows with the font scale so the title and supporting line are never clipped. */
+@Composable
+internal fun sessionTabHeight(): Dp {
+    val typography = MaterialTheme.typography
+    val text = with(LocalDensity.current) {
+        listOf(typography.labelMedium.lineHeight, typography.labelSmall.lineHeight)
+            .fold(0.dp) { total, line -> total + if (line.isSp) line.toDp() else 16.dp }
+    }
+    return maxOf(48.dp, text + 12.dp)
+}
+
 @Composable
 private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: String?, pair: List<String>,
     scroll: ScrollState, colors: TerminalChromeColors,
-    modifier: Modifier, tabExits: Map<String, SessionTabExit>, content: @Composable (SessionUi, Int?, Float?) -> Unit) {
+    modifier: Modifier, tabExits: Map<String, SessionTabExit>, tabHeight: Dp,
+    content: @Composable (SessionUi, Int?, Float?) -> Unit) {
     val rows = sessionTabRows(sessions.map { it.id }, pair)
     val byId = sessions.associateBy { it.id }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // Content-space bounds of each tab slot, used to bring the active tab fully into view.
+    val tabBounds = remember { mutableStateMapOf<String, IntRange>() }
+    val ids = sessions.map { it.id }
+    LaunchedEffect(ids) { tabBounds.keys.filter { it !in ids }.forEach { tabBounds.remove(it) } }
+    val revealMargin = with(LocalDensity.current) { SessionTabRevealMargin.roundToPx() }
+    val revealMotion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(activeSessionId, scroll, rtl) {
+        val id = activeSessionId ?: return@LaunchedEffect
+        // Follow briefly while a new tab is placed and neighbours finish closing, then let the user scroll.
+        withTimeoutOrNull(SessionTabRevealMillis) {
+            snapshotFlow { tabBounds[id]?.let { Triple(it, scroll.maxValue, scroll.viewportSize) } }
+                .filterNotNull().distinctUntilChanged().collectLatest { (bounds, maximum, viewport) ->
+                    val target = sessionTabRevealOffset(bounds.first, bounds.last + 1, maximum + viewport,
+                        viewport, scroll.value, maximum, rtl, revealMargin)
+                    if (target != scroll.value) scroll.animateScrollTo(target, revealMotion)
+                }
+        }
+    }
     val listGesture = remember(scroll, rtl) {
         object : NestedScrollConnection {
             private var startedForward = false
@@ -353,7 +408,12 @@ private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: Strin
             }
         }.nestedScroll(listGesture).horizontalScroll(scroll).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
             rows.forEachIndexed { index, row -> key(row) {
-                Box(Modifier.sessionTabExitWidth { row.maxOf { tabExits[it]?.fraction ?: 1f } }.height(48.dp)) {
+                Box(Modifier.sessionTabExitWidth { row.maxOf { tabExits[it]?.fraction ?: 1f } }.height(tabHeight)
+                    .onPlaced { coordinates ->
+                        val x = coordinates.positionInParent().x.roundToInt()
+                        val bounds = x until x + coordinates.size.width
+                        row.forEach { if (tabBounds[it] != bounds) tabBounds[it] = bounds }
+                    }) {
                     if (row.size == 2) {
                         val firstExpansion by animateFloatAsState(if (activeSessionId == row.first()) 1f else 0f,
                             MaterialTheme.motionScheme.defaultSpatialSpec(), label = "Compact split tab focus")
@@ -367,17 +427,20 @@ private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: Strin
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 row.forEachIndexed { segment, id ->
                                     val size = if (segment == 0) Modifier.width(firstWidth) else Modifier.weight(1f)
-                                    Box(size.height(48.dp)) {
+                                    Box(size.height(tabHeight)) {
                                         content(byId.getValue(id), segment,
                                             if (!focusedPair) 0f else if (segment == 0) fraction else 1f - fraction)
                                     }
                                 }
                             }
-                            SplitTabDivider(Modifier.offset(x = firstWidth).width(2.dp).height(48.dp), colors, dividerAlpha)
+                            SplitTabDivider(Modifier.offset(x = firstWidth).width(2.dp), colors, dividerAlpha,
+                                height = tabHeight)
                         }
                     } else {
                         val id = row.single()
-                        Box(Modifier.widthIn(max = 220.dp).height(48.dp)) {
+                        // Size each tab to its title: wide titles stop at 220dp and ellipsize.
+                        Box(Modifier.widthIn(min = SessionTabMinWidth, max = 220.dp).width(IntrinsicSize.Max)
+                            .height(tabHeight)) {
                             content(byId.getValue(id), null, null)
                         }
                     }
@@ -406,6 +469,7 @@ private fun SessionToolTab(
     lifted: Boolean = false,
     horizontal: Boolean = false,
     onInfo: (SessionUi) -> Unit = {},
+    height: Dp = 48.dp,
     paneState: TerminalPaneState = TerminalPaneState(),
     canSplit: Boolean = false,
     onSplit: (SessionUi) -> Unit = {},
@@ -429,7 +493,16 @@ private fun SessionToolTab(
     val expansion = compactExpansion ?: 1f
     val contentsAlpha = if (compactExpansion != null) animateFloatAsState(if (iconOnly) 0f else 1f,
         MaterialTheme.motionScheme.defaultEffectsSpec(), label = "Compact split tab contents").value else 1f
-    val stateLabel = sessionStateLabel(session.state)
+    val status = sessionTabStatus(session.state, session.pendingLaunch, session.launchError != null,
+        session.id in terminatingSessionIds)
+    val statusLabel = when (status) {
+        SessionTabStatus.Normal -> null
+        SessionTabStatus.Preparing -> stringResource(R.string.avf_session_preparing_state)
+        SessionTabStatus.Failed -> stringResource(R.string.avf_session_failed_state)
+        SessionTabStatus.Exited -> stringResource(R.string.session_state_exited)
+        SessionTabStatus.Terminating -> stringResource(R.string.toolbar_session_terminating)
+    }
+    val stateLabel = statusLabel ?: sessionStateLabel(session.state)
     val shownInOtherPane = !selected && session.id in paneState.sessionIds && paneState.split
     val splitStateLabel = stringResource(R.string.terminal_split_other_pane)
     val menuLabel = stringResource(R.string.workspace_session_menu, sessionTitle)
@@ -452,11 +525,9 @@ private fun SessionToolTab(
             menuExpanded = true
         }),
         onClick = selectSession,
-    ).semantics {
-        if (iconOnly) contentDescription = sessionTitle
-        // Expanded touch long presses belong to the drag recognizer; retain the menu for accessibility.
-        if (!horizontal && menuEnabled) onLongClick(menuLabel) { menuExpanded = true; true }
-    }
+    // The Tab node below is the single accessibility node: its label, state and actions
+    // replace this inner touch target, so the title is not announced twice.
+    ).semantics { hideFromAccessibility() }
     val startMorph by animateFloatAsState(if (groupedPosition == null || groupedPosition == 0) 0f else 1f,
         MaterialTheme.motionScheme.defaultEffectsSpec(), label = "Session tab start corners")
     val endMorph by animateFloatAsState(if (groupedPosition == null ||
@@ -480,14 +551,25 @@ private fun SessionToolTab(
     val targetForeground = if (selected) colors.selectedTabContent else unfocusedContent
     val animatedForeground = if (groupedPosition != null) animateColorAsState(targetForeground,
         MaterialTheme.motionScheme.defaultEffectsSpec(), label = "Split tab foreground").value else targetForeground
+    // The visible subtitle (command or directory) is announced with the title unless a status
+    // replaces it on screen; the status itself is the state description.
+    val defaultSubtitle = stringResource(R.string.shell_default_title)
+    val announcedSubtitle = if (statusLabel != null || iconOnly) null
+        else session.subtitle?.ifBlank { defaultSubtitle }?.takeIf { it != sessionTitle }
     Tab(
         selected = selected,
         enabled = enabled,
         onClick = selectSession,
-        modifier = itemModifier.fillMaxWidth().padding(horizontal = if (groupedPosition == null) 4.dp else 0.dp).height(48.dp)
+        modifier = itemModifier.fillMaxWidth().padding(horizontal = if (groupedPosition == null) 4.dp else 0.dp).height(height)
             .clip(shape)
             .background(animatedContainer)
-            .semantics { stateDescription = if (shownInOtherPane) "$stateLabel, $splitStateLabel" else stateLabel },
+            .semantics {
+                // One node per tab: the title once, the state separately, the menu as its long-press
+                // action. The close button stays a separate, labelled button.
+                contentDescription = listOfNotNull(sessionTitle, announcedSubtitle).joinToString(", ")
+                stateDescription = if (shownInOtherPane) "$stateLabel, $splitStateLabel" else stateLabel
+                if (menuEnabled) onLongClick(menuLabel) { menuExpanded = true; true }
+            },
         selectedContentColor = colors.selectedTabContent,
         unselectedContentColor = unfocusedContent,
         interactionSource = tabInteractionSource,
@@ -501,8 +583,7 @@ private fun SessionToolTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Start) {
                     ProfileIcon(session.launchSpec?.icon ?: "auto", session.runtime,
-                        contentDescription = if (iconOnly) null else stringResource(runtimeTitleResource(session.runtime)),
-                        size = 20.dp, tint = animatedForeground)
+                        contentDescription = null, size = 20.dp, tint = animatedForeground)
                     if (!iconOnly || expansion > 0f || contentsAlpha > 0f) {
                         Spacer(Modifier.width(8.dp * expansion))
                         Column(Modifier.weight(1f).clipToBounds().graphicsLayer {
@@ -510,12 +591,17 @@ private fun SessionToolTab(
                         }.then(if (iconOnly) Modifier.clearAndSetSemantics { } else Modifier)) {
                             Text(sessionTitle, color = animatedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium)
-                            session.subtitle?.let { subtitle ->
-                                Text(subtitle.ifBlank { stringResource(R.string.shell_default_title) },
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 14.sp),
-                                    color = (if (selected) colors.selectedTabSupporting else unfocusedContent)
-                                        .copy(alpha = if (colors.colorScheme != null || activeSplitGroup) 1f else 0.75f))
+                            // An abnormal state replaces the subtitle so it is visible, not only announced.
+                            val supporting = statusLabel
+                                ?: session.subtitle?.ifBlank { stringResource(R.string.shell_default_title) }
+                            if (supporting != null) {
+                                val supportingColor = if (selected) colors.selectedTabSupporting else unfocusedContent
+                                val surface = if (targetContainer == Color.Transparent) colors.sheetBackground else targetContainer
+                                Text(supporting, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (statusLabel != null) FontWeight.Medium else null,
+                                    color = if (status == SessionTabStatus.Failed)
+                                        toolbarErrorColor(surface, supportingColor) else supportingColor)
                             }
                         }
                     }
@@ -568,8 +654,8 @@ private fun SessionToolTab(
                     onTerminate(session)
                 },
                 shape = CircleShape,
-                enabled = enabled && (compactExpansion == null || selected) && session.id !in terminatingSessionIds &&
-                    (!session.pendingLaunch || session.launchError != null),
+                // A preparing AVF launch can be cancelled from its tab.
+                enabled = enabled && (compactExpansion == null || selected) && session.id !in terminatingSessionIds,
             ) {
                 Icon(painterResource(R.drawable.ic_material_symbol_close_24), stringResource(R.string.terminate_session_description, sessionTitle))
             } }

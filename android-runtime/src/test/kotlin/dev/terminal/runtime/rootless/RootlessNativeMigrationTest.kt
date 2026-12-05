@@ -1,5 +1,7 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.*
@@ -125,7 +127,7 @@ class RootlessNativeMigrationTest {
         first.initCause(second)
         second.initCause(first)
         val details = describeLinkFailure(first)
-        assertTrue(details.contains("상세 이유를 제공하지 않았습니다"))
+        assertTrue(details.contains(runtimeText(R.string.l10n_rt_migration_no_reason)))
         assertFalse(details.contains("/private/"))
         assertTrue(details.length < 800)
     }

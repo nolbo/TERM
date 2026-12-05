@@ -1,5 +1,7 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -34,8 +36,9 @@ internal class RootlessInstallation {
     fun ensureActive() { job?.ensureActive() }
 
     companion object {
-        const val CANCELLED_MESSAGE = "설치가 취소되었습니다. 다시 설치하면 중단된 작업을 복구합니다."
+        /** Shown when an installation is cancelled (runtime string resource). */
+        val CANCELLED_MESSAGE = R.string.l10n_rt_rootless_install_cancelled
     }
 }
 
-internal class RootlessInstallationCancelledException : CancellationException(RootlessInstallation.CANCELLED_MESSAGE)
+internal class RootlessInstallationCancelledException : CancellationException(runtimeText(RootlessInstallation.CANCELLED_MESSAGE))

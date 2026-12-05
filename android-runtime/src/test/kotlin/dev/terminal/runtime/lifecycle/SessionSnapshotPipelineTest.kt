@@ -66,6 +66,21 @@ class SessionSnapshotPipelineTest {
         assertEquals("Workspace build", newPipeline().refresh(controller).getOrThrow().sessions.first().title)
     }
 
+    @Test fun anEmptyRenameRestoresTheAutomaticTitleWithoutReapplyingTheLaunchTitle() = runBlocking {
+        val controller = DelayedListController().also { it.releaseFirstList.complete(Unit) }
+        val pipeline = SessionSnapshotPipeline({}, launchTitle = { id -> if (id == "native-a") "Workspace build" else null })
+        pipeline.refresh(controller).getOrThrow()
+        pipeline.rename("native-a", "My name").getOrThrow()
+        val reset = pipeline.rename("native-a", "").getOrThrow()
+        assertEquals("native-a", reset.sessions.first().title)
+        assertTrue("native-a" !in reset.explicitTitleIds)
+        val refreshed = pipeline.refresh(controller).getOrThrow()
+        assertEquals("native-a", refreshed.sessions.first().title)
+        assertTrue(refreshed.explicitTitleIds.isEmpty())
+        // A later explicit name still applies.
+        assertEquals("Logs", pipeline.rename("native-a", "Logs").getOrThrow().sessions.first().title)
+    }
+
     @Test fun launchStatePublicationPreservesSessionsWithoutListingTheControllerAgain() = runBlocking {
         val controller = DelayedListController().also { it.releaseFirstList.complete(Unit) }
         val published = mutableListOf<SessionSnapshot>()

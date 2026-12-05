@@ -1,5 +1,7 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -34,7 +36,7 @@ class RootlessInstallProgressTest {
         parser.line("dlstatus:1:100:Downloading file 1 of 1")
         assertEquals(RootlessPhase.PACKAGE_DOWNLOAD, events.last().phase)
         parser.line("pmstatus:libc6:arm64:80:Configuring libc6:arm64")
-        assertEquals("libc6:arm64 · 설정 적용", events.last().detail)
+        assertEquals(runtimeText(R.string.l10n_rt_progress_package_configuring, "libc6:arm64"), events.last().detail)
         assertEquals(.8f, events.last().fraction)
         parser.line("pmstatus:bash:100:Installed bash")
         assertEquals(RootlessPhase.PACKAGE_INSTALL, events.last().phase)

@@ -12,9 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.R
 import dev.terminal.app.avfLogText
@@ -23,29 +24,43 @@ import dev.terminal.runtime.lifecycle.ConnectionLogStore
 
 @Composable
 internal fun AvfLogsScreen(snapshot: ConnectionLogSnapshot?, loading: Boolean, changing: Boolean, error: String?,
-    onBack: () -> Unit, onRefresh: () -> Unit, onEnabled: (Boolean) -> Unit, onClear: () -> Unit, onCopy: (String) -> Unit) {
+    onBack: () -> Unit, onRefresh: () -> Unit, onEnabled: (Boolean) -> Unit, onClear: () -> Unit,
+    onCopy: ((String) -> Unit)? = null, onErrorShown: () -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
     var confirmingClear by rememberSaveable { mutableStateOf(false) }
+    // Set when Delete is pressed; the dialog stays open (in progress) until the clear finishes.
+    var clearRequested by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(clearRequested, changing) {
+        if (clearRequested && !changing) { clearRequested = false; confirmingClear = false }
+    }
+    val context = LocalContext.current
+    val copyLabel = stringResource(R.string.avf_logs_title)
     val zone = java.time.ZoneId.systemDefault()
     val logText = remember(snapshot, query, zone) { avfLogText(snapshot?.entries.orEmpty(), query, zone) }
     val busy = loading || changing
     SettingsPageScaffold(stringResource(R.string.avf_logs_title), onBack,
+        snackbarMessage = error, onSnackbarMessageShown = onErrorShown,
         floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
+            val snackbar = LocalPageSnackbar.current
+            // The scaffold does not lift FABs; keep the toolbar above the search field's keyboard.
             HorizontalFloatingToolbar(expanded = true,
                 modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.systemBars))) {
                 FloatingToolbarAction(stringResource(if (loading) R.string.diagnostics_refreshing else R.string.refresh),
                     R.drawable.ic_material_symbol_refresh_24, enabled = !busy, loading = loading, onClick = onRefresh)
                 FloatingToolbarAction(stringResource(R.string.avf_logs_copy), R.drawable.ic_material_symbol_content_copy_24,
-                    enabled = !busy && logText.isNotEmpty(), onClick = { onCopy(logText) })
+                    enabled = !busy && logText.isNotEmpty(), onClick = {
+                        if (onCopy != null) onCopy(logText) else copyToClipboard(context, copyLabel, logText, snackbar)
+                    })
+                FloatingToolbarSeparator()
                 FloatingToolbarAction(stringResource(R.string.avf_logs_clear), R.drawable.ic_material_symbol_delete_24,
                     enabled = !busy && (snapshot == null || snapshot.entries.isNotEmpty()), destructive = true,
                     onClick = { confirmingClear = true })
             }
         }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
-                bottom = FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2),
+        // The scaffold's padding already reserves the floating toolbar and the keyboard.
+        LazyColumn(Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { SettingsDescription(stringResource(R.string.avf_logs_description)) }
             item { SettingsGroup {
@@ -61,10 +76,10 @@ internal fun AvfLogsScreen(snapshot: ConnectionLogSnapshot?, loading: Boolean, c
                     Text(stringResource(R.string.avf_logs_recording))
                 }
             } }
-            item { Text(stringResource(R.string.avf_logs_retention, ConnectionLogStore.MAX_RECORDS, ConnectionLogStore.MAX_BYTES / 1024),
+            item { Text(pluralStringResource(R.plurals.avf_logs_retention, ConnectionLogStore.MAX_RECORDS,
+                ConnectionLogStore.MAX_RECORDS, ConnectionLogStore.MAX_BYTES / 1024),
                 Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            error?.let { message -> item { SettingsOperationError(message) } }
             item { OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.avf_logs_search)) },
                 singleLine = true, modifier = Modifier.fillMaxWidth()) }
             if (!loading && snapshot != null && logText.isEmpty()) item {
@@ -74,14 +89,13 @@ internal fun AvfLogsScreen(snapshot: ConnectionLogSnapshot?, loading: Boolean, c
             if (logText.isNotEmpty()) item {
                 SelectionContainer {
                     Text(logText, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), softWrap = false,
-                        fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                        fontFamily = LocalTerminalMonospaceFontFamily.current, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
     }
-    if (confirmingClear) AlertDialog(onDismissRequest = { confirmingClear = false },
-        title = { Text(stringResource(R.string.avf_logs_clear)) }, text = { Text(stringResource(R.string.avf_logs_clear_confirmation)) },
-        confirmButton = { Button(onClick = { confirmingClear = false; onClear() }, enabled = !busy, shapes = ButtonDefaults.shapes()) {
-            Text(stringResource(R.string.delete))
-        } }, dismissButton = { TextButton(onClick = { confirmingClear = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+    if (confirmingClear) DestructiveConfirmDialog(stringResource(R.string.misc_avf_logs_clear_title),
+        stringResource(R.string.misc_avf_logs_clear_message), stringResource(R.string.delete),
+        onConfirm = { clearRequested = true; onClear() }, onDismiss = { confirmingClear = false },
+        inProgress = changing, confirmEnabled = !loading)
 }

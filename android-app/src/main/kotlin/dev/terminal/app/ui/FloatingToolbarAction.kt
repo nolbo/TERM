@@ -1,11 +1,15 @@
 package dev.terminal.app.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -16,6 +20,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 
+/**
+ * Icon-only action for a `HorizontalFloatingToolbar`: 48dp circular target, [label] as the
+ * content description and as a tooltip on long-press/hover. [destructive] tints it `error`;
+ * place destructive actions last, after [FloatingToolbarSeparator].
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun FloatingToolbarAction(
@@ -55,5 +64,16 @@ internal fun FloatingToolbarAction(
                 }
             }
         }
+    }
+}
+
+/**
+ * Separates destructive toolbar actions (e.g. Delete) from the others so they are not
+ * adjacent-identical to Save. A 24dp `outlineVariant` divider with 4dp side spacing.
+ */
+@Composable
+internal fun FloatingToolbarSeparator() {
+    Box(Modifier.height(48.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+        VerticalDivider(Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
     }
 }

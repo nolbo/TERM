@@ -1,5 +1,12 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.userError
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserStateException
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.requireUser
+import dev.terminal.runtime.runtimeStatusText
+import dev.terminal.runtime.runtimeText
 import android.content.Context
 import android.os.Environment
 import dev.terminal.runtime.api.GuestConnection
@@ -56,7 +63,7 @@ class RootlessDebianBackend(
         checkCancellation = installation::ensureActive,
         // prepare() resolves the engine before installIfNeeded(); a ue2 Environment never uses PRoot.
         ue2Engine = if (engineKind == RootlessEngine.UE2) {
-            { engine as? RootlessEngine.Ue2 ?: error(RootlessEngine.UE2_UNAVAILABLE) }
+            { engine as? RootlessEngine.Ue2 ?: userError(RootlessEngine.UE2_UNAVAILABLE) }
         } else null)
     private val dns = RootlessDnsStore(appContext)
     private val prepareMutex = Mutex()
@@ -67,7 +74,7 @@ class RootlessDebianBackend(
     private fun resolveEngine(): Result<RootlessEngine> = runCatching {
         if (engineKind == RootlessEngine.UE2) {
             RootlessEngine.Ue2(executableLoader.resolvePackagedExecutable(RootlessEngine.UE2_EXECUTABLE).getOrElse {
-                throw IllegalStateException("APK의 Userspace 엔진 v2(libue2.so)를 실행할 수 없습니다: ${it.message}", it)
+                throw RuntimeUserStateException(R.string.l10n_rt_ue2_engine_unavailable, cause = it)
             })
         } else RootlessEngine.Proot(executableLoader.resolvePackagedExecutable("proot").getOrThrow(),
             executableLoader.resolvePackagedExecutable("proot-loader").getOrThrow())
@@ -78,21 +85,17 @@ class RootlessDebianBackend(
     override suspend fun prepare(config: RuntimeConfig): Result<Unit> = prepareMutex.withLock {
         // Do not run package operations or replace a controller underneath live sessions.
         if (RootlessEnvironmentProfile.validate(layout).isFailure && controller?.list()?.getOrThrow().orEmpty().isNotEmpty()) {
-            return@withLock Result.failure(IllegalStateException("이 배포판의 모든 세션을 종료한 뒤 환경 보완을 실행하세요"))
+            return@withLock Result.failure(dev.terminal.runtime.RuntimeUserStateException(dev.terminal.runtime.R.string.l10n_rt_environment_has_sessions))
         }
         try {
             installation.run {
-                check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) {
-                    RootlessNativeMigration.PENDING_MESSAGE
-                }
+                checkUser(!RootlessNativeMigration.pending(layout.root.parentFile.toPath()), RootlessNativeMigration.PENDING_MESSAGE)
                 if (progressTracker.latest?.update?.phase != RootlessPhase.WAITING) progressTracker.reset()
                 state.value = RuntimeState.Preparing
                 timeline.reset()
                 layout.createHostDirectories()
-                progressReporter.report(RootlessPhase.EXECUTABLE, "셸 실행에 필요한 파일을 확인하고 있습니다")
-                require("arm64-v8a" in android.os.Build.SUPPORTED_ABIS) {
-                    "지원되지 않는 ABI입니다: ${android.os.Build.SUPPORTED_ABIS.joinToString()} (필요: arm64-v8a)"
-                }
+                progressReporter.report(RootlessPhase.EXECUTABLE, runtimeText(R.string.l10n_rt_progress_executable))
+                dev.terminal.runtime.requireUser("arm64-v8a" in android.os.Build.SUPPORTED_ABIS, dev.terminal.runtime.R.string.l10n_rt_unsupported_abi)
                 engine = resolveEngine().getOrElse {
                     throw RootlessSetupException(RootlessPhase.EXECUTABLE, it)
                 }
@@ -107,19 +110,19 @@ class RootlessDebianBackend(
                 state.value = if (controller == null) RuntimeState.Stopped else RuntimeState.Ready
                 if (timeline.installedSomething()) timeline.write(layout.rootfs,
                     timeline.entry(if (engine is RootlessEngine.Ue2) "ue2" else "proot", System.currentTimeMillis()))
-                progressReporter.report(RootlessPhase.READY, "${distribution.displayName} 기본 구성과 셸 실행을 확인했습니다")
+                progressReporter.report(RootlessPhase.READY, runtimeText(R.string.l10n_rt_progress_ready, distribution.displayName))
                 progressTracker.finish()
             }
             Result.success(Unit)
         } catch (cancelled: CancellationException) {
             engine = null
             state.value = RuntimeState.Stopped
-            progressReporter.report(RootlessPhase.CANCELLED, RootlessInstallation.CANCELLED_MESSAGE)
+            progressReporter.report(RootlessPhase.CANCELLED, runtimeText(RootlessInstallation.CANCELLED_MESSAGE))
             progressTracker.finish()
             throw cancelled
         } catch (error: Exception) {
             engine = null
-            state.value = RuntimeState.Failed(error.message ?: "${distribution.displayName} setup failed")
+            state.value = RuntimeState.Failed(error.runtimeStatusText(R.string.l10n_rt_setup_failed, distribution.displayName))
             progressTracker.finish()
             Result.failure(error)
         }
@@ -136,18 +139,18 @@ class RootlessDebianBackend(
      */
     suspend fun recoverInterruptedMigration(): Result<Unit> = prepareMutex.withLock {
         runCatching {
-            check(controller?.list()?.getOrThrow().orEmpty().isEmpty()) { "이 배포판의 세션을 먼저 종료하세요" }
+            dev.terminal.runtime.checkUser(controller?.list()?.getOrThrow().orEmpty().isEmpty(), dev.terminal.runtime.R.string.l10n_rt_environment_has_sessions)
             state.value = RuntimeState.Preparing
             progressTracker.reset()
-            progressReporter.report(RootlessPhase.MIGRATE, "기존 패키지와 파일을 유지하며 중단된 이전을 복구하고 있습니다")
+            progressReporter.report(RootlessPhase.MIGRATE, runtimeText(R.string.l10n_rt_progress_migration_recovery))
             controller?.close()
             controller = null
             val migration = RootlessNativeMigration(layout)
             migration.recover()
             layout.validateInstalledRootfs().getOrThrow()
             state.value = RuntimeState.Stopped
-            progressReporter.report(RootlessPhase.READY, "복구를 완료했습니다. 저장 형식 변경 없이 새 세션부터 가속을 적용합니다")
-        }.onFailure { state.value = RuntimeState.Failed(it.message ?: "중단된 이전 복구 실패") }
+            progressReporter.report(RootlessPhase.READY, runtimeText(R.string.l10n_rt_progress_migration_recovered))
+        }.onFailure { state.value = RuntimeState.Failed(it.runtimeStatusText(R.string.l10n_rt_migration_recovery_failed)) }
             .also { progressTracker.finish() }
     }
 
@@ -155,9 +158,8 @@ class RootlessDebianBackend(
     suspend fun remove(removeHome: Boolean = false): Result<Unit> = prepareMutex.withLock {
         val sessions = controller?.list() ?: Result.success(emptyList())
         if (sessions.isFailure) return@withLock Result.failure(requireNotNull(sessions.exceptionOrNull()))
-        if (sessions.getOrThrow().isNotEmpty()) return@withLock Result.failure(IllegalStateException(
-            "이 배포판에 실행 중인 세션이 있습니다. 모든 세션을 종료한 뒤 제거하세요.",
-        ))
+        if (sessions.getOrThrow().isNotEmpty()) return@withLock Result.failure(
+            dev.terminal.runtime.RuntimeUserStateException(dev.terminal.runtime.R.string.l10n_rt_environment_has_sessions))
         state.value = RuntimeState.Preparing
         progressTracker.reset()
         controller?.close()
@@ -180,7 +182,7 @@ class RootlessDebianBackend(
             if (internalStorageAccess() && Environment.isExternalStorageManager()) Environment.getExternalStorageDirectory() else null
         })
         state.value = RuntimeState.Ready
-    }.onFailure { state.value = RuntimeState.Failed(it.message ?: "${distribution.displayName} startup failed") }
+    }.onFailure { state.value = RuntimeState.Failed(it.runtimeStatusText(R.string.l10n_rt_startup_failed, distribution.displayName)) }
 
     override suspend fun stop(mode: StopMode): Result<Unit> = runCatching {
         controller?.close()
@@ -200,7 +202,7 @@ class RootlessDebianBackend(
     fun reportPreparationWaiting() {
         if (state.value == RuntimeState.Preparing) return
         progressTracker.reset()
-        progressReporter.report(RootlessPhase.WAITING, "다른 실행 환경의 설치·관리 작업이 끝나면 시작합니다")
+        progressReporter.report(RootlessPhase.WAITING, runtimeText(R.string.l10n_rt_progress_waiting))
     }
     fun clearPreparationWaiting() {
         if (progressTracker.latest?.update?.phase == RootlessPhase.WAITING) progressTracker.reset()
@@ -227,16 +229,16 @@ class RootlessDebianBackend(
                             onSuccess = {
                                 RootlessEnvironmentProfile.validate(layout).fold(
                                     onSuccess = { RootlessStatus.Ready },
-                                    onFailure = { RootlessStatus.EnvironmentRequired(it.message ?: "기본 환경 보완이 필요합니다") },
+                                    onFailure = { RootlessStatus.EnvironmentRequired(it.runtimeStatusText(R.string.l10n_rt_rootless_environment_required)) },
                                 )
                             },
-                            onFailure = { RootlessStatus.SetupRequired(it.message ?: "APK PRoot loader가 필요합니다") },
+                            onFailure = { RootlessStatus.SetupRequired(it.runtimeStatusText(R.string.l10n_rt_rootless_proot_loader_required)) },
                         )
                     },
-                    onFailure = { RootlessStatus.SetupRequired(it.message ?: "APK PRoot가 필요합니다") },
+                    onFailure = { RootlessStatus.SetupRequired(it.runtimeStatusText(R.string.l10n_rt_rootless_proot_required)) },
                 )
             },
-            onFailure = { RootlessStatus.SetupRequired(it.message ?: "Debian rootfs가 필요합니다") },
+            onFailure = { RootlessStatus.SetupRequired(it.runtimeStatusText(R.string.l10n_rt_rootless_rootfs_required, distribution.displayName)) },
         )
     }
 
@@ -247,13 +249,13 @@ class RootlessDebianBackend(
                 onSuccess = {
                     RootlessEnvironmentProfile.validate(layout).fold(
                         onSuccess = { RootlessStatus.Ready },
-                        onFailure = { RootlessStatus.EnvironmentRequired(it.message ?: "기본 환경 보완이 필요합니다") },
+                        onFailure = { RootlessStatus.EnvironmentRequired(it.runtimeStatusText(R.string.l10n_rt_rootless_environment_required)) },
                     )
                 },
-                onFailure = { RootlessStatus.SetupRequired(it.message ?: "${distribution.displayName} rootfs가 필요합니다") },
+                onFailure = { RootlessStatus.SetupRequired(it.runtimeStatusText(R.string.l10n_rt_rootless_rootfs_required, distribution.displayName)) },
             )
         },
-        onFailure = { RootlessStatus.SetupRequired(it.message ?: RootlessEngine.UE2_UNAVAILABLE) },
+        onFailure = { RootlessStatus.SetupRequired(it.runtimeStatusText(RootlessEngine.UE2_UNAVAILABLE)) },
     )
 }
 
@@ -286,12 +288,11 @@ class RootlessDebianLayout(val root: File, val distribution: RootlessDistributio
     }
 
     fun validateInstalledRootfs(): Result<Unit> = runCatching {
-        require(rootfs.isDirectory) { "${distribution.displayName} rootfs가 설치되지 않았습니다" }
+        requireUser(rootfs.isDirectory, R.string.l10n_rt_rootless_rootfs_missing, distribution.displayName)
         // A ue2 link-store rootfs may hold these as stubs; their data in the store is what runs.
         val linkStore = Ue2LinkStore.storeFor(rootfs)
-        require(Ue2LinkStore.hostFile(linkStore, File(rootfs, "bin/sh")).canExecute()) { "${distribution.displayName} rootfs의 /bin/sh가 없거나 실행할 수 없습니다" }
-        require(distribution.packageExecutables.any { Ue2LinkStore.hostFile(linkStore, File(rootfs, it)).canExecute() }) {
-            "${distribution.displayName} 패키지 관리자가 없거나 실행할 수 없습니다"
-        }
+        requireUser(Ue2LinkStore.hostFile(linkStore, File(rootfs, "bin/sh")).canExecute(), R.string.l10n_rt_rootless_shell_missing, distribution.displayName)
+        requireUser(distribution.packageExecutables.any { Ue2LinkStore.hostFile(linkStore, File(rootfs, it)).canExecute() },
+            R.string.l10n_rt_rootless_package_manager_missing, distribution.displayName)
     }
 }

@@ -13,6 +13,9 @@ import dev.terminal.app.ui.UsbSettingsAction
 import dev.terminal.app.ui.UsbSettingsCommand
 import dev.terminal.app.ui.UsbSettingsScreen
 import dev.terminal.app.ui.UsbSettingsSnapshot
+import dev.terminal.app.ui.parseSessions
+import dev.terminal.app.ui.usbSessionTitles
+import dev.terminal.app.ui.userFacingMessage
 import dev.terminal.runtime.ipc.IRuntimeService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,8 +29,10 @@ class UsbDevicesActivity : TerminalActivity() {
     private var error by mutableStateOf("")
     private var command by mutableStateOf<UsbSettingsCommand?>(null)
     private var storageSelection by mutableStateOf<Pair<String, Int>?>(null)
+    private var sessionTitles by mutableStateOf<Map<String, String>>(emptyMap())
     @Suppress("unused") private val runtimeBinding = RuntimeServiceBinding(this,
-        onConnected = { runtime = it },
+        // A reconnect makes an earlier "service unavailable" message stale.
+        onConnected = { runtime = it; error = "" },
         onDisconnected = { runtime = null; state = null; error = getString(R.string.usb_service_unavailable) },
         onBindFailed = { error = getString(R.string.usb_service_unavailable) })
     private val pickStorage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -44,14 +49,27 @@ class UsbDevicesActivity : TerminalActivity() {
                 val service = runtime ?: return@LaunchedEffect
                 runCatching { withContext(Dispatchers.IO) { service.addUsbStorageTree(selection.first, selection.second) } }
                     .onSuccess { error = if (it.isEmpty()) "" else actionError(it) }
-                    .onFailure { error = getString(R.string.usb_action_failed) }
+                    .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        error = userFacingMessage(it, R.string.usb_action_failed)
+                    }
                 storageSelection = null
             }
             VisiblePolling(runtime, command, storageSelection) {
                 val service = runtime ?: return@VisiblePolling
+                // Report a failure once per failure streak instead of on every poll.
+                var failureReported = false
                 while (true) {
                     runCatching { withContext(Dispatchers.IO) { UsbSettingsSnapshot.parse(JSONObject(service.usbStateJson)) } }
-                        .onSuccess { state = it }.onFailure { state = null; error = getString(R.string.usb_service_unavailable) }
+                        .onSuccess { state = it; failureReported = false }.onFailure {
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                            state = null
+                            if (!failureReported) error = getString(R.string.usb_service_unavailable)
+                            failureReported = true
+                        }
+                    // Titles only label grants; without them the session ID is shown.
+                    runCatching { withContext(Dispatchers.IO) { usbSessionTitles(parseSessions(service.sessionsJson)) } }
+                        .onSuccess { sessionTitles = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     delay(if (state?.requests?.isNotEmpty() == true || state?.diagnostics?.any { it.second > 0 } == true) 1_000 else 10_000)
                 }
             }
@@ -69,11 +87,16 @@ class UsbDevicesActivity : TerminalActivity() {
                         }
                     }
                 }.onSuccess { error = if (it.isEmpty()) "" else actionError(it) }
-                    .onFailure { error = getString(R.string.usb_action_failed) }
+                    .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        error = userFacingMessage(it, R.string.usb_action_failed)
+                    }
                 command = null
             }
             UsbSettingsScreen(state, runtime != null, command != null || storageSelection != null, error,
                 onBack = { finish() }, onCommand = { command = it }, onDismissError = { error = "" },
+                sessionTitles = sessionTitles,
+                searchSection = intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0),
                 onStorage = {
                     runCatching { pickStorage.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or

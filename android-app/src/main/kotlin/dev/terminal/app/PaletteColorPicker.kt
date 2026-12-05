@@ -67,7 +67,8 @@ internal fun PaletteColorPicker(label: String, initialHex: String, onCancel: () 
                 Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f))
         }
         Column {
-            Text("$hueLabel · ${state.hue.roundToInt()}°", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.settings_palette_hue_value, hueLabel, state.hue.roundToInt()),
+                style = MaterialTheme.typography.labelLarge)
             Slider(
                 value = state.hue, onValueChange = { state = state.changeHsv(h = it) }, valueRange = 0f..360f,
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = hueLabel },

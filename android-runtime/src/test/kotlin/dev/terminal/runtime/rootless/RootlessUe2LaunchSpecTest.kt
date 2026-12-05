@@ -1,5 +1,8 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
+import dev.terminal.runtime.runtimeUserMessage
 import dev.terminal.runtime.storage.SharedFolder
 import dev.terminal.runtime.storage.SharedFolderBinding
 import java.io.File
@@ -88,7 +91,7 @@ class RootlessUe2LaunchSpecTest {
         for ((layout, format) in listOf(legacy to "LEGACY_EMULATED", emulated to "EMULATED")) {
             val failure = runCatching { buildRootlessLaunchSpec(layout, engine, "/bin/sh", "/root", emptyMap()) }.exceptionOrNull()
             assertTrue(failure is IllegalArgumentException)
-            assertTrue(failure?.message.orEmpty().contains("ue2는 이 저장 형식($format)을 열지 않습니다"))
+            assertEquals(runtimeText(R.string.l10n_rt_ue2_format_unsupported, format), failure?.message)
         }
     }
 
@@ -99,10 +102,10 @@ class RootlessUe2LaunchSpecTest {
         assertEquals(UE2_MAX_BINDS, buildRootlessLaunchSpec(layout, engine, "/bin/sh", "/root", emptyMap(),
             shares = shares.take(27)).arguments.count { it == "--bind" || it == "--share" })
         val tooMany = runCatching { buildRootlessLaunchSpec(layout, engine, "/bin/sh", "/root", emptyMap(), shares = shares) }
-        assertTrue(tooMany.exceptionOrNull()?.message.orEmpty().contains("32개까지만"))
+        assertEquals(runtimeText(R.string.l10n_rt_ue2_bind_limit, UE2_MAX_BINDS, UE2_MAX_BINDS + 1), tooMany.exceptionOrNull()?.message)
 
         val colon = runCatching { ue2BindOptions(listOf(RootlessBind("/data/a:b", "/mnt/x:y"))) }.exceptionOrNull()
-        assertTrue(colon is IllegalArgumentException && colon.message.orEmpty().contains("':'"))
+        assertTrue(colon is IllegalArgumentException && colon.runtimeUserMessage()?.messageRes == R.string.l10n_rt_ue2_bind_colon)
         // The host side may contain ':' because ue2 splits at the last one.
         assertEquals(listOf("--share", "/data/a:b:/mnt/x"), ue2BindOptions(listOf(RootlessBind("/data/a:b", "/mnt/x", share = true))))
         assertEquals(listOf("--bind", "/data/a/b:/mnt/x"), ue2BindOptions(listOf(RootlessBind("/data//a/b/", "/mnt/x"))))

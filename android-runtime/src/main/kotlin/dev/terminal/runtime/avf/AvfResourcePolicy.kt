@@ -14,7 +14,7 @@ object AvfResourcePolicy {
             ((hostBytes / (1024 * 1024) / 3 / 256) * 256).coerceIn(1024, 4096).toInt()
         if (availableBytes == Long.MAX_VALUE) return target
         val availableBudget = (availableBytes.coerceAtLeast(0) / (1024 * 1024) / 2 / 256) * 256
-        require(availableBudget >= 1024) { "자동 AVF 메모리가 부족합니다. 다른 환경을 중지하거나 메모리 설정을 조정하세요." }
+        dev.terminal.runtime.requireUser(availableBudget >= 1024, dev.terminal.runtime.R.string.l10n_rt_avf_memory_low)
         return minOf(target.toLong(), availableBudget).toInt()
     }
 }

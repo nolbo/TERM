@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_section_display_toolbar">Display and toolbar</string>
+    <string name="settings_section_links_notifications">Links and notifications</string>
+    <string name="settings_section_kitty">kitty</string>
+    <string name="settings_section_devices">External devices</string>
+    <string name="settings_language_system">System default</string>
+    <string name="settings_value_auto_or_range">Enter 0 (automatic) or a value from %1$d to %2$d.</string>
+    <string name="settings_wake_policy_pending">Saved, but not applied yet. It applies when the terminal service reconnects.</string>
+    <string name="settings_battery_optimization_summary">Exclude the app from battery optimization so connections and work continue with the screen off.</string>
+    <string name="settings_font_importing">Adding font…</string>
+    <string name="settings_font_import_unreadable">Could not read the font file. Check that the file is accessible.</string>
+    <string name="settings_font_import_invalid">This font file is not supported. Choose a TTF or OTF file.</string>
+    <string name="settings_font_import_storage">Could not store the font. Check the device storage.</string>
+    <string name="settings_font_delete_title">Delete font?</string>
+    <string name="settings_font_delete_message">“%1$s” is removed from the list. The original file on your device is not deleted.</string>
+    <string name="settings_saved">Saved.</string>
+    <string name="settings_hotkey_value">%1$s: %2$d</string>
+    <string name="settings_hotkey_section_layout">Layout area</string>
+    <string name="settings_palette_hue_value">%1$s · %2$d°</string>
+    <string name="settings_search_profile_summary">Choose a profile, then change this in its editor.</string>
+</resources>

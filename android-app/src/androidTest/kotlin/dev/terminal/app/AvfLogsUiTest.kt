@@ -141,7 +141,7 @@ class AvfLogsUiTest {
             action(R.string.refresh)
             assertEquals(1, refreshCount)
             action(R.string.avf_logs_clear)
-            waitFor { it.text?.toString() == text(R.string.avf_logs_clear_confirmation) }
+            waitFor { it.text?.toString() == text(R.string.misc_avf_logs_clear_message) }
             action(R.string.cancel)
             assertEquals(0, clearCount)
             action(R.string.avf_logs_clear)

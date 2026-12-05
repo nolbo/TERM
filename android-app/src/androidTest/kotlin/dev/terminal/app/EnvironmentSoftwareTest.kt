@@ -247,7 +247,7 @@ class EnvironmentSoftwareTest {
                     click(R.string.cancel)
                     assertTrue(image.exists())
                     click(R.string.environment_distribution_remove)
-                    click(R.string.environment_distribution_remove)
+                    click(R.string.env_remove_software_confirm)
                     await { !image.exists() }
                     assertTrue(home.exists()); assertTrue(workspace.exists()); assertTrue(other.exists())
                     assertEquals(environment.id, SessionProfiles(context).find(profile.id)?.environmentId)
@@ -263,7 +263,7 @@ class EnvironmentSoftwareTest {
                     click(R.string.environment_distribution_remove)
                     await { find { it.isCheckable } != null }
                     assertTrue(requireNotNull(find { it.isCheckable }).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                    click(R.string.environment_distribution_remove)
+                    click(R.string.env_remove_software_confirm)
                     await { !home.exists() }
                     assertTrue(workspace.exists()); assertTrue(other.exists())
                     assertEquals(sibling.id, SessionProfiles(context).find(otherProfile.id)?.environmentId)
@@ -309,7 +309,7 @@ class EnvironmentSoftwareTest {
                         click(R.string.cancel)
                         assertTrue(image.exists()); assertTrue(downloads.exists())
                         deleteAction()
-                        click(R.string.storage_delete)
+                        click(R.string.delete)
                         await { !SessionStorage.root(context.filesDir, runtime, environment.storage.id).exists() && !downloads.exists() }
                     }
                     assertEquals("fixture", other.readText())
@@ -365,9 +365,11 @@ class EnvironmentSoftwareTest {
         manager.enqueueUniqueWork(workName, ExistingWorkPolicy.KEEP, work).result.get(5, TimeUnit.SECONDS)
         try {
             withRuntime { service ->
-                assertTrue(service.operateEnvironment(environment.id.value, "REMOVE_SOFTWARE").contains("이미지 설치 중"))
+                // The service resolves the same localized resource as this target context.
+                val installing = context.getString(dev.terminal.runtime.R.string.l10n_rt_environment_remove_while_installing)
+                assertEquals(installing, service.operateEnvironment(environment.id.value, "REMOVE_SOFTWARE"))
                 assertFalse(JSONObject(service.getEnvironmentSoftwareJson(environment.id.value)).getBoolean("canRemove"))
-                assertTrue(service.deleteEnvironment(environment.id.value).contains("이미지 설치 중"))
+                assertEquals(installing, service.deleteEnvironment(environment.id.value))
                 val environments = JSONArray(service.environmentsJson)
                 assertFalse((0 until environments.length()).map { environments.getJSONObject(it) }
                     .single { it.getString("id") == environment.id.value }.getBoolean("canDelete"))

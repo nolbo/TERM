@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Environments -->
+    <string name="env_load_failed">Couldn’t load the environments.</string>
+    <string name="env_rename_failed">Couldn’t rename the environment.</string>
+    <string name="env_delete_failed">Couldn’t delete the environment.</string>
+    <string name="env_storage_access_failed">Couldn’t change storage access.</string>
+    <string name="env_operation_failed">Couldn’t complete the environment operation.</string>
+    <string name="env_image_install_failed">Couldn’t start the image installation.</string>
+    <string name="env_cancel_install_failed">Couldn’t cancel the installation.</string>
+    <string name="env_delete_title">Delete this environment?</string>
+    <string name="env_remove_software_title">Remove the distribution?</string>
+    <string name="env_remove_software_confirm">Remove</string>
+    <string name="env_name_empty">Enter a name.</string>
+    <plurals name="env_name_too_long">
+        <item quantity="one">Use at most %1$d character.</item>
+        <item quantity="other">Use at most %1$d characters.</item>
+    </plurals>
+    <string name="env_name_control">Line breaks and control characters aren’t allowed.</string>
+    <string name="env_copy_value">Copy %1$s</string>
+    <string name="env_session_untitled">Untitled session</string>
+
+    <!-- AVF image management -->
+    <string name="env_avf_update_components_title">Update guest components?</string>
+    <string name="env_avf_update_image_title">Update the whole image?</string>
+    <string name="env_avf_update_confirm">Update</string>
+    <string name="env_avf_rollback_title">Restore the previous image?</string>
+    <string name="env_avf_rollback_confirm">Restore</string>
+    <string name="env_avf_discard_title">Delete the kept previous images?</string>
+
+    <!-- Backup -->
+    <string name="env_backup_load_failed">Couldn’t load backup operations.</string>
+    <string name="env_backup_start_failed">Couldn’t start the operation. Check that no other backup or restore is running.</string>
+    <string name="env_backup_cancel_failed">Couldn’t cancel the operation.</string>
+    <string name="env_backup_export_failed">Couldn’t create the backup. Stop the environment, check the destination and try again.</string>
+    <string name="env_backup_inspect_failed">Couldn’t read the backup file. Check the file and password.</string>
+    <string name="env_backup_error_incompatible">This backup was made for a different device architecture and can’t be restored here.</string>
+    <string name="env_backup_error_unsupported_format">This backup format isn’t supported by this version of the app.</string>
+    <string name="env_backup_error_wrong_password">The password is incorrect, or the backup file is damaged.</string>
+    <string name="env_backup_error_damaged">The backup file is damaged or incomplete. Choose another copy.</string>
+    <string name="env_backup_error_busy">The environment changed while it was being backed up. Stop the environment and try again.</string>
+    <string name="env_backup_restore_failed">Couldn’t restore the backup. Check the file and password and try again.</string>
+    <string name="env_backup_interrupted">The app stopped and the operation was interrupted. Try again with the same file and password.</string>
+    <plurals name="env_backup_password_short">
+        <item quantity="one">Enter at least %1$d character.</item>
+        <item quantity="other">Enter at least %1$d characters.</item>
+    </plurals>
+    <string name="env_backup_password_mismatch">The passwords don’t match.</string>
+    <string name="env_backup_password_show">Show password</string>
+    <string name="env_backup_password_hide">Hide password</string>
+    <string name="env_backup_need_destination">To start the backup, choose where to save it.</string>
+    <string name="env_backup_need_consent">To start the backup, agree to include shared data.</string>
+    <plurals name="env_backup_need_password">
+        <item quantity="one">To start the backup, enter a password of at least %1$d character.</item>
+        <item quantity="other">To start the backup, enter a password of at least %1$d characters.</item>
+    </plurals>
+    <string name="env_backup_need_match">To start the backup, enter the same password in Confirm password.</string>
+    <string name="env_backup_loading">Loading the environment…</string>
+
+    <!-- Workspaces -->
+    <string name="env_workspace_load_failed">Couldn’t load workspaces.</string>
+    <string name="env_workspace_save_failed">Couldn’t save the workspace.</string>
+    <string name="env_workspace_delete_failed">Couldn’t delete the workspace.</string>
+    <string name="env_workspace_launch_failed">Couldn’t start a session from the launch configuration. Check its profile.</string>
+
+    <!-- Shared directories -->
+    <string name="env_shared_load_failed">Couldn’t load shared directories.</string>
+    <string name="env_shared_save_failed">Couldn’t save the shared directory.</string>
+    <string name="env_shared_delete_failed">Couldn’t delete the shared directory.</string>
+    <string name="env_shared_delete_title">Delete this shared directory?</string>
+
+    <!-- Share to Linux -->
+    <string name="env_share_label">Send to Linux</string>
+    <string name="env_share_title">Sending to Linux</string>
+    <string name="env_share_preparing">Preparing the file…</string>
+    <string name="env_share_progress">%1$s / %2$s</string>
+    <string name="env_share_done">Sent to Linux: %1$s</string>
+    <string name="env_share_failed">Couldn’t send the file to Linux.</string>
+    <string name="env_share_open_failed">Couldn’t open the shared file.</string>
+    <string name="env_share_copy_failed">Couldn’t copy the file. Check free storage and try again.</string>
+    <string name="env_share_interrupted">Sending was interrupted. Share the file again.</string>
+</resources>

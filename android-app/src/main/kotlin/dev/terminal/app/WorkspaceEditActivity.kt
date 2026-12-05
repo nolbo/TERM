@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.compose.runtime.*
 import dev.terminal.app.ui.WorkspaceEditScreen
+import dev.terminal.app.ui.userFacingMessage
 import dev.terminal.runtime.session.SessionProfile
 
 class WorkspaceEditActivity : WorkspaceSettingsActivity() {
@@ -18,10 +19,12 @@ class WorkspaceEditActivity : WorkspaceSettingsActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val requestedId = intent.getStringExtra(EXTRA_ID)
-        compose { WorkspaceEditScreen(requestedId, state, profiles, error, saving || !connected,
-            onBack = { finish() },
+        // Only a running save or delete holds the page; a lost runtime connection never traps the user
+        // (Back still leaves, and Save reports the disconnection on the page).
+        compose { WorkspaceEditScreen(requestedId, state, profiles, error, saving,
+            onBack = { finish() }, onErrorShown = { error = null }, onRetry = { error = null; refresh() },
             onSave = { workspace -> mutate({ finish() }) { it.saveWorkspace(workspace.json().toString()) } },
-            onDelete = { id -> mutate({ finish() }) { it.deleteWorkspace(id) } },
+            onDelete = { id -> mutate({ finish() }, R.string.env_workspace_delete_failed) { it.deleteWorkspace(id) } },
             onRun = { workspace, launch ->
                 runCatching {
                     val store = SessionProfiles(this)
@@ -30,7 +33,7 @@ class WorkspaceEditActivity : WorkspaceSettingsActivity() {
                     startActivity(Intent(this, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         .putExtra("workspace-launch", spec.toJson().toString()).putExtra("workspace-id", workspace.id))
-                }.onFailure { error = it.message }
+                }.onFailure { error = userFacingMessage(it, R.string.env_workspace_launch_failed) }
             }) }
     }
 

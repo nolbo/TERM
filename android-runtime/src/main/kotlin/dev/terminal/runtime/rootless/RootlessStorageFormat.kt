@@ -1,5 +1,8 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserArgumentException
+import dev.terminal.runtime.requireUser
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -32,9 +35,7 @@ internal object RootlessStorageFormat {
     fun resolveForLaunch(root: Path): LaunchFormat {
         val marker = root.resolve(MARKER)
         if (Files.notExists(marker, NOFOLLOW_LINKS)) return LaunchFormat.LEGACY_EMULATED
-        require(Files.isRegularFile(marker, NOFOLLOW_LINKS)) {
-            "Rootless 저장 형식 표시가 올바른 일반 파일이 아닙니다. 기존 설치를 보존했습니다"
-        }
+        requireUser(Files.isRegularFile(marker, NOFOLLOW_LINKS), R.string.l10n_rt_storage_marker_invalid)
         val value = Files.newInputStream(marker, NOFOLLOW_LINKS).use { input ->
             val bytes = ArrayList<Byte>()
             repeat(maxOf(NATIVE_LINKS.length, EMULATED_LINKS.length, UE2_LINK_STORE_VALUE.length) + 1) {
@@ -48,8 +49,7 @@ internal object RootlessStorageFormat {
             NATIVE_LINKS -> LaunchFormat.NATIVE
             EMULATED_LINKS -> LaunchFormat.EMULATED
             UE2_LINK_STORE_VALUE -> LaunchFormat.UE2_LINK_STORE
-            else -> throw IllegalArgumentException(
-                "지원하지 않거나 손상된 Rootless 저장 형식입니다. 기존 설치를 보존했습니다")
+            else -> throw RuntimeUserArgumentException(R.string.l10n_rt_storage_format_unsupported)
         }
     }
 

@@ -1,5 +1,8 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.requireUser
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -9,13 +12,13 @@ import java.nio.file.StandardOpenOption.WRITE
 /** Seed only shell defaults. Never copy image credentials or overwrite existing user files/links. */
 internal fun configureRootlessLoginHome(layout: RootlessDebianLayout) {
     val home = layout.home.toPath()
-    require(Files.isDirectory(home, NOFOLLOW_LINKS)) { "배포판 홈은 실제 디렉터리여야 합니다" }
+    requireUser(Files.isDirectory(home, NOFOLLOW_LINKS), R.string.l10n_rt_home_not_directory)
     fun seed(name: String, required: Boolean = true) {
         if (Files.exists(home.resolve(name), NOFOLLOW_LINKS)) return
         val content = readRootlessFile(layout.rootfs, "root/$name")
             ?: readRootlessFile(layout.rootfs, "etc/skel/$name")
         if (content == null) {
-            check(!required) { "배포판 이미지에 기본 $name 파일이 없습니다" }
+            checkUser(!required, R.string.l10n_rt_home_default_missing, name)
             return
         }
         try {

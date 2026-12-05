@@ -26,6 +26,9 @@ import java.util.concurrent.TimeUnit
 class SessionNotificationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    /** The runtime's localized notification title, resolved in the same locale as the service. */
+    private fun sessionsTitle(count: Int) =
+        context.resources.getQuantityString(dev.terminal.runtime.R.plurals.l10n_rt_notification_sessions, count, count)
     private val manager = context.getSystemService(NotificationManager::class.java)
     private var bound = false
     private val connections = LinkedBlockingQueue<IRuntimeService>()
@@ -50,10 +53,10 @@ class SessionNotificationTest {
                     await("new session") { running(service).size == before.size + 1 }
                     owned += running(service) - before
                 }
-                await("two-session notification without app name") { notificationTitle() == "실행 중인 세션 2개" }
+                await("two-session notification without app name") { notificationTitle() == sessionsTitle(2) }
                 val first = owned.first()
                 service.terminateSession(first)
-                await("one-session notification without app name") { notificationTitle() == "실행 중인 세션 1개" }
+                await("one-session notification without app name") { notificationTitle() == sessionsTitle(1) }
                 owned.remove(first)
                 service.terminateSession(owned.single())
                 await("last exit removes notification") { running(service).isEmpty() && !hasNotification() }
@@ -79,7 +82,7 @@ class SessionNotificationTest {
                     await("new session") { running(service).size == before.size + 1 }
                     owned += running(service) - before
                 }
-                await("two-session notification") { notificationTitle().contains("2개") }
+                await("two-session notification") { notificationTitle() == sessionsTitle(2) }
                 val notification = manager.activeNotifications.single { it.id == 1001 }
                 assertTrue(notification.isOngoing)
                 assertTrue(notification.notification.flags and Notification.FLAG_AUTO_CANCEL == 0)
@@ -98,7 +101,7 @@ class SessionNotificationTest {
                 assertTrue(running(service).containsAll(owned))
                 val first = owned.first()
                 service.terminateSession(first)
-                await("one-session notification") { notificationTitle().contains("1개") }
+                await("one-session notification") { notificationTitle() == sessionsTitle(1) }
                 owned.remove(first)
                 // Natural shell exit must release foreground ownership too.
                 service.writeSessionInput(owned.single(), "exit\n".toByteArray())
@@ -147,9 +150,9 @@ class SessionNotificationTest {
                         await("session ${it + 1}") { running(service).size == it + 1 }
                         owned += running(service)
                     }
-                    await("two-session action") { notificationTitle().contains("2개") }
+                    await("two-session action") { notificationTitle() == sessionsTitle(2) }
                     val action = manager.activeNotifications.single { it.id == 1001 }
-                        .notification.actions.single { it.title.toString() == "모든 세션 종료" }
+                        .notification.actions.single { it.title.toString() == context.getString(dev.terminal.runtime.R.string.l10n_rt_notification_end_all) }
                     assertTrue(action.actionIntent.isImmutable)
                     if (background) {
                         activity.moveToState(Lifecycle.State.DESTROYED)

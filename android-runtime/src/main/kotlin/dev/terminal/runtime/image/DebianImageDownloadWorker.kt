@@ -6,6 +6,7 @@ import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import dev.terminal.image.BundledAvfImageCatalog
+import dev.terminal.runtime.runtimeFailureText
 import dev.terminal.image.AvfImageInstaller
 import dev.terminal.image.AvfImageLayout
 import dev.terminal.image.AvfImageRelease
@@ -44,6 +45,7 @@ class DebianImageDownloadWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         workContext = currentCoroutineContext()
+        dev.terminal.runtime.RuntimeUserText.install(applicationContext)
         startedAt = android.os.SystemClock.elapsedRealtime()
         val releaseId = inputData.getString(KEY_RELEASE_ID) ?: return@withContext failure("Missing release ID")
         val release = BundledAvfImageCatalog.find(releaseId) ?: return@withContext failure("Unknown approved AVF release")
@@ -84,7 +86,8 @@ class DebianImageDownloadWorker(
             AvfArtifactDownloader { isStopped }.downloadVerified(release.manifestUri,
                 stagingRoot.resolve(AvfImageLayout.MANIFEST_FILE), 64 * 1024, release.manifestSha256, cacheRoot)
             if (AvfImageVerifier.sha256(stagingRoot.resolve(AvfImageLayout.MANIFEST_FILE), ::checkCancellation) != release.manifestSha256) {
-                return@withContext failure("Downloaded manifest checksum does not match catalog")
+                return@withContext failure("Downloaded manifest checksum does not match catalog",
+                    dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_catalog_mismatch))
             }
             val manifest = AvfImageVerifier.parse(stagingRoot.resolve(AvfImageLayout.MANIFEST_FILE))
             check(manifest.guestDistribution == release.distribution) {
@@ -117,10 +120,11 @@ class DebianImageDownloadWorker(
                 retryDownload = true
                 dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.retry", storageId, error = error)
                 Result.retry()
-            } else failure(error.message ?: "Download failed")
+            } else failure(error.message ?: "Download failed",
+                dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_download_failed))
         } catch (error: Exception) {
             dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.failed", storageId, error = error)
-            failure(error.message ?: "Image download failed")
+            failure(error.message ?: error.javaClass.simpleName, applicationContext.runtimeFailureText(error))
         } finally {
             AvfImageDownloadStaging.finish(target, id, retryDownload, isStopped)
         }
@@ -200,28 +204,32 @@ class DebianImageDownloadWorker(
     private fun foregroundInfo(): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         if (!notificationChannelCreated) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "AVF 이미지 설치", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID,
+                dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_notification_channel), NotificationManager.IMPORTANCE_LOW))
             notificationChannelCreated = true
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_terminal)
-            .setContentTitle("AVF Linux 이미지 설치")
-            .setContentText(when (lastProgress.getString(AvfImageInstallMonitor.KEY_PHASE)) {
-                "MANIFEST" -> "설치 정보 확인 중"
-                "DOWNLOAD" -> "이미지 다운로드 및 압축 해제 중"
-                "VERIFY" -> "이미지 무결성 검증 중"
-                "INSTALL" -> "이미지 설치 및 최종 검증 중"
-                "BOOT" -> "배포판 초기 실행 준비 중"
-                "APT_REFRESH" -> "최신 패키지 목록을 가져오는 중"
-                "UPDATE" -> "게스트 구성요소 갱신 및 사용자 데이터 이전 중"
-                "COMPLETE" -> "이미지 설치 완료"
-                else -> "이미지 설치 준비 중"
-            })
+            .setContentTitle(dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_notification_title))
+            .setContentText(applicationContext.getString(when (lastProgress.getString(AvfImageInstallMonitor.KEY_PHASE)) {
+                "MANIFEST" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_manifest
+                "DOWNLOAD" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_download
+                "VERIFY" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_verify
+                "INSTALL" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_install
+                "BOOT" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_boot
+                "APT_REFRESH" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_apt_refresh
+                "UPDATE" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_update
+                "COMPLETE" -> dev.terminal.runtime.R.string.l10n_rt_image_notification_complete
+                else -> dev.terminal.runtime.R.string.l10n_rt_image_notification_preparing
+            }))
             .setOngoing(true).setProgress(0, 0, true).build()
         return ForegroundInfo(id.hashCode() and Int.MAX_VALUE, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    private fun failure(message: String): Result {
+    /** [diagnostic] is logged only; the app shows [message], which is always localized. */
+    private fun failure(diagnostic: String,
+        message: String = dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_install_failed)): Result {
+        android.util.Log.w("TERM", "AVF image work failed: $diagnostic")
         dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.failed", inputData.getString(KEY_STORAGE_ID),
             lastProgress.getString(AvfImageInstallMonitor.KEY_PHASE))
         return Result.failure(failureData(lastProgress, message))

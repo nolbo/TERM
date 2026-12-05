@@ -186,7 +186,7 @@ storage; existing installs and Environments are never converted.
 `RootlessDebianBackend`, `RootlessEnvironmentSetup` and `RootlessSessionController`;
 PTY, attach/detach and service ownership are unchanged and do not know the
 engine; the UI only names the engine that is not the device default
-("Userspace Linux (PRoot)" or "Userspace Linux (ue2)");
+("Userspace Linux (standard engine)" for PRoot or "Userspace Linux (new engine, ue2)");
 see [RUNTIMES.md](RUNTIMES.md#userspace-engine-v2).
 
 AVF Linux is a separate, optional real-kernel environment. It requires device

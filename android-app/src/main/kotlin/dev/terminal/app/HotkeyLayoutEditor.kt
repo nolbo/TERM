@@ -254,10 +254,35 @@ internal fun EditableHotkeyPreview(
                             HotkeyCorner.BottomRight -> R.string.hotkey_bottom_right
                         })
                         val description = stringResource(R.string.hotkey_resize_handle, layout.keys[selectedIndex].name, cornerName)
-                        Box(Modifier.offset(x + (if (corner.left) 0.dp else width) - 16.dp,
-                            y + (if (corner.top) 0.dp else height) - 16.dp).size(32.dp).zIndex(2f)
+                        val handleIndex = selectedIndex
+                        // Resize from this corner without dragging, so the focusable handle is never a dead stop.
+                        val handleActions = listOf(
+                            actionLabels[4] to Offset(if (corner.left) -1f else 1f, 0f),
+                            actionLabels[5] to Offset(if (corner.left) 1f else -1f, 0f),
+                            actionLabels[6] to Offset(0f, if (corner.top) -1f else 1f),
+                            actionLabels[7] to Offset(0f, if (corner.top) 1f else -1f),
+                        ).map { (label, delta) ->
+                            CustomAccessibilityAction(label) {
+                                if (drag != null) return@CustomAccessibilityAction false
+                                val bounds = transformHotkeyBounds(sourceBounds[handleIndex], delta.x, delta.y, layout.columns, corner)
+                                val updated = resolveHotkeyPlacement(layout, handleIndex, bounds) ?: layout
+                                if (updated != layout) { change(updated); true } else false
+                            }
+                        }
+                        // 48dp touch target that sits mostly outside the key and overlaps it by at most a
+                        // quarter of its smaller side, so the key's middle stays free for a long-press
+                        // move. The visible 12dp dot stays on the corner.
+                        val handleInset = minOf(12.dp, width / 4, height / 4)
+                        val dotX = if (corner.left) HandleTouchSize - handleInset else handleInset
+                        val dotY = if (corner.top) HandleTouchSize - handleInset else handleInset
+                        Box(Modifier.offset(x + (if (corner.left) -(HandleTouchSize - handleInset) else width - handleInset),
+                            y + (if (corner.top) -(HandleTouchSize - handleInset) else height - handleInset))
+                            .size(HandleTouchSize).zIndex(2f)
                             .onGloballyPositioned { handles[corner] = it }
-                            .semantics { contentDescription = description }
+                            .semantics {
+                                contentDescription = description
+                                customActions = handleActions
+                            }
                             .pointerInput(layout, selectedIndex, corner) {
                                 detectDragGestures(
                                     onDragStart = { local -> handles[corner]?.takeIf { it.isAttached }
@@ -269,8 +294,8 @@ internal fun EditableHotkeyPreview(
                                     onDragEnd = ::finish,
                                     onDragCancel = { drag = null },
                                 )
-                            }, contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(12.dp).background(selectionColor, CircleShape)
+                            }) {
+                            Box(Modifier.offset(dotX - 6.dp, dotY - 6.dp).size(12.dp).background(selectionColor, CircleShape)
                                 .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape))
                         }
                     }
@@ -295,3 +320,5 @@ internal fun EditableHotkeyPreview(
         }
     }
 }
+
+private val HandleTouchSize = 48.dp

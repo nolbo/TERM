@@ -17,7 +17,8 @@ class SharedFoldersActivity : TerminalActivity() {
             observing?.cancel()
             observing = lifecycleScope.launch { refresh() }
         },
-        onDisconnected = { error = getString(R.string.runtime_disconnected) })
+        onDisconnected = { error = getString(R.string.runtime_disconnected) },
+        onBindFailed = { error = getString(R.string.runtime_disconnected) })
     private val runtime: IRuntimeService? get() = binding.runtime
     private val order by lazy { SettingsListOrder(this, SettingsListOrder.SHARED_FOLDERS) }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,12 +31,22 @@ class SharedFoldersActivity : TerminalActivity() {
                     order.reorder(current.folders.map { it.id }, ids)
                     snapshot = current.copy(folders = order.apply(current.folders) { it.id })
                 }
-            }) }
+            },
+            onRetry = {
+                error = null
+                observing?.cancel()
+                observing = lifecycleScope.launch { refresh() }
+            },
+            onErrorShown = { error = null }) }
     }
     override fun onStop() { observing?.cancel(); observing = null; super.onStop() }
     private suspend fun refresh() {
-        val service = runtime ?: return
+        // Without a service, Retry binds again; onConnected reads once it connects.
+        val service = runtime ?: run { if (!binding.retry()) error = getString(R.string.runtime_disconnected); return }
         val result = withContext(Dispatchers.IO) { runCatching { SharedFoldersSnapshot.parse(service.sharedFoldersJson) } }
-        if (runtime === service) { snapshot = result.getOrNull()?.let { it.copy(folders = order.apply(it.folders) { folder -> folder.id }) }; if (result.isFailure) error = result.exceptionOrNull()?.message }
+        if (runtime !== service) return
+        // A loaded list stays when a later read fails; the failure is shown on the page.
+        result.onSuccess { loaded -> snapshot = loaded.copy(folders = order.apply(loaded.folders) { folder -> folder.id }); error = null }
+            .onFailure { error = userFacingMessage(it, R.string.env_shared_load_failed) }
     }
 }

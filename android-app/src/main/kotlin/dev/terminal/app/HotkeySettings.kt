@@ -34,8 +34,15 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.terminal.app.ui.DiscardChangesDialog
 import dev.terminal.app.ui.FloatingToolbarAction
+import dev.terminal.app.ui.LocalPageSnackbar
+import dev.terminal.app.ui.SettingsDescription
+import dev.terminal.app.ui.SettingsGroup
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.SettingsSectionTitle
+import dev.terminal.app.ui.TextEntryAlertDialog
+import dev.terminal.app.ui.settingsItemSurface
 import dev.terminal.app.ui.SettingsExpansionContent
 import dev.terminal.app.ui.SettingsExpansionIcon
 import dev.terminal.app.ui.TerminalOnStatusBlueContainer
@@ -258,48 +265,54 @@ internal fun HotkeySettings(preferences: SharedPreferences, onBack: () -> Unit) 
         stringResource(R.string.settings_hotkeys_title), leave,
         floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
+            // Whole-screen editor: Save stays on this page, resets the baseline and confirms.
+            val snackbar = LocalPageSnackbar.current
+            val savedMessage = stringResource(R.string.settings_saved)
             HorizontalFloatingToolbar(expanded = true) {
-                FloatingToolbarAction(stringResource(R.string.hotkey_restore_saved), R.drawable.ic_material_symbol_undo_24,
+                FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
                     enabled = draft != saved, onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                        draft = saved
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        preferences.edit().putString(KEY_HOTKEYS, draft).apply()
+                        saved = draft
+                        snackbar?.show(savedMessage)
                     })
                 FloatingToolbarAction(stringResource(R.string.hotkey_add), R.drawable.ic_material_symbol_add_24,
                     enabled = layout.keys.size < MAX_HOTKEYS, onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                         editingIndex = layout.keys.size
                     })
-                FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
-                    enabled = true, onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                        preferences.edit().putString(KEY_HOTKEYS, draft).apply()
-                        saved = draft
+                FloatingToolbarAction(stringResource(R.string.hotkey_restore_saved), R.drawable.ic_material_symbol_undo_24,
+                    enabled = draft != saved, onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                        draft = saved
                     })
             }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it }.verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp,
-                bottom = FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(R.string.settings_hotkeys_description), style = MaterialTheme.typography.bodyLarge)
-            Card(shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            SettingsDescription(stringResource(R.string.settings_hotkeys_description))
+            Column(Modifier.fillMaxWidth()) {
+                SettingsSectionTitle(R.string.settings_hotkey_section_layout)
+                SettingsGroup {
                     val minimumColumns = kotlin.math.ceil(hotkeyBounds(layout).maxOf { it.right }).toInt().coerceAtLeast(2)
-                    HotkeySizeControl(R.string.hotkey_columns, layout.columns, minimumColumns..10) {
+                    HotkeySizeControl(R.string.hotkey_columns, layout.columns, minimumColumns..10,
+                        supporting = R.string.hotkey_canvas_support) {
                         update(resizeHotkeyCanvas(layout, it))
                     }
-                    Text(stringResource(R.string.hotkey_canvas_support), style = MaterialTheme.typography.bodySmall)
                     HotkeySizeControl(R.string.hotkey_font_size, layout.fontSize, 10..24) { update(layout.copy(fontSize = it)) }
                 }
             }
-            Text(stringResource(R.string.hotkey_preview), style = MaterialTheme.typography.titleMedium)
-            EditableHotkeyPreview(
-                layout = layout, scrollState = scrollState,
-                viewportBounds = { viewport?.takeIf { it.isAttached }?.boundsInRoot() },
-                onChange = update,
-                onEdit = { editingIndex = it },
-            )
+            Column(Modifier.fillMaxWidth()) {
+                SettingsSectionTitle(R.string.hotkey_preview)
+                EditableHotkeyPreview(
+                    layout = layout, scrollState = scrollState,
+                    viewportBounds = { viewport?.takeIf { it.isAttached }?.boundsInRoot() },
+                    onChange = update,
+                    onEdit = { editingIndex = it },
+                )
+            }
         }
     }
     if (editingIndex >= 0) {
@@ -315,26 +328,33 @@ internal fun HotkeySettings(preferences: SharedPreferences, onBack: () -> Unit) 
             onDismiss = { editingIndex = -1 },
         )
     }
-    if (discardVisible) AlertDialog(
-        onDismissRequest = { discardVisible = false }, title = { Text(stringResource(R.string.hotkey_discard)) },
-        confirmButton = { TextButton(onClick = onBack, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.confirm)) } },
-        dismissButton = { TextButton(onClick = { discardVisible = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } },
+    if (discardVisible) DiscardChangesDialog(
+        onDiscard = { discardVisible = false; onBack() },
+        onDismiss = { discardVisible = false },
     )
 }
 
+/** A slider row inside a [SettingsGroup]: label with the current value, optional help, slider. */
 @Composable
-private fun HotkeySizeControl(title: Int, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+private fun HotkeySizeControl(title: Int, value: Int, range: IntRange, supporting: Int? = null, onChange: (Int) -> Unit) {
     val haptics = LocalTerminalHaptics.current
     val label = stringResource(title)
-    Text("$label: $value", style = MaterialTheme.typography.labelLarge)
-    Slider(value = value.toFloat(), onValueChange = {
-        val updated = kotlin.math.round(it).toInt()
-        if (updated != value) haptics.performDenseHapticFeedback(HapticFeedbackType.KeyboardTap)
-        onChange(updated)
-    },
-        valueRange = range.first.toFloat()..range.last.toFloat(), steps = (range.last - range.first - 1).coerceAtLeast(0),
-        enabled = range.first < range.last,
-        modifier = Modifier.semantics { contentDescription = label })
+    Column(Modifier.fillMaxWidth().settingsItemSurface().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.settings_hotkey_value, label, value), style = MaterialTheme.typography.bodyLarge)
+        supporting?.let {
+            Text(stringResource(it), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Slider(value = value.toFloat(), onValueChange = {
+            val updated = kotlin.math.round(it).toInt()
+            if (updated != value) haptics.performDenseHapticFeedback(HapticFeedbackType.KeyboardTap)
+            onChange(updated)
+        },
+            valueRange = range.first.toFloat()..range.last.toFloat(), steps = (range.last - range.first - 1).coerceAtLeast(0),
+            enabled = range.first < range.last,
+            modifier = Modifier.semantics { contentDescription = label })
+    }
 }
 
 @Composable
@@ -348,12 +368,11 @@ private fun HotkeyEditDialog(
     val hotkey = initial.copy(name = name.trim(), shortcut = shortcut.trim().uppercase(Locale.ROOT))
     val valid = validHotkey(hotkey)
     val haptics = LocalTerminalHaptics.current
-    AlertDialog(
-        modifier = Modifier.imePadding(),
+    TextEntryAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (index == count) R.string.hotkey_add else R.string.hotkey_edit)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        title = stringResource(if (index == count) R.string.hotkey_add else R.string.hotkey_edit),
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.hotkey_name)) },
                     singleLine = true, isError = name.isNotEmpty() && (name.isBlank() || name.length > 32 || name.any { it.isISOControl() }),
                     supportingText = { Text(stringResource(R.string.hotkey_name_support)) })

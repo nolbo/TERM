@@ -22,6 +22,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_launcher_name"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:localeConfig="@xml/locales_config"
         android:theme="@style/Theme.DroidTerminal">
         <!-- TerminalApplication provides on-demand WorkManager configuration. -->
@@ -37,20 +38,23 @@
             android:exported="false">
             <meta-data android:name="autoStoreLocales" android:value="true" />
         </service>
-        <activity android:name=".EnvironmentActivity" android:exported="false" />
-        <activity android:name=".EnvironmentDetailActivity" android:exported="false" />
-        <activity android:name=".EnvironmentBackupActivity" android:exported="false" />
-        <activity android:name=".ProfilesActivity" android:exported="false" />
-        <activity android:name=".WorkspacesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".WorkspaceEditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".WorkspaceLaunchEditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".SharedFoldersActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".SharedFolderCreateActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".SharedFolderEditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".ProfileEditActivity" android:exported="false" />
+        <activity android:name=".EnvironmentActivity" android:label="@string/storage_title" android:exported="false" />
+        <activity android:name=".EnvironmentDetailActivity" android:label="@string/storage_settings" android:exported="false" />
+        <activity android:name=".EnvironmentBackupActivity" android:label="@string/backup_title" android:exported="false" />
+        <activity android:name=".ProfilesActivity" android:label="@string/profiles" android:exported="false" />
+        <activity android:name=".WorkspacesActivity" android:label="@string/workspaces_title" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".WorkspaceEditActivity" android:label="@string/workspace_settings" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".WorkspaceLaunchEditActivity" android:label="@string/workspace_launch_settings" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".SharedFoldersActivity" android:label="@string/shared_folders_title" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".SharedFolderCreateActivity" android:label="@string/shared_folder_create" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".SharedFolderEditActivity" android:label="@string/shared_folder_settings" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ProfileEditActivity" android:label="@string/profile_settings" android:exported="false" />
+        <!-- Screen activities carry their title as the accessibility window title. MainActivity and the
+             launcher SetupActivity keep the app name (the launcher shows SetupActivity's label). -->
         <activity
             android:name=".MainActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SetupActivity" android:exported="true">
             <intent-filter>
@@ -58,9 +62,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".SettingsActivity" android:exported="false" />
-        <activity android:name=".AppUpdatesActivity" android:exported="false" />
-        <activity android:name=".AppInfoActivity" android:exported="false" />
+        <activity android:name=".SettingsActivity" android:label="@string/settings" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".AppUpdatesActivity" android:label="@string/app_updates" android:exported="false" />
+        <activity android:name=".AppInfoActivity" android:label="@string/app_info" android:exported="false" />
         <provider
             android:name=".AppUpdateFileProvider"
             android:authorities="${applicationId}.app-updates"
@@ -68,27 +72,29 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/app_update_paths" />
         </provider>
-        <activity android:name=".SettingsDetailActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".UserspaceLinuxSettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".PaletteEditorActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".CrashReportActivity" android:exported="false" />
-        <activity android:name=".DiagnosticsActivity" android:exported="false" />
-        <activity android:name=".NativeDiagnosticsActivity" android:exported="false" />
-        <activity android:name=".UserspaceLinuxDiagnosticsActivity" android:exported="false" />
-        <activity android:name=".AvfLinuxDiagnosticsActivity" android:exported="false" />
-        <activity android:name=".AvfLogsActivity" android:exported="false" />
-        <activity android:name=".MemoryDiagnosticsActivity" android:exported="false" />
-        <activity android:name=".CrashReportsActivity" android:exported="false" />
-        <activity android:name=".SessionInfoActivity" android:exported="false" />
-        <activity android:name=".LocalServicesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".UsbDevicesActivity" android:exported="false" />
+        <activity android:name=".SettingsDetailActivity" android:label="@string/settings" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".UserspaceLinuxSettingsActivity" android:label="@string/settings_userspace_title" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".PaletteEditorActivity" android:label="@string/customize_palette" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".CrashReportActivity" android:label="@string/crash_report_title" android:exported="false" />
+        <activity android:name=".DiagnosticsActivity" android:label="@string/settings_diagnostics_title" android:exported="false" />
+        <activity android:name=".NativeDiagnosticsActivity" android:label="@string/runtime_native_title" android:exported="false" />
+        <activity android:name=".UserspaceLinuxDiagnosticsActivity" android:label="@string/userspace_diagnostics_title" android:exported="false" />
+        <activity android:name=".AvfLinuxDiagnosticsActivity" android:label="@string/avf_diagnostics_title" android:exported="false" />
+        <activity android:name=".AvfLogsActivity" android:label="@string/avf_logs_title" android:exported="false" />
+        <activity android:name=".MemoryDiagnosticsActivity" android:label="@string/memory_diagnostics_title" android:exported="false" />
+        <activity android:name=".CrashReportsActivity" android:label="@string/crash_reports_title" android:exported="false" />
+        <activity android:name=".SessionInfoActivity" android:label="@string/session_info_title" android:exported="false" />
+        <activity android:name=".LocalServicesActivity" android:label="@string/local_services_title" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".UsbDevicesActivity" android:label="@string/usb_title" android:exported="false" />
         <activity
             android:name=".ShareToLinuxActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:label="@string/env_share_label"
+            android:theme="@style/Theme.DroidTerminal.Share"
             android:exported="true">
-            <intent-filter>
+            <!-- The share sheet shows this label instead of the app name. -->
+            <intent-filter android:label="@string/env_share_label">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />

@@ -95,7 +95,7 @@ object LegacyWorkspaces {
         // preserve the link but delete its contents with the rootfs. Fail before any removal.
         Files.walkFileTree(source.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
             override fun visitFile(path: java.nio.file.Path, attributes: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                check(!attributes.isSymbolicLink) { "기존 /workspace에 심볼릭 링크 또는 에뮬레이션 링크가 있어 환경 삭제를 차단했습니다. 환경의 Full 백업으로 링크 대상까지 보관한 뒤 해당 파일을 정리하세요." }
+                dev.terminal.runtime.checkUser(!attributes.isSymbolicLink, dev.terminal.runtime.R.string.l10n_rt_legacy_workspace_links)
                 return java.nio.file.FileVisitResult.CONTINUE
             }
         })

@@ -1,5 +1,6 @@
 package dev.terminal.runtime.backup
 
+import dev.terminal.runtime.requireUser
 import dev.terminal.runtime.rootless.RootlessEngine
 import dev.terminal.runtime.session.*
 import org.json.JSONArray
@@ -31,7 +32,7 @@ data class BackupManifest(
         require((source.runtime == EnvironmentRuntime.NATIVE) == (storageFormat == "native-data-1"))
         // A ue2 Environment's archive carries the guest view; only it uses that format.
         require((engine == RootlessEngine.UE2) == (storageFormat == UE2_GUEST_VIEW)) { "Backup storage format does not match its engine" }
-        require(engine == null || workspace == BackupWorkspace.NONE) { UE2_WORKSPACE_REFUSED }
+        requireUser(engine == null || workspace == BackupWorkspace.NONE, UE2_WORKSPACE_REFUSED)
         require(bytes in 0..BackupLimits.MAX_BYTES && entries in 1..BackupLimits.MAX_ENTRIES && createdAt >= 0)
         require(profiles.size <= 256 && profiles.all {
             it.runtime == source.sessionRuntime && it.storageId == source.storage.id && it.environmentId == source.id
@@ -54,17 +55,18 @@ data class BackupManifest(
 
     /** Data restores deliberately have no rootfs; the user explicitly installs that distribution later. */
     fun checkCompatibility(hostArchitecture: String) {
-        require(architecture == hostArchitecture) { "Backup architecture $architecture is incompatible with $hostArchitecture" }
-        require(source.runtime != EnvironmentRuntime.ROOTLESS || architecture == "arm64-v8a") { "Unsupported Rootless architecture" }
+        if (architecture != hostArchitecture)
+            throw IncompatibleBackupException("Backup architecture $architecture is incompatible with $hostArchitecture")
+        if (source.runtime == EnvironmentRuntime.ROOTLESS && architecture != "arm64-v8a")
+            throw IncompatibleBackupException("Unsupported Rootless architecture")
     }
     companion object {
         /** The guest view of a ue2 Environment (version 2). Readers before it reject version 2 first. */
         const val UE2_GUEST_VIEW = "ue2-guest-view-1"
         val FORMATS = setOf("native-data-1", "native-hardlinks-1", "emulated-hardlinks-1", "legacy-emulated-hardlinks", UE2_GUEST_VIEW)
         fun fromJson(json: JSONObject): BackupManifest {
-            require(json.getString("format") == "TERM" && json.getInt("version") in 1..2 && json.getString("compression") == "gzip") {
-                "Unsupported TERM backup format/version"
-            }
+            if (json.getString("format") != "TERM" || json.getInt("version") !in 1..2 || json.getString("compression") != "gzip")
+                throw UnsupportedBackupFormatException("Unsupported TERM backup format/version")
             val engine = if (json.has("engine")) json.getString("engine") else null
             require((json.getInt("version") == 2) == (engine == RootlessEngine.UE2) && (engine == null || engine == RootlessEngine.UE2)) {
                 "Unsupported TERM backup format/version"

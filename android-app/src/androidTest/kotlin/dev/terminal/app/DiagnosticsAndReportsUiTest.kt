@@ -200,7 +200,7 @@ class DiagnosticsAndReportsUiTest {
                 assertNull(find { it.text?.toString() == first.text })
                 click(waitFor { it.contentDescription?.toString() == context.getString(R.string.crash_report_delete) })
                 waitFor { it.text?.toString() == context.getString(R.string.crash_report_delete_confirmation) }
-                click(waitFor { it.text?.toString() == context.getString(android.R.string.cancel) })
+                click(waitFor { it.text?.toString() == context.getString(R.string.cancel) })
                 assertEquals(second, store.read(second.id))
                 click(waitFor { it.contentDescription?.toString() == context.getString(R.string.crash_report_delete) })
                 click(waitFor { it.text?.toString() == context.getString(R.string.delete) })
@@ -226,7 +226,7 @@ class DiagnosticsAndReportsUiTest {
                 waitFor { it.text?.toString() == context.getString(R.string.crash_report_delete_confirmation) }
                 scenario.recreate()
                 waitFor { it.text?.toString() == context.getString(R.string.crash_report_delete_confirmation) }
-                click(waitFor { it.text?.toString() == context.getString(android.R.string.cancel) })
+                click(waitFor { it.text?.toString() == context.getString(R.string.cancel) })
                 waitFor { it.text?.toString() == report.text }
                 assertEquals(report, store.read(report.id))
                 click(waitFor { it.isEnabled && it.contentDescription?.toString() == context.getString(R.string.copy_error) })

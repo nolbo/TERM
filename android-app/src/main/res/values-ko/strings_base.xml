@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="base_discard_title">변경 사항을 버릴까요?</string>
+    <string name="base_discard_message">저장하지 않은 변경 사항은 사라집니다.</string>
+    <string name="base_discard_confirm">버리기</string>
+    <string name="base_keep_editing">계속 편집</string>
+    <string name="base_error_generic">작업을 완료하지 못했습니다. 다시 시도하세요.</string>
+    <string name="base_invalid_value">올바른 값을 입력하세요.</string>
+    <string name="base_copied">클립보드에 복사했습니다.</string>
+    <string name="base_copy_failed">클립보드에 복사하지 못했습니다.</string>
+    <string name="base_no_app_for_link">이 링크를 열 수 있는 앱이 없습니다.</string>
+</resources>

@@ -72,11 +72,7 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
      * Startup runs once, before exec of the configured interactive shell. Arguments stay literal.
      * An SSH profile instead runs startup and its pre-connect command in the shell, then execs ssh.
      */
-    fun arguments(): List<String> = when {
-        ssh != null -> listOf(shell, "-c", (if (startupCommand.isBlank()) "" else startupCommand + "\n") + ssh.script(), shell)
-        startupCommand.isBlank() -> listOf(shell) + shellArguments
-        else -> listOf(shell, "-c", startupCommand + "\nexec \"\$@\"", shell, shell) + shellArguments
-    }
+    fun arguments(): List<String> = commandArguments(shell, shellArguments, startupCommand, ssh)
 
     fun toJson(): JSONObject = JSONObject().put("version", if (executionEnvironment == null) 1 else 2).put("profileId", profileId)
         .put("name", profileName).put("runtime", runtime.wireName).put("shell", shell)
@@ -102,6 +98,23 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
         const val LEGACY_MAX_BYTES = 32768
         // Metadata overhead must not make an otherwise valid v1 profile unmigratable.
         const val ENVIRONMENT_MAX_BYTES = LEGACY_MAX_BYTES + 2048
+
+        /** The argv a launch with these values runs; see [arguments]. */
+        fun commandArguments(shell: String, shellArguments: List<String>, startupCommand: String,
+            ssh: SshConnection?): List<String> = when {
+            ssh != null -> listOf(shell, "-c", (if (startupCommand.isBlank()) "" else startupCommand + "\n") + ssh.script(), shell)
+            startupCommand.isBlank() -> listOf(shell) + shellArguments
+            else -> listOf(shell, "-c", startupCommand + "\nexec \"\$@\"", shell, shell) + shellArguments
+        }
+
+        /**
+         * Applies the session command limits (64 arguments, 4096 encoded bytes, a valid program
+         * name) a launch spec enforces, so an editor can flag the field before saving.
+         * Throws [IllegalArgumentException] when the command does not fit.
+         */
+        fun validateCommand(shell: String, shellArguments: List<String>, startupCommand: String, ssh: SshConnection?) {
+            SessionCommand.encode(commandArguments(shell, shellArguments, startupCommand, ssh))
+        }
         fun fromJson(encoded: String): SessionLaunchSpec {
             require(encoded.toByteArray().size <= ENVIRONMENT_MAX_BYTES) { "Launch specification exceeds size limit" }
             val json = JSONObject(encoded)

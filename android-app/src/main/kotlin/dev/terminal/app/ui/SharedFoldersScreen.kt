@@ -47,21 +47,30 @@ internal data class SharedFoldersSnapshot(val folders: List<SharedFolder>, val p
 @Composable
 internal fun SharedFoldersScreen(snapshot: SharedFoldersSnapshot?, error: String?, onBack: () -> Unit,
     onCreate: () -> Unit,
-    onEdit: (SharedFolder) -> Unit, onReorder: (List<String>) -> Unit = {}) {
+    onEdit: (SharedFolder) -> Unit, onReorder: (List<String>) -> Unit = {},
+    onRetry: () -> Unit = {}, onErrorShown: () -> Unit = {}) {
     var editing by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberLazyListState()
     var viewport by remember { mutableStateOf<Rect?>(null) }
+    // With the list loaded, a failure is a page snackbar; without it, the failure replaces the
+    // content and offers Retry instead of an endless progress indicator.
     SettingsPageScaffold(stringResource(R.string.shared_folders_title), onBack, floatingActionButton = {
         if (snapshot?.folders?.isNotEmpty() == true) SettingsEditFab(editing, { editing = it })
-    }) { padding ->
+    }, snackbarMessage = error.takeIf { snapshot != null }, onSnackbarMessageShown = onErrorShown) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }, state = scroll,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { SettingsDescription(stringResource(if (editing) R.string.shared_folders_edit_summary else R.string.shared_folders_summary)) }
             item { Text(stringResource(R.string.shared_folders_security), Modifier.padding(horizontal = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (error != null) item { SettingsOperationError(error) }
-            if (snapshot == null) item { LinearWavyProgressIndicator(Modifier.fillMaxWidth()) } else {
+            if (snapshot == null) item {
+                if (error != null) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsOperationError(error)
+                    OutlinedButton(onClick = onRetry, shapes = ButtonDefaults.shapes(), modifier = Modifier.align(Alignment.End)) {
+                        Text(stringResource(R.string.retry))
+                    }
+                } else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            } else {
                 item {
                     ProfileSection(R.string.shared_folders_title) {
                         SettingsNavigationRow(stringResource(R.string.shared_folder_create),
@@ -70,8 +79,7 @@ internal fun SharedFoldersScreen(snapshot: SharedFoldersSnapshot?, error: String
                 }
                 if (snapshot.folders.isNotEmpty()) item {
                     Column(Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.shared_folder_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        SettingsSectionTitle(R.string.shared_folder_list)
                         val noEnvironments = stringResource(R.string.shared_folder_no_environments)
                         SettingsReorderList(snapshot.folders, editing, scroll, { viewport }, onReorder, onEdit,
                             itemId = { it.id }, itemName = { it.name }, leadingIcon = null,
@@ -91,7 +99,9 @@ internal fun SharedFoldersScreen(snapshot: SharedFoldersSnapshot?, error: String
 internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot?, error: String?, saving: Boolean,
     onSave: (SharedFolder) -> Unit, onDelete: ((String) -> Unit)? = null,
     onBack: () -> Unit,
-    canSubmit: Boolean = true) {
+    canSubmit: Boolean = true,
+    missing: Boolean = false,
+    onErrorShown: () -> Unit = {}) {
     val original = remember(encoded) { JSONObject(encoded) }
     val newItem = original.optBoolean("_new")
     var name by rememberSaveable(encoded) { mutableStateOf(original.getString("name")) }
@@ -117,11 +127,15 @@ internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot
         onDispose { lifecycle?.removeObserver(observer) }
     }
     val save = { onSave(SharedFolder(original.getString("id"), name, ids)) }
+    // A failed delete or conversion closes its dialog; the reason is shown on the page snackbar.
+    LaunchedEffect(error) { if (error != null) { deleting = false; converting = false } }
     SettingsEditorPage(stringResource(if (newItem) R.string.shared_folder_create else R.string.shared_folder_settings),
         stringResource(R.string.shared_folder_connections_summary), error, saving, newItem, dirty,
         canSave = canSubmit && SharedFolder.NAME.matches(name) && (!needsConversion || storageGranted), onBack = onBack,
         onSave = { if (needsConversion) converting = true else save() },
-        onDelete = if (newItem || onDelete == null) null else { { deleting = true } }) {
+        onDelete = if (newItem || onDelete == null) null else { { deleting = true } }, onErrorShown = onErrorShown) {
+        // A persistent state, unlike operation failures.
+        if (missing) SettingsOperationError(stringResource(R.string.shared_folder_missing))
         ProfileSection(R.string.workspace_information) {
             SettingsTextRow(R.string.workspace_name, name, hint = R.string.shared_folder_name_rules,
                 enabled = !saving, valid = SharedFolder.NAME::matches, confirmLabel = R.string.confirm) { name = it }
@@ -176,10 +190,7 @@ internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot
             shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = { converting = false }, enabled = !saving,
             shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
-    if (deleting && onDelete != null) AlertDialog(onDismissRequest = { if (!saving) deleting = false }, title = { Text(stringResource(R.string.shared_folder_delete)) },
-        text = { Text(stringResource(R.string.shared_folder_delete_summary)) },
-        confirmButton = { TextButton(onClick = { onDelete(original.getString("id")) }, enabled = !saving,
-            shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { deleting = false }, enabled = !saving,
-            shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+    if (deleting && onDelete != null) DestructiveConfirmDialog(stringResource(R.string.env_shared_delete_title),
+        stringResource(R.string.shared_folder_delete_summary), stringResource(R.string.delete),
+        onConfirm = { if (!saving) onDelete(original.getString("id")) }, onDismiss = { deleting = false }, inProgress = saving)
 }

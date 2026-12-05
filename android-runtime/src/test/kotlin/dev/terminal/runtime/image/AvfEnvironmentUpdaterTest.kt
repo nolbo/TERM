@@ -107,7 +107,8 @@ class AvfEnvironmentUpdaterTest {
             val failure = runCatching {
                 updater(driver, staged).update(root, "test", AvfDistribution.DEBIAN, staged, "rebase", {}, { it() })
             }.exceptionOrNull()
-            assertEquals("새 AVF 이미지가 게스트 관리 기능을 지원하지 않습니다.", failure?.message)
+            assertEquals(dev.terminal.runtime.R.string.l10n_rt_image_no_maintenance,
+                (failure as? dev.terminal.runtime.RuntimeUserMessage)?.messageRes)
             assertEquals(0, driver.starts)
             assertEquals("home.img:old", String(Files.readAllBytes(root.resolve("home.img"))))
             assertTrue(Files.isDirectory(staged))

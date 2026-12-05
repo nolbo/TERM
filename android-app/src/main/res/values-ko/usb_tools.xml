@@ -1,0 +1,4 @@
+<resources>
+    <string name="usb_tool_confirmation">이 세션에서 선택한 iPhone 전체에 등록된 검사 도구만 허용합니다. USB는 Android가 소유하며 터미널에 원시 FD·페어링 데이터·키를 전달하지 않습니다.</string>
+    <string name="host_tool_probe_scope">idevice-check 범위: 비공개 mux 연결과 기기 열거 검사. 앱 설치·서명은 하지 않습니다.</string>
+</resources>

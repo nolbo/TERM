@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="toolbar_attention_open">세션 열기</string>
+    <string name="toolbar_session_terminating">종료 중</string>
+    <string name="toolbar_history_loading">기록을 불러오는 중…</string>
+    <string name="toolbar_history_no_terminal">세션이 시작되면 기록을 볼 수 있습니다.</string>
+    <string name="toolbar_history_full_screen">전체 화면 앱이 실행 중이라 기록을 볼 수 없습니다.</string>
+    <string name="toolbar_history_failed">실패</string>
+    <plurals name="toolbar_history_output_truncated">
+        <item quantity="other">마지막 %d줄만 표시합니다.</item>
+    </plurals>
+    <string name="toolbar_workspace_name_empty">이름을 입력하세요.</string>
+    <plurals name="toolbar_workspace_name_too_long">
+        <item quantity="other">이름은 %d자 이하로 입력하세요.</item>
+    </plurals>
+    <string name="toolbar_workspace_name_control">줄바꿈과 제어 문자는 사용할 수 없습니다.</string>
+</resources>

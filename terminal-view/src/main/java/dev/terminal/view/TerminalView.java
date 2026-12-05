@@ -9,6 +9,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
@@ -1877,6 +1878,7 @@ public final class TerminalView extends View {
 
         showTextSelectionCursors(event);
         mClient.copyModeChanged(isSelectingText());
+        updateSelectionBackCallback();
 
         invalidate();
     }
@@ -1886,7 +1888,34 @@ public final class TerminalView extends View {
             mClient.copyModeChanged(isSelectingText());
             invalidate();
         }
+        updateSelectionBackCallback();
     }
+
+    /**
+     * With predictive back (API 33+) KEYCODE_BACK no longer reaches {@link #onKeyPreIme}, so
+     * Back leaves text selection through a callback that is registered only while selecting.
+     */
+    private void updateSelectionBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        boolean selecting = isSelectingText();
+        if (selecting && mSelectionBackCallback == null) {
+            android.window.OnBackInvokedDispatcher dispatcher = findOnBackInvokedDispatcher();
+            if (dispatcher == null) return;
+            android.window.OnBackInvokedCallback callback = this::stopTextSelectionMode;
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
+            mSelectionBackCallback = callback;
+            mSelectionBackDispatcher = dispatcher;
+        } else if (!selecting && mSelectionBackCallback != null) {
+            ((android.window.OnBackInvokedDispatcher) mSelectionBackDispatcher)
+                .unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) mSelectionBackCallback);
+            mSelectionBackCallback = null;
+            mSelectionBackDispatcher = null;
+        }
+    }
+
+    /** API 33 types, held as Object so the class still loads on API 31-32. */
+    private Object mSelectionBackCallback;
+    private Object mSelectionBackDispatcher;
 
     private void decrementYTextSelectionCursors(int decrement) {
         if (mTextSelectionCursorController != null) {

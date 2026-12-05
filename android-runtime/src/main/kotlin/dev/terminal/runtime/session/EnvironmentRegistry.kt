@@ -28,7 +28,7 @@ class EnvironmentRegistry(
 
         fun all(): List<Environment> = records.keys().asSequence().map { Environment.fromJson(records.getJSONObject(it)) }.toList()
         fun find(id: EnvironmentId): Environment? = records.optJSONObject(id.value)?.let(Environment::fromJson)
-        fun requireEnvironment(id: EnvironmentId): Environment = requireNotNull(find(id)) { "Environment has been deleted or is unavailable" }
+        fun requireEnvironment(id: EnvironmentId): Environment = find(id) ?: throw dev.terminal.runtime.RuntimeUserArgumentException(dev.terminal.runtime.R.string.l10n_rt_environment_missing)
         fun forStorage(key: StorageRegistry.Key): Environment = all().singleOrNull { it.storageKey == persistence.canonicalKey(key) }
             ?: error("Environment not found")
 
@@ -223,14 +223,15 @@ class EnvironmentRegistry(
 
         fun setInternalStorageAccess(id: EnvironmentId, enabled: Boolean) {
             val environment = requireEnvironment(id)
-            require(environment.runtime != EnvironmentRuntime.NATIVE) { "Native 내부저장소 접근은 Android 공통 권한에서 변경하세요." }
+            dev.terminal.runtime.requireUser(environment.runtime != EnvironmentRuntime.NATIVE,
+                dev.terminal.runtime.R.string.l10n_rt_environment_android_storage_native)
             put(environment.copy(internalStorageAccess = enabled))
             persistence.persist()
         }
 
         fun requireDeletable(id: EnvironmentId, activeEnvironmentIds: Set<EnvironmentId> = emptySet(), runtimeKnown: Boolean = true): Environment {
-            check(runtimeKnown) { "Cannot verify environment runtime state" }
-            check(id !in activeEnvironmentIds) { "Environment has active sessions" }
+            dev.terminal.runtime.checkUser(runtimeKnown, dev.terminal.runtime.R.string.l10n_rt_environment_state_unknown)
+            dev.terminal.runtime.checkUser(id !in activeEnvironmentIds, dev.terminal.runtime.R.string.l10n_rt_environment_has_sessions)
             val environment = requireEnvironment(id)
             check(all().none { it.id != id && it.storageKey == environment.storageKey }) { "Storage is owned by another environment" }
             persistence.requireOrphan(environment.storageKey, defaults)
@@ -240,8 +241,8 @@ class EnvironmentRegistry(
         fun removeSoftware(id: EnvironmentId, removeHome: Boolean = false,
             activeEnvironmentIds: Set<EnvironmentId> = emptySet(), runtimeKnown: Boolean = true,
             beforeRemove: (Environment) -> Unit = {}) {
-            check(runtimeKnown) { "Cannot verify environment runtime state" }
-            check(id !in activeEnvironmentIds) { "Environment has active sessions" }
+            dev.terminal.runtime.checkUser(runtimeKnown, dev.terminal.runtime.R.string.l10n_rt_environment_state_unknown)
+            dev.terminal.runtime.checkUser(id !in activeEnvironmentIds, dev.terminal.runtime.R.string.l10n_rt_environment_has_sessions)
             val environment = requireEnvironment(id)
             check(environment.runtime != EnvironmentRuntime.NATIVE) { "Native has no removable distribution image" }
             check(all().none { it.id != id && it.storageKey == environment.storageKey }) { "Storage is owned by another environment" }
@@ -284,8 +285,10 @@ class EnvironmentRegistry(
         internal const val BUILT_IN_ROOTLESS_DECIDED = "builtInRootlessEnvironmentsDecided"
         private val ROOTLESS_RUNTIMES = setOf(SessionRuntime.ROOTLESS, SessionRuntime.ROOTLESS_UBUNTU, SessionRuntime.ROOTLESS_ARCH)
 
+        /** Localized like the app's suggestion ("Debian 환경"); the bare profile name before resources are installed. */
         fun defaultEnvironmentName(profileName: String, existingNames: Collection<String> = emptyList()): String =
-            defaultName("env-${profileName.trim()}", existingNames)
+            defaultName(dev.terminal.runtime.RuntimeUserText.formatOrNull(
+                dev.terminal.runtime.R.string.l10n_rt_environment_default_name, listOf(profileName.trim())) ?: profileName.trim(), existingNames)
 
         fun defaultName(profileName: String, existingNames: Collection<String> = emptyList()): String {
             val name = profileName.trim().filterNot { it.isISOControl() }.take(StorageRegistry.MAX_NAME_LENGTH)

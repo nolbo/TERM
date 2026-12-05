@@ -1,5 +1,7 @@
 package dev.terminal.runtime.lifecycle
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
 import dev.terminal.runtime.api.RuntimeBackend
 import dev.terminal.runtime.api.RuntimeState
 import dev.terminal.runtime.avf.AvfBackend
@@ -13,16 +15,16 @@ internal fun avfRuntimeAvailability(
     val states = storageOwners.filterIsInstance<AvfBackend>()
         .map { it.observeState().value }
     if (states.any { it is RuntimeState.Ready }) {
-        return AvfRuntimeAvailability(true, "AVF 가상 머신이 준비되었습니다")
+        return AvfRuntimeAvailability(true, runtimeText(R.string.l10n_rt_avf_ready))
     }
     val pending = states.firstOrNull { it is RuntimeState.Preparing || it is RuntimeState.Booting }
     val state = pending ?: states.firstOrNull { it is RuntimeState.Failed } ?: states.firstOrNull()
     val detail = when (state) {
-        RuntimeState.Preparing -> "AVF Debian 이미지를 준비하고 있습니다"
-        RuntimeState.Booting -> "AVF Linux 가상 머신을 시작하고 있습니다"
-        RuntimeState.Stopping -> "AVF 가상 머신을 종료하고 있습니다"
+        RuntimeState.Preparing -> runtimeText(R.string.l10n_rt_avf_preparing)
+        RuntimeState.Booting -> runtimeText(R.string.l10n_rt_avf_booting)
+        RuntimeState.Stopping -> runtimeText(R.string.l10n_rt_avf_stopping)
         is RuntimeState.Failed -> state.reason
-        else -> "AVF 프로필을 선택하면 지원 여부와 권한을 확인하고 세션을 시작합니다"
+        else -> runtimeText(R.string.l10n_rt_avf_select_profile)
     }
     return AvfRuntimeAvailability(false, detail)
 }

@@ -6,49 +6,126 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.R
 
-/** The same field/draft interaction used by Profile settings. */
+/**
+ * The same field/draft interaction used by Profile settings, with a Boolean validator.
+ * When the draft is invalid the field shows [hint] (or a generic message) as its error.
+ * Prefer the `validate` overload to show a specific message.
+ */
 @Composable
 internal fun SettingsTextRow(label: Int, value: String, singleLine: Boolean = true, hint: Int? = null,
     enabled: Boolean = true, valid: (String) -> Boolean = { true }, confirmLabel: Int = R.string.save,
-    fontFamily: FontFamily? = null,
+    fontFamily: FontFamily? = null, keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    placeholder: String? = null, suffix: String? = null, valueMaxLines: Int = settingsValueMaxLines(singleLine),
     onChange: (String) -> Unit) {
+    val invalid = hint?.let { stringResource(it) } ?: stringResource(R.string.base_invalid_value)
+    SettingsTextRow(label, value, validate = { if (valid(it)) null else invalid }, singleLine = singleLine, hint = hint,
+        enabled = enabled, confirmLabel = confirmLabel, fontFamily = fontFamily, keyboardOptions = keyboardOptions,
+        placeholder = placeholder, suffix = suffix, valueMaxLines = valueMaxLines, onChange = onChange)
+}
+
+/**
+ * A value row that opens [SettingsTextEntryDialog]. [validate] returns a localized error for an
+ * invalid draft, or null. The row shows up to [valueMaxLines] lines of the current value.
+ */
+@Composable
+internal fun SettingsTextRow(label: Int, value: String, validate: (String) -> String?, singleLine: Boolean = true,
+    hint: Int? = null, enabled: Boolean = true, confirmLabel: Int = R.string.save, fontFamily: FontFamily? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default, placeholder: String? = null, suffix: String? = null,
+    valueMaxLines: Int = settingsValueMaxLines(singleLine), onChange: (String) -> Unit) {
     var visible by rememberSaveable { mutableStateOf(false) }
-    var draft by rememberSaveable { mutableStateOf(value) }
-    ListItem(onClick = { draft = value; visible = true }, enabled = enabled,
+    val title = stringResource(label)
+    ListItem(onClick = { visible = true }, enabled = enabled,
         supportingContent = { Text(value.ifBlank { stringResource(R.string.profile_not_set) },
-            maxLines = 2, overflow = TextOverflow.Ellipsis, fontFamily = fontFamily) },
+            maxLines = valueMaxLines, overflow = TextOverflow.Ellipsis, fontFamily = fontFamily) },
         verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth(),
-    ) { Text(stringResource(label)) }
-    if (visible) AlertDialog(onDismissRequest = { visible = false }, title = { Text(stringResource(label)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(draft, { draft = it }, label = { Text(stringResource(label)) },
-                    singleLine = singleLine, isError = !valid(draft), modifier = Modifier.fillMaxWidth(),
-                    textStyle = MaterialTheme.typography.bodyLarge.merge(TextStyle(fontFamily = fontFamily)))
-                hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
-            }
+    ) { Text(title) }
+    if (visible) SettingsTextEntryDialog(title = title, initial = value, onConfirm = { onChange(it); visible = false },
+        onDismiss = { visible = false }, validate = validate, singleLine = singleLine,
+        hint = hint?.let { stringResource(it) }, confirmLabel = stringResource(confirmLabel), confirmEnabled = enabled,
+        fontFamily = fontFamily, keyboardOptions = keyboardOptions, placeholder = placeholder, suffix = suffix)
+}
+
+/** Single-line values wrap up to three lines and multi-line values up to six before ellipsizing. */
+internal fun settingsValueMaxLines(singleLine: Boolean): Int = if (singleLine) 3 else 6
+
+/**
+ * Single-value entry dialog. The draft starts from [initial] with the cursor at the end, the field
+ * is focused when the dialog opens, and draft/edited state survive recreation.
+ *
+ * [validate] returns a localized error (shown under the field once the user has edited it) or
+ * null; [hint] is shown while the draft is valid or untouched. Confirm and the IME Done action
+ * (single-line fields) submit only when the draft is valid. [label] defaults to [title].
+ */
+@Composable
+internal fun SettingsTextEntryDialog(
+    title: String,
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+    validate: (String) -> String? = { null },
+    singleLine: Boolean = true,
+    label: String = title,
+    hint: String? = null,
+    confirmLabel: String = stringResource(R.string.save),
+    confirmEnabled: Boolean = true,
+    fontFamily: FontFamily? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    placeholder: String? = null,
+    suffix: String? = null,
+    preview: (@Composable (draft: String) -> Unit)? = null,
+) {
+    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    }
+    var edited by rememberSaveable { mutableStateOf(false) }
+    val error = validate(draft.text)
+    val canConfirm = confirmEnabled && error == null
+    val submit = { if (canConfirm) onConfirm(draft.text) }
+    val focusRequester = remember { FocusRequester() }
+    val options = if (singleLine && (keyboardOptions.imeAction == ImeAction.Unspecified || keyboardOptions.imeAction == ImeAction.Default))
+        keyboardOptions.copy(imeAction = ImeAction.Done) else keyboardOptions
+    val showError = edited && error != null
+    TextEntryAlertDialog(onDismissRequest = onDismiss, title = title,
+        content = {
+            OutlinedTextField(draft, { next -> if (next.text != draft.text) edited = true; draft = next },
+                label = { Text(label) }, singleLine = singleLine, isError = showError,
+                supportingText = (if (showError) error else hint)?.let { text -> { Text(text) } },
+                placeholder = placeholder?.let { text -> { Text(text) } },
+                suffix = suffix?.let { text -> { Text(text) } },
+                keyboardOptions = options,
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                textStyle = LocalTextStyle.current.merge(TextStyle(fontFamily = fontFamily)))
+            preview?.invoke(draft.text)
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
         },
-        confirmButton = { Button(onClick = { onChange(draft); visible = false },
-            enabled = enabled && valid(draft), shapes = ButtonDefaults.shapes()) { Text(stringResource(confirmLabel)) } },
-        dismissButton = { TextButton(onClick = { visible = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+        confirmButton = { Button(onClick = submit, enabled = canConfirm, shapes = ButtonDefaults.shapes()) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
@@ -68,6 +145,10 @@ internal fun SettingsNavigationRow(title: String, supporting: String? = null, en
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(title) }
 }
 
+/**
+ * Persistent problem card (e.g. the edited item no longer exists). Operation failures (save,
+ * delete, load) go to the page snackbar instead: `SettingsPageScaffold(snackbarMessage = ...)`.
+ */
 @Composable
 internal fun SettingsOperationError(error: String?) {
     error?.let {
@@ -78,48 +159,55 @@ internal fun SettingsOperationError(error: String?) {
     }
 }
 
-/** Existing items use the Profile-style bottom toolbar; new items use the full-width Save action. */
+/**
+ * Existing items use the Profile-style bottom toolbar; new items use the full-width Save action.
+ * [error] is an operation failure shown once on the page snackbar; [onErrorShown] lets the caller
+ * clear it so an identical later failure is shown again.
+ */
 @Composable
 internal fun SettingsEditorPage(title: String, description: String, error: String?, saving: Boolean,
     newItem: Boolean, dirty: Boolean, canSave: Boolean, onBack: () -> Unit, onSave: () -> Unit,
-    onDelete: (() -> Unit)? = null, reorder: SettingsEditorReorder? = null, content: @Composable ColumnScope.() -> Unit) {
+    onDelete: (() -> Unit)? = null, reorder: SettingsEditorReorder? = null, onErrorShown: () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit) {
     var discard by rememberSaveable { mutableStateOf(false) }
-    val back = { if (!saving) { if (dirty) discard = true else onBack() } }
+    // Back always works: a save in progress is owned by the runtime and finishes without this page.
+    val back = { if (dirty && !saving) discard = true else onBack() }
     BackHandler(onBack = back)
     // Registered after the page handler: Back first leaves list edit mode.
     reorder?.let { dev.terminal.app.SettingsEditBackHandler(it.editing) { it.onEditingChange(false) } }
     val toolbar = !newItem || reorder?.available == true
     SettingsPageScaffold(title, back, floatingActionButtonPosition = FabPosition.Center,
+        snackbarMessage = error, onSnackbarMessageShown = onErrorShown,
         floatingActionButton = {
             if (toolbar) HorizontalFloatingToolbar(expanded = true) {
                 if (!newItem) FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
                     enabled = !saving && canSave, onClick = onSave)
-                if (!newItem) onDelete?.let { remove -> FloatingToolbarAction(stringResource(R.string.delete), R.drawable.ic_material_symbol_delete_24,
-                    enabled = !saving, destructive = true, onClick = remove) }
                 reorder?.takeIf { it.available }?.let { edit ->
                     FloatingToolbarAction(stringResource(if (edit.editing) R.string.toolbar_done else R.string.toolbar_edit),
                         dev.terminal.app.settingsEditIcon(edit.editing), enabled = !saving,
                         onClick = { edit.onEditingChange(!edit.editing) })
                 }
+                // Destructive actions come last, after a separator.
+                if (!newItem) onDelete?.let { remove ->
+                    FloatingToolbarSeparator()
+                    FloatingToolbarAction(stringResource(R.string.delete), R.drawable.ic_material_symbol_delete_24,
+                        enabled = !saving, destructive = true, onClick = remove)
+                }
             }
         }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding()
+        // The scaffold's padding already reserves the floating toolbar and the keyboard.
+        Column(Modifier.fillMaxSize().padding(padding)
             .onGloballyPositioned { coordinates -> reorder?.onViewport?.invoke(coordinates.boundsInRoot()) }
             .verticalScroll(reorder?.scroll ?: rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp,
-                bottom = if (toolbar) FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2 else 16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SettingsDescription(description)
-            SettingsOperationError(error)
             content()
             if (newItem) Button(onClick = onSave, enabled = !saving && canSave,
                 modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.save)) }
         }
     }
-    if (discard) AlertDialog(onDismissRequest = { discard = false },
-        title = { Text(stringResource(R.string.profile_discard)) },
-        confirmButton = { TextButton(onClick = { discard = false; onBack() }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.palette_discard)) } },
-        dismissButton = { TextButton(onClick = { discard = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+    if (discard) DiscardChangesDialog(onDiscard = { discard = false; onBack() }, onDismiss = { discard = false })
 }
 
 /** Optional list edit mode inside an editor page; toggled from the page toolbar. */

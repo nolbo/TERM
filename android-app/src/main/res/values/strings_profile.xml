@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_error_name_length">Enter a profile name of 1–128 characters.</string>
+    <string name="profile_error_storage_missing">Choose an existing environment to use.</string>
+    <string name="profile_error_shell_absolute">Enter the shell as an absolute path starting with /.</string>
+    <string name="profile_error_shell_equals">The shell path can’t contain =.</string>
+    <string name="profile_error_command_too_large">The launch command is too long. Shorten this field and save again.</string>
+    <string name="profile_error_directory_absolute">Leave the working directory empty or enter an absolute path starting with /.</string>
+    <string name="profile_error_nul">The value contains a character that cannot be used.</string>
+    <string name="profile_error_arguments_quote">A quote is not closed.</string>
+    <string name="profile_error_arguments_backslash">Nothing follows the last \\.</string>
+    <plurals name="profile_error_arguments_too_many">
+        <item quantity="one">You can enter up to %d shell argument.</item>
+        <item quantity="other">You can enter up to %d shell arguments.</item>
+    </plurals>
+    <string name="profile_error_environment_format">Line %1$d: use the KEY=value format.</string>
+    <string name="profile_error_environment_key">%1$s: variable names can use only letters, digits and underscores (_) and cannot start with a digit.</string>
+    <string name="profile_error_environment_reserved">%1$s is used by the app and cannot be set.</string>
+    <string name="profile_error_environment_duplicate">%1$s is entered more than once.</string>
+    <plurals name="profile_error_environment_too_many">
+        <item quantity="one">You can set up to %d environment variable.</item>
+        <item quantity="other">You can set up to %d environment variables.</item>
+    </plurals>
+    <string name="profile_error_ssh_host_required">Enter the host name or IP address of the SSH server.</string>
+    <string name="profile_error_ssh_host_invalid">Enter only a host name or IP address, for example example.com or 192.168.0.10.</string>
+    <string name="profile_error_ssh_port">Enter a port number from 1 to 65535.</string>
+    <string name="profile_error_ssh_user">Enter a user name of up to 128 characters without spaces. It cannot start with -.</string>
+    <string name="profile_error_ssh_key_path">Enter the key file path on one line, up to 4096 characters.</string>
+    <string name="profile_error_ssh_options">Enter SSH options on one line.</string>
+    <string name="profile_save_failed">Could not save the profile. Try again.</string>
+    <string name="profile_save_too_large">The launch settings are too long. Shorten the shell arguments, startup command or environment variables and save again.</string>
+    <string name="profile_delete_title">Delete profile?</string>
+    <string name="profile_delete_failed">Could not delete the profile. Try again.</string>
+    <string name="profile_environments_loading">Loading environments…</string>
+    <string name="profile_environments_failed">Could not load the environments.</string>
+    <string name="profile_ssh_port_default">22 (default)</string>
+    <string name="profile_env_default_name">%1$s environment</string>
+    <string name="profile_icon_filter">Search icons</string>
+    <string name="profile_icon_no_results">No matching icons.</string>
+    <string name="profile_icon_delete_title">Delete imported icon?</string>
+    <string name="profile_icons_load_failed">Could not load the imported icons.</string>
+    <string name="profile_filter">Search profiles</string>
+    <string name="profile_filter_empty">No matching profiles.</string>
+</resources>

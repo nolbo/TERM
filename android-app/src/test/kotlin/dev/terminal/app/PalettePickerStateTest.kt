@@ -66,3 +66,18 @@ class PalettePickerStateTest {
         assertEquals("#FF0000", red.changeHsv(h = 360f, s = 2f).hex)
     }
 }
+
+class PaletteSwatchContrastTest {
+    @Test fun contrastMatchesWcagExtremesAndIsSymmetric() {
+        assertEquals(21.0, paletteContrast(0x000000, 0xFFFFFF), 0.01)
+        assertEquals(1.0, paletteContrast(0x123456, 0x123456), 0.0001)
+        assertEquals(paletteContrast(0xCC0000, 0x101010), paletteContrast(0x101010, 0xCC0000), 0.0001)
+    }
+
+    @Test fun lowContrastSwatchesAreOutlined() {
+        assertTrue("Black ANSI 0 on a black background", paletteSwatchNeedsOutline(0x000000, 0x000000))
+        assertTrue(paletteSwatchNeedsOutline(0x1E1E1E, 0x0C0E11))
+        assertFalse(paletteSwatchNeedsOutline(0xF1F3F5, 0x0C0E11))
+        assertFalse(paletteSwatchNeedsOutline(0x000000, 0xFFFFFF))
+    }
+}

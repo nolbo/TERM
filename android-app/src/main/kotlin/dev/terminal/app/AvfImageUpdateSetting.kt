@@ -1,6 +1,7 @@
 package dev.terminal.app
 
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import dev.terminal.image.AvfImageRelease
@@ -13,6 +14,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+
+/** Saved-state form of an update check result; null for no result. */
+internal fun encodeAvfImageUpdateResult(result: AvfImageUpdateResult): String = when (result) {
+    AvfImageUpdateResult.UpToDate -> "UP_TO_DATE"
+    AvfImageUpdateResult.Unsupported -> "UNSUPPORTED"
+    is AvfImageUpdateResult.Available -> "AVAILABLE:" + result.kind.name
+}
+
+internal fun decodeAvfImageUpdateResult(value: String): AvfImageUpdateResult? = when {
+    value == "UP_TO_DATE" -> AvfImageUpdateResult.UpToDate
+    value == "UNSUPPORTED" -> AvfImageUpdateResult.Unsupported
+    value.startsWith("AVAILABLE:") -> AvfImageUpdateKind.entries.firstOrNull { it.name == value.removePrefix("AVAILABLE:") }
+        ?.let { AvfImageUpdateResult.Available(it) }
+    else -> null
+}
+
+private val AvfImageUpdateResultSaver = Saver<AvfImageUpdateResult?, String>(
+    save = { it?.let(::encodeAvfImageUpdateResult) },
+    restore = { decodeAvfImageUpdateResult(it) },
+)
 
 @Composable internal fun AvfImageUpdateSetting(
     root: Path,
@@ -27,24 +48,37 @@ import kotlinx.coroutines.withContext
 ) {
     val context = LocalContext.current
     val approved = avfImageUpdatesApproved(release, BuildConfig.DEBUG)
-    var request by rememberSaveable(root.toString()) { mutableIntStateOf(0) }
-    var result by remember(root, release, revision, working) { mutableStateOf<AvfImageUpdateResult?>(null) }
+    val path = root.toString()
+    var request by rememberSaveable(path) { mutableIntStateOf(0) }
+    // The answer to a check survives recreation; [checkedRequest] keeps it from being repeated.
+    var result by rememberSaveable(path, release, revision, working, stateSaver = AvfImageUpdateResultSaver) {
+        mutableStateOf<AvfImageUpdateResult?>(null)
+    }
+    var checkedRequest by rememberSaveable(path, release, revision, working) { mutableIntStateOf(0) }
+    var failed by rememberSaveable(path, release, revision, working) { mutableStateOf(false) }
     var checking by remember(root, release, revision, working) { mutableStateOf(false) }
-    var failed by remember(root, release, revision, working) { mutableStateOf(false) }
     LaunchedEffect(root, release, revision, working, request) {
+        if (request == 0 || !approved || working) {
+            result = null
+            failed = false
+            return@LaunchedEffect
+        }
+        if (request == checkedRequest) return@LaunchedEffect
         result = null
         failed = false
-        if (request == 0 || !approved || working) return@LaunchedEffect
         checking = true
         try {
             result = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
                 checkUpdate(root, requireNotNull(release), context.cacheDir.toPath()) { !job.isActive }
             }
+            checkedRequest = request
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            android.util.Log.w("TERM", "AVF image update check failed", error)
             failed = true
+            checkedRequest = request
         } finally {
             checking = false
         }

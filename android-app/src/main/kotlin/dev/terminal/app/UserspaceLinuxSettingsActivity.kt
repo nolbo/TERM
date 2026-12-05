@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import dev.terminal.app.ui.UserspaceLinuxSettingsScreen
+import dev.terminal.app.ui.requireRuntime
+import dev.terminal.app.ui.userFacingMessage
 import dev.terminal.runtime.rootless.RootlessDnsPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +23,8 @@ class UserspaceLinuxSettingsActivity : RuntimeInformationActivity() {
     private var policy by mutableStateOf<RootlessDnsPolicy?>(null)
     private var unavailable by mutableStateOf(false)
     private var saving by mutableStateOf(false)
-    private var saveFailed by mutableStateOf(false)
+    // Transient save failure for the page snackbar; not restored after recreation.
+    private var saveError by mutableStateOf<String?>(null)
     private var loadJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,11 +32,11 @@ class UserspaceLinuxSettingsActivity : RuntimeInformationActivity() {
         if (screen == "rootless-info") {
             startActivity(Intent(this, UserspaceLinuxDiagnosticsActivity::class.java)); finish(); return
         }
-        compose { UserspaceLinuxSettingsScreen(screen, policy, unavailable, saving, saveFailed,
+        compose { UserspaceLinuxSettingsScreen(screen, policy, unavailable, saving, saveError,
             intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0), { finish() }, { destination ->
                 startActivity(Intent(this, UserspaceLinuxSettingsActivity::class.java)
                     .putExtra(SettingsDetailActivity.EXTRA_CATEGORY, destination))
-            }, ::save) }
+            }, ::save, onErrorShown = { saveError = null }) }
     }
 
     override fun runtimeInformationChanged() {
@@ -60,16 +63,24 @@ class UserspaceLinuxSettingsActivity : RuntimeInformationActivity() {
     private fun save(value: RootlessDnsPolicy) {
         if (saving) return
         saving = true
-        saveFailed = false
+        saveError = null
+        val service = runtime
         lifecycleScope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) {
-                val service = runtime ?: error("Runtime unavailable")
-                check(service.setUserspaceLinuxDns(value.mode, value.servers.joinToString("\n")).isEmpty())
+            val result = withContext(Dispatchers.IO) { runCatching {
+                requireRuntime(service).setUserspaceLinuxDns(value.mode, value.servers.joinToString("\n"))
             } }
             saving = false
-            result.onSuccess { policy = value; finish() }.onFailure {
-                if (it is CancellationException) throw it
-                saveFailed = true
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            // The service returns "" on success; its failure text is not user-facing, so the
+            // operation message is shown instead (a missing runtime says so).
+            val detail = result.getOrNull()
+            when {
+                detail != null && detail.isEmpty() -> { policy = value; finish() }
+                detail != null -> {
+                    android.util.Log.w("TERM", "DNS policy save rejected: $detail")
+                    saveError = getString(R.string.userspace_dns_save_failed)
+                }
+                else -> saveError = userFacingMessage(requireNotNull(result.exceptionOrNull()), R.string.userspace_dns_save_failed)
             }
         }
     }

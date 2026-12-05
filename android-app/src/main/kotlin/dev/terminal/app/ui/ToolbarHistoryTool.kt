@@ -3,8 +3,6 @@
 
 package dev.terminal.app.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
@@ -36,8 +34,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,6 +61,9 @@ private data class HistoryToolSnapshot(
     val oldest: Int = 0,
     val available: Boolean = false,
     val attached: Boolean = false,
+    // False until the first read; a polled snapshot without a view means the session has no terminal yet.
+    val polled: Boolean = false,
+    val terminalPresent: Boolean = false,
     val searchCount: Int = 0,
     val searchIndex: Int = -1,
     val query: String = "",
@@ -127,7 +130,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
             snapshot = HistoryToolSnapshot(commands = commands, row = view?.topRow ?: 0,
                 oldest = -(emulator?.screen?.activeTranscriptRows ?: 0),
                 available = emulator != null && !emulator.isHistoryViewportOwnedByApplication,
-                attached = emulator != null, searchCount = view?.historySearchMatches?.size ?: 0,
+                attached = emulator != null, polled = true, terminalPresent = view != null, searchCount = view?.historySearchMatches?.size ?: 0,
                 searchIndex = view?.historySearchIndex ?: -1, query = query, scope = searchScope,
                 historyRevision = history?.revision ?: -1)
             delay(backoff.next(snapshot))
@@ -170,8 +173,13 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
     }
     val searchLabel = stringResource(R.string.history_search_description)
     val summary = when {
-        !snapshot.attached || snapshot.query != query || snapshot.scope != searchScope -> stringResource(R.string.toolbar_loading)
-        !snapshot.available -> ""
+        !snapshot.polled -> stringResource(R.string.toolbar_history_loading)
+        // A session that is still starting (or failed to start) has no terminal to read.
+        !snapshot.terminalPresent -> stringResource(R.string.toolbar_history_no_terminal)
+        !snapshot.attached || snapshot.query != query || snapshot.scope != searchScope ->
+            stringResource(R.string.toolbar_history_loading)
+        // Full-screen apps (editors, pagers) own the screen and keep no scrollback.
+        !snapshot.available -> stringResource(R.string.toolbar_history_full_screen)
         searching && snapshot.searchCount == 0 -> stringResource(R.string.history_no_results)
         searching -> stringResource(R.string.history_search_count, snapshot.searchIndex + 1, snapshot.searchCount)
         snapshot.commands.isEmpty() -> stringResource(R.string.history_empty)
@@ -182,8 +190,14 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
     val summaryTransition = updateTransition(summary, label = "historySummary")
     val summaryProgress by summaryTransition.animateFloat(transitionSpec = { summarySpatial },
         label = "historySummarySpace") { if (it.isNotEmpty()) 1f else 0f }
-    val summaryHeight = 28.dp * summaryProgress.coerceIn(0f, 1f)
-    val compactHeaderHeight = ToolbarHotkeyViewportHeight - summaryHeight
+    // One label line plus padding; grows with the font scale instead of clipping.
+    val summaryLineHeight = with(LocalDensity.current) {
+        val line = MaterialTheme.typography.labelSmall.lineHeight
+        maxOf(28.dp, (if (line.isSp) line.toDp() else 16.dp) + 12.dp)
+    }
+    val summaryHeight = summaryLineHeight * summaryProgress.coerceIn(0f, 1f)
+    // A compact Default keeps the controls whole; its summary appears once the sheet expands.
+    val compactHeaderHeight = (LocalToolbarDefaultContentHeight.current - summaryHeight).coerceAtLeast(48.dp)
     val headerHeight = compactHeaderHeight + (60.dp - compactHeaderHeight) * expansion.value
     Column(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
         Row(Modifier.fillMaxWidth().height(headerHeight), verticalAlignment = Alignment.CenterVertically) {
@@ -196,6 +210,13 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
             TextField(value = query, onValueChange = { query = it.take(256) }, singleLine = true,
                 enabled = active, shape = CircleShape,
                 placeholder = { Text(stringResource(R.string.history_search), maxLines = 1) },
+                trailingIcon = if (query.isEmpty()) null else ({
+                    IconButton(onClick = { query = "" }, enabled = active, shapes = IconButtonDefaults.shapes(),
+                        colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onContainer)) {
+                        Icon(painterResource(R.drawable.ic_material_symbol_close_24),
+                            stringResource(R.string.settings_search_clear))
+                    }
+                }),
                 textStyle = MaterialTheme.typography.bodyMedium,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
@@ -207,6 +228,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                     focusedTextColor = colors.onContainer, unfocusedTextColor = colors.onContainer,
                     disabledTextColor = colors.onContainer.copy(alpha = 0.38f), cursorColor = colors.accent,
                     focusedPlaceholderColor = colors.onContainer, unfocusedPlaceholderColor = colors.onContainer,
+                    focusedTrailingIconColor = colors.onContainer, unfocusedTrailingIconColor = colors.onContainer,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                     disabledIndicatorColor = Color.Transparent,
                 ), modifier = Modifier.weight(1f).onFocusChanged { searchFocused = it.isFocused }
@@ -267,7 +289,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
         ) { displayedSummary ->
             if (displayedSummary.isNotEmpty()) {
                 Text(displayedSummary, Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                    .wrapContentHeight(Alignment.Top, unbounded = true).height(28.dp)
+                    .wrapContentHeight(Alignment.Top, unbounded = true).height(summaryLineHeight)
                     .semantics { if (displayedSummary != summary) hideFromAccessibility() },
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
                     color = colors.foreground)
@@ -296,6 +318,31 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
             }
         }
     }
+}
+
+private const val HistoryOutputMaxLines = 200
+
+internal data class HistoryOutputTail(val text: String, val omittedLines: Int)
+
+/** The last [maxLines] lines of [output], with how many leading lines were left out. */
+internal fun historyOutputTail(text: String, maxLines: Int): HistoryOutputTail {
+    // A final line break ends the last line; it does not start an empty one.
+    val output = text.trimEnd('\n')
+    if (maxLines <= 0) return HistoryOutputTail("", output.count { it == '\n' } + 1)
+    var start = output.length
+    var lines = 0
+    while (start > 0) {
+        val newline = output.lastIndexOf('\n', start - 1)
+        lines++
+        if (lines == maxLines) {
+            if (newline < 0) return HistoryOutputTail(output, 0)
+            val omitted = output.substring(0, newline).count { it == '\n' } + 1
+            return HistoryOutputTail(output.substring(newline + 1), omitted)
+        }
+        if (newline < 0) break
+        start = newline
+    }
+    return HistoryOutputTail(output, 0)
 }
 
 @Composable
@@ -339,6 +386,11 @@ private fun HistoryCommandRow(command: HistoryCommand, selected: Boolean, enable
     val expansionLabel = stringResource(if (outputExpanded) R.string.history_output_collapse else R.string.history_output_expand,
         commandText)
     val expansionState = stringResource(if (outputExpanded) R.string.history_output_expanded else R.string.history_output_collapsed)
+    val failed = command.status == HistoryCommandStatus.Failed
+    // Failures differ by color as well as glyph and text; the color drops out if it is unreadable here.
+    val failureColor = toolbarErrorColor(colors.sheetBackground, foreground).let {
+        if (enabled) it else it.copy(alpha = 0.38f)
+    }
     Column(modifier.fillMaxWidth()) {
         Surface(onClick, enabled = navigationEnabled, shape = MaterialTheme.shapes.extraLarge,
             color = Color.Transparent,
@@ -362,16 +414,22 @@ private fun HistoryCommandRow(command: HistoryCommand, selected: Boolean, enable
                                 HistoryCommandStatus.Running -> R.drawable.ic_material_symbol_play_arrow_24
                                 HistoryCommandStatus.Completed -> R.drawable.ic_material_symbol_check_circle_24
                                 HistoryCommandStatus.Failed -> R.drawable.ic_material_symbol_block_24
-                            }), null, Modifier.size(24.dp))
+                            }), null, Modifier.size(24.dp), tint = if (failed) failureColor else LocalContentColor.current)
                         }
                     }
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
                     Text(commandText, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         fontFamily = LocalTerminalMonospaceFontFamily.current, style = MaterialTheme.typography.bodySmall)
-                    command.exitCode?.let { code ->
-                        Text(stringResource(R.string.history_exit_code, code),
-                            fontFamily = LocalTerminalMonospaceFontFamily.current, style = MaterialTheme.typography.labelSmall)
+                    if (command.exitCode != null || failed) Row(verticalAlignment = Alignment.CenterVertically) {
+                        val codeColor = if (failed) failureColor else Color.Unspecified
+                        command.exitCode?.let { code ->
+                            Text(stringResource(R.string.history_exit_code, code), color = codeColor,
+                                fontFamily = LocalTerminalMonospaceFontFamily.current, style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (failed) Text((if (command.exitCode != null) " · " else "") +
+                            stringResource(R.string.toolbar_history_failed), color = failureColor,
+                            style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 HistoryCopyButton(stringResource(R.string.history_copy_command),
@@ -401,16 +459,18 @@ private fun HistoryCommandRow(command: HistoryCommand, selected: Boolean, enable
 @Composable
 private fun HistoryCopyButton(label: String, enabled: Boolean, foreground: Color, onCopy: () -> String?) {
     val context = LocalContext.current
+    val snackbar = LocalPageSnackbar.current
     TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
         IconButton(onClick = {
             val value = onCopy()
-            if (!value.isNullOrEmpty()) context.getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText(label, value))
+            // The command can leave retained history between enabling the button and the tap.
+            if (value.isNullOrEmpty()) showCopyFailed(context, snackbar)
+            else copyToClipboard(context, label, value, snackbar)
         }, enabled = enabled, shapes = IconButtonDefaults.shapes(),
             colors = IconButtonDefaults.iconButtonColors(contentColor = foreground,
                 disabledContentColor = foreground.copy(alpha = 0.38f)), modifier = Modifier.size(48.dp)) {
-            Icon(painterResource(R.drawable.ic_material_symbol_content_copy_24), label, Modifier.size(18.dp))
+            Icon(painterResource(R.drawable.ic_material_symbol_content_copy_24), label, Modifier.size(24.dp))
         }
     }
 }
@@ -424,14 +484,22 @@ private fun HistoryCommandOutput(output: String?, enabled: Boolean, graphColor: 
             drawLine(graphColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2.dp.toPx())
         }
     }.padding(start = 60.dp, end = 12.dp, bottom = 8.dp)) {
+        // The history list is the only vertical scroller: a nested scroller here trapped drags.
+        // Long output shows its last lines in full; the row's jump action reaches the rest.
+        val tail = remember(output) { output?.let { historyOutputTail(it, HistoryOutputMaxLines) } }
         Surface(color = colors.container, contentColor = colors.onContainer.copy(alpha = if (enabled) 1f else 0.38f),
             shape = MaterialTheme.shapes.medium) {
-            SelectionContainer(Modifier.fillMaxWidth().heightIn(max = 200.dp)
-                .verticalScroll(rememberScrollState()).padding(12.dp)) {
-                Text(output?.ifEmpty { stringResource(R.string.history_output_empty) }
-                    ?: stringResource(R.string.history_output_unavailable),
-                    modifier = Modifier.fillMaxWidth(),
-                    fontFamily = LocalTerminalMonospaceFontFamily.current, style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                if (tail != null && tail.omittedLines > 0) {
+                    Text(pluralStringResource(R.plurals.toolbar_history_output_truncated, HistoryOutputMaxLines,
+                        HistoryOutputMaxLines), Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.labelSmall)
+                }
+                SelectionContainer(Modifier.fillMaxWidth()) {
+                    Text(tail?.text?.ifEmpty { stringResource(R.string.history_output_empty) }
+                        ?: stringResource(R.string.history_output_unavailable),
+                        modifier = Modifier.fillMaxWidth(),
+                        fontFamily = LocalTerminalMonospaceFontFamily.current, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

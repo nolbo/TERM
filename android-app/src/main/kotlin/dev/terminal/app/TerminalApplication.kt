@@ -16,6 +16,8 @@ class TerminalApplication : Application(), androidx.work.Configuration.Provider,
 
     override fun onCreate() {
         super.onCreate()
+        // Runtime code in the app process (default environment names, image workers) uses localized text.
+        dev.terminal.runtime.RuntimeUserText.install(this)
         dev.terminal.runtime.lifecycle.ConnectionDiagnostics.initialize(filesDir)
         dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("process.create", code =
             "sdk:${android.os.Build.VERSION.SDK_INT}.build:${BuildConfig.VERSION_CODE}")
@@ -23,7 +25,7 @@ class TerminalApplication : Application(), androidx.work.Configuration.Provider,
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
                 val capturedAt = System.currentTimeMillis()
-                val text = "시간: ${java.util.Date(capturedAt)}\n프로세스: ${Application.getProcessName()}\n스레드: ${thread.name}\n\n" +
+                val text = CrashReportStore.header(capturedAt, Application.getProcessName(), thread.name) +
                     StringWriter().also { error.printStackTrace(PrintWriter(it)) }
                 val archived = runCatching { CrashReportStore.from(this).record(text, error.toString(), capturedAt) }.getOrNull()
                 val editor = getSharedPreferences(CrashReportStore.PREFERENCES, MODE_PRIVATE).edit()

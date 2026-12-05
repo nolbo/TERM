@@ -3,10 +3,12 @@
 package dev.terminal.app.ui
 
 import android.app.Activity
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -22,12 +24,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -124,11 +128,22 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
     if (creating) WorkspaceNameDialog(R.string.workspace_create_temporary, onSave = { creating = false; create(it) }, onDismiss = { creating = false })
 }
 
+/** The built-in filter's label, or null for a named workspace. Shared by Compose and Activity code. */
+@StringRes
+internal fun workspaceFilterLabel(selected: String): Int? = when (selected) {
+    WorkspaceRegistry.ALL -> R.string.workspace_all
+    WorkspaceRegistry.UNASSIGNED -> R.string.workspace_unassigned
+    else -> null
+}
+
+internal fun workspaceFilterName(state: WorkspaceRegistry.State, label: (Int) -> String): String =
+    workspaceFilterLabel(state.selected)?.let(label)
+        ?: state.workspaces.firstOrNull { it.id == state.selected }?.name.orEmpty()
+
 @Composable
-internal fun workspaceFilterName(state: WorkspaceRegistry.State): String = when (state.selected) {
-    WorkspaceRegistry.ALL,
-    WorkspaceRegistry.UNASSIGNED -> stringResource(R.string.workspace_unassigned)
-    else -> state.workspaces.firstOrNull { it.id == state.selected }?.name.orEmpty()
+internal fun workspaceFilterName(state: WorkspaceRegistry.State): String {
+    val builtIn = workspaceFilterLabel(state.selected)?.let { stringResource(it) }
+    return workspaceFilterName(state) { builtIn.orEmpty() }
 }
 
 @Composable
@@ -219,44 +234,56 @@ private fun WorkspaceMoveChoice(name: String, selected: Boolean, onSelect: () ->
 
 @Composable
 internal fun WorkspaceNameDialog(title: Int, initial: String = "", onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by rememberSaveable { mutableStateOf(initial) }
-    val valid = validWorkspaceName(name)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(title)) }, text = {
-        OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.workspace_name)) }, singleLine = true)
-    }, confirmButton = { TextButton(onClick = { onSave(name.trim()) }, enabled = valid) { Text(stringResource(R.string.save)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+    // The shared entry dialog focuses the field, submits on Done and keeps the draft across recreation.
+    val empty = stringResource(R.string.toolbar_workspace_name_empty)
+    val tooLong = pluralStringResource(R.plurals.toolbar_workspace_name_too_long, WorkspaceNameMaxLength,
+        WorkspaceNameMaxLength)
+    val control = stringResource(R.string.toolbar_workspace_name_control)
+    SettingsTextEntryDialog(stringResource(title), initial, onConfirm = { onSave(it.trim()) }, onDismiss = onDismiss,
+        validate = { value ->
+            when (workspaceNameProblem(value)) {
+                WorkspaceNameProblem.Empty -> empty
+                WorkspaceNameProblem.TooLong -> tooLong
+                WorkspaceNameProblem.ControlCharacter -> control
+                null -> null
+            }
+        }, label = stringResource(R.string.workspace_name),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
 }
 
 @Composable
 internal fun WorkspacesScreen(state: WorkspaceRegistry.State?, error: String?, connected: Boolean,
     onBack: () -> Unit, onCreate: () -> Unit, onEdit: (Workspace) -> Unit, saving: Boolean = false,
-    onReorder: (List<String>) -> Unit = {}) {
+    onReorder: (List<String>) -> Unit = {}, onRetry: () -> Unit = {}, onErrorShown: () -> Unit = {}) {
     var editing by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
     var viewport by remember { mutableStateOf<Rect?>(null) }
     val enabled = connected && !saving
+    // With the list loaded, an operation failure is a page snackbar; without it, the failure
+    // replaces the content and offers Retry instead of an endless progress indicator.
     SettingsPageScaffold(stringResource(R.string.workspaces_title), onBack, floatingActionButton = {
         if (state?.workspaces?.isNotEmpty() == true) dev.terminal.app.SettingsEditFab(editing, { editing = it }, enabled = enabled)
-    }) { padding ->
+    }, snackbarMessage = error.takeIf { state != null }, onSnackbarMessageShown = onErrorShown) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }
-            .verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 100.dp),
+            .verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SettingsDescription(stringResource(if (editing) R.string.workspaces_edit_summary else R.string.workspaces_summary))
-            if (error != null) SettingsOperationError(error)
-            if (state == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth()) else {
+            if (state == null) {
+                if (error != null) WorkspacesLoadError(error, onRetry)
+                else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            } else {
                 ProfileSection(R.string.workspaces_title) {
                     SettingsNavigationRow(stringResource(R.string.workspace_create), enabled = enabled,
                         leadingIcon = R.drawable.ic_material_symbol_add_24, onClick = onCreate)
                 }
                 if (state.workspaces.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.workspace_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    SettingsSectionTitle(R.string.workspace_list)
                     SettingsReorderList(state.workspaces, editing, scroll, { viewport }, onReorder, onEdit,
                         itemId = { it.id }, itemName = { it.name }, enabled = enabled,
                         leadingIcon = { WorkspaceIcon(it.icon) },
                         supportingContent = { workspace ->
                             Text(if (workspace.temporary) stringResource(R.string.workspace_promote)
-                                else stringResource(R.string.workspace_launch_count, workspace.launches.size))
+                                else pluralStringResource(R.plurals.workspace_launch_count, workspace.launches.size, workspace.launches.size))
                         })
                 }
                 if (state.workspaces.isEmpty()) SettingsDescription(stringResource(R.string.workspaces_empty))
@@ -265,10 +292,22 @@ internal fun WorkspacesScreen(state: WorkspaceRegistry.State?, error: String?, c
     }
 }
 
+/** The list could not be loaded: a persistent state with its reason and a way to try again. */
+@Composable
+private fun WorkspacesLoadError(error: String, onRetry: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsOperationError(error)
+        OutlinedButton(onClick = onRetry, shapes = ButtonDefaults.shapes(), modifier = Modifier.align(Alignment.End)) {
+            Text(stringResource(R.string.retry))
+        }
+    }
+}
+
 @Composable
 internal fun WorkspaceEditScreen(requestedId: String?, state: WorkspaceRegistry.State?, profiles: List<SessionProfile>,
     error: String?, saving: Boolean, onSave: (Workspace) -> Unit, onDelete: (String) -> Unit,
-    onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit) {
+    onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit, onErrorShown: () -> Unit = {},
+    onRetry: () -> Unit = {}) {
     // Fetch by ID rather than putting the whole registry in Activity extras. Returning from a child
     // or reconnecting the service must not replace a draft with the runtime's saved projection.
     var encoded by rememberSaveable { mutableStateOf<String?>(null) }
@@ -281,20 +320,26 @@ internal fun WorkspaceEditScreen(requestedId: String?, state: WorkspaceRegistry.
         } else state.workspaces.firstOrNull { it.id == requestedId }?.json()?.toString()
     }
     val source = encoded
-    if (source != null) WorkspaceEditor(source, profiles, error, saving || state == null, onSave, onDelete, onRun, onBack)
+    if (source != null) WorkspaceEditor(source, profiles, error, saving, onSave, onDelete, onRun, onBack, onErrorShown)
     else SettingsPageScaffold(stringResource(R.string.workspace_settings), onBack) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            SettingsOperationError(error)
-            if (state == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-            else SettingsDescription(stringResource(R.string.workspace_missing))
+            if (state == null) {
+                // A failed first read is page state with Retry, never an endless progress bar.
+                if (error != null) WorkspacesLoadError(error, onRetry)
+                else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            } else {
+                SettingsOperationError(error)
+                SettingsDescription(stringResource(R.string.workspace_missing))
+            }
         }
     }
 }
 
 @Composable
 private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, error: String?, saving: Boolean,
-    onSave: (Workspace) -> Unit, onDelete: (String) -> Unit, onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit) {
+    onSave: (Workspace) -> Unit, onDelete: (String) -> Unit, onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit,
+    onErrorShown: () -> Unit) {
     val original = remember(encoded) { JSONObject(encoded) }
     val newItem = original.optBoolean("_new")
     var name by rememberSaveable(encoded) { mutableStateOf(original.getString("name")) }
@@ -332,7 +377,7 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
         stringResource(if (editing) R.string.workspace_launches_edit_summary else R.string.workspace_edit_summary), error, saving, newItem, dirty,
         canSave = validWorkspaceName(name), onBack = onBack,
         onSave = { onSave(Workspace(original.getString("id"), name.trim(), false, rows, icon)) },
-        onDelete = if (newItem) null else { { deleting = true } },
+        onDelete = if (newItem) null else { { deleting = true } }, onErrorShown = onErrorShown,
         reorder = SettingsEditorReorder(available = rows.isNotEmpty(), editing = editing,
             onEditingChange = { editingLaunches = it }, scroll = scroll, onViewport = { viewport = it })) {
         ProfileSection(R.string.workspace_information) {
@@ -352,8 +397,7 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
                 })
         }
         if (rows.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.workspace_launch_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            SettingsSectionTitle(R.string.workspace_launch_list)
             val launchProfiles = rows.associate { launch -> launch.id to profiles.firstOrNull { it.id == launch.profileId } }
             val names = rows.associate { launch -> launch.id to workspaceLaunchName(launch, launchProfiles[launch.id]) }
             val missingProfile = stringResource(R.string.workspace_profile_missing)
@@ -380,12 +424,13 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
                 })
         }
     }
-    if (deleting) AlertDialog(onDismissRequest = { if (!saving) deleting = false },
-        title = { Text(stringResource(R.string.workspace_delete)) }, text = { Text(stringResource(R.string.workspace_delete_summary)) },
-        confirmButton = { TextButton(onClick = { onDelete(original.getString("id")) }, enabled = !saving,
-            shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { deleting = false }, enabled = !saving,
-            shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+    // The confirmation stays open while deleting; a failure closes it and shows the page snackbar.
+    var deleteSubmitted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(saving, error) { if (!saving && deleteSubmitted) { deleteSubmitted = false; deleting = false } }
+    if (deleting) DestructiveConfirmDialog(stringResource(R.string.integ_workspace_delete_title),
+        stringResource(R.string.workspace_delete_summary), stringResource(R.string.delete),
+        onConfirm = { deleteSubmitted = true; onDelete(original.getString("id")) }, onDismiss = { deleting = false },
+        inProgress = saving)
 }
 
 @Composable
@@ -413,13 +458,23 @@ internal fun WorkspaceLaunchEditor(encoded: String, profiles: List<SessionProfil
                 valid = ::validWorkspaceDirectory) { directory = it }
         }
     }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text(stringResource(R.string.workspace_launch_delete)) },
-        confirmButton = { TextButton(onClick = { onDelete(original.getString("id")) }, shapes = ButtonDefaults.shapes()) {
-            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-        } }, dismissButton = { TextButton(onClick = { deleting = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+    if (deleting) DestructiveConfirmDialog(stringResource(R.string.workspace_launch_delete),
+        stringResource(R.string.integ_workspace_launch_delete_message), stringResource(R.string.delete),
+        onConfirm = { deleting = false; onDelete(original.getString("id")) }, onDismiss = { deleting = false })
 }
 
-private fun validWorkspaceName(value: String) = value.trim().isNotEmpty() && value.length <= 128 && value.none(Char::isISOControl)
+internal const val WorkspaceNameMaxLength = 128
+
+internal enum class WorkspaceNameProblem { Empty, TooLong, ControlCharacter }
+
+internal fun workspaceNameProblem(value: String): WorkspaceNameProblem? = when {
+    value.isBlank() -> WorkspaceNameProblem.Empty
+    value.length > WorkspaceNameMaxLength -> WorkspaceNameProblem.TooLong
+    value.any(Char::isISOControl) -> WorkspaceNameProblem.ControlCharacter
+    else -> null
+}
+
+private fun validWorkspaceName(value: String) = workspaceNameProblem(value) == null
 private fun validWorkspaceLaunchName(value: String) = value.length <= 128 && value.none(Char::isISOControl)
 private fun validWorkspaceDirectory(value: String) = (value.isEmpty() || value.startsWith('/')) && value.length <= 4096 && value.none(Char::isISOControl)
 

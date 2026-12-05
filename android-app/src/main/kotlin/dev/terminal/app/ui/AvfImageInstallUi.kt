@@ -2,6 +2,7 @@
 
 package dev.terminal.app.ui
 
+import android.content.Context
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -85,7 +86,7 @@ internal fun AvfImageInstallProgress(snapshot: AvfImageInstallSnapshot, modifier
                     throw cancelled
                 } catch (error: Exception) {
                     cancelling = false
-                    cancelError = error.message
+                    cancelError = context.userFacingMessage(error, R.string.term_install_cancel_failed)
                 }
             }
         },
@@ -94,18 +95,43 @@ internal fun AvfImageInstallProgress(snapshot: AvfImageInstallSnapshot, modifier
     )
 }
 
+/**
+ * Opens the progress dialog for an active install the user has not dismissed. A dismissal is
+ * remembered per install across launches; a snackbar action reopens the dialog.
+ */
 @Composable
 internal fun AvfImageInstallationUi(snapshots: List<AvfImageInstallSnapshot>) {
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences(AVF_INSTALL_UI_PREFERENCES, Context.MODE_PRIVATE) }
+    val snackbar = LocalPageSnackbar.current
+    val continuesMessage = stringResource(R.string.term_avf_install_continues)
+    val showLabel = stringResource(R.string.term_avf_install_show)
     var visibleId by rememberSaveable { mutableStateOf<String?>(null) }
-    var dismissedIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var dismissedIds by remember(preferences) {
+        mutableStateOf(preferences.getStringSet(KEY_DISMISSED_INSTALLS, null).orEmpty().toSet())
+    }
+    fun storeDismissed(ids: Set<String>) {
+        dismissedIds = ids
+        preferences.edit().putStringSet(KEY_DISMISSED_INSTALLS, ids).apply()
+    }
     LaunchedEffect(snapshots) {
+        // Forget dismissals of installs that are no longer recorded.
+        if (snapshots.isNotEmpty()) {
+            val known = snapshots.mapTo(mutableSetOf()) { it.workId }
+            if (!known.containsAll(dismissedIds)) storeDismissed(dismissedIds.filterTo(mutableSetOf()) { it in known })
+        }
         if (visibleId == null) visibleId = snapshots.firstOrNull { it.active && it.workId !in dismissedIds }?.workId
     }
     snapshots.firstOrNull { it.workId == visibleId }?.let { snapshot ->
         fun dismiss() {
-            dismissedIds = (dismissedIds + snapshot.workId).distinct()
+            val id = snapshot.workId
+            storeDismissed(dismissedIds + id)
             visibleId = null
+            if (snapshot.active) snackbar?.show(continuesMessage, actionLabel = showLabel) { visibleId = id }
         }
         AvfImageInstallProgress(snapshot, onDismiss = ::dismiss)
     }
 }
+
+private const val AVF_INSTALL_UI_PREFERENCES = "avf-image-install-ui"
+private const val KEY_DISMISSED_INSTALLS = "dismissed-installs"

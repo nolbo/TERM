@@ -1,5 +1,6 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
 import java.io.File
 
 /**
@@ -27,8 +28,7 @@ sealed interface RootlessEngine {
         internal const val UE2_EXECUTABLE = "ue2"
 
         /** Fallback reason when this Environment's ue2 engine could not be resolved from the APK. */
-        internal const val UE2_UNAVAILABLE =
-            "이 실행환경의 Userspace 엔진 v2(ue2)를 준비하지 못했습니다. 실행환경을 다시 확인하세요"
+        internal val UE2_UNAVAILABLE = R.string.l10n_rt_ue2_unavailable
 
         fun isKnown(engine: String?): Boolean = engine == null || engine == UE2
     }

@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import dev.terminal.emulator.TerminalCheckpoint
+import dev.terminal.app.ui.userFacingMessage
 import dev.terminal.runtime.ipc.ITerminalStateListener
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -147,7 +148,7 @@ internal class TerminalSessionStore(context: Context) {
                             observer?.invoke(id)
                         }
                     }
-                } catch (error: Exception) { onError(error.message ?: context.getString(R.string.terminal_checkpoint_error)) }
+                } catch (error: Exception) { onError(context.userFacingMessage(error, R.string.terminal_checkpoint_error)) }
             }
             override fun onOutput(bytes: ByteArray) {
                 if (current() && id in ready) backend.mirrorOutput(bytes)
@@ -273,6 +274,9 @@ internal class TerminalSessionStore(context: Context) {
             // Registration waits for the runtime's session registry: never on the main thread.
             // Mirrors attach only after it, as before; until then the store is not yet connected.
             RuntimeCalls.execute {
+                // A wake policy saved while the service was unavailable is applied on this connection.
+                runCatching { runtime.setWakePolicy(SettingsDetailActivity.savedWakePolicy(context)) }
+                    .onFailure { android.util.Log.w("TERM", "Wake policy not applied", it) }
                 val registered = runCatching { runtime.registerListener(current) }
                 main.post {
                     if (epoch != generation) {

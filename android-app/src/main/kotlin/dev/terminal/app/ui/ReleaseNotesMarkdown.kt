@@ -1,9 +1,9 @@
 package dev.terminal.app.ui
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
+import android.graphics.text.LineBreakConfig
 import android.net.Uri
+import android.os.Build
 import android.text.method.LinkMovementMethod
 import android.util.TypedValue
 import android.widget.TextView
@@ -37,8 +37,9 @@ internal fun ReleaseNotesMarkdown(markdown: String, modifier: Modifier = Modifie
     val body = typography.bodyMedium
     val textSize = with(density) { body.fontSize.toPx() }
     val lineHeight = with(density) { body.lineHeight.toPx().roundToInt() }
-    val renderer = remember(context, colors, typography, density) {
-        createReleaseNotesMarkwon(context) { theme ->
+    val snackbar = LocalPageSnackbar.current
+    val renderer = remember(context, colors, typography, density, snackbar) {
+        createReleaseNotesMarkwon(context, snackbar) { theme ->
             theme.linkColor(colors.tertiary.toArgb())
                 .codeTextColor(colors.onSurface.toArgb())
                 .codeBackgroundColor(colors.surfaceContainerHigh.toArgb())
@@ -66,6 +67,7 @@ internal fun ReleaseNotesMarkdown(markdown: String, modifier: Modifier = Modifie
             setPadding(0, 0, 0, 0)
             setTextIsSelectable(true)
             movementMethod = LinkMovementMethod.getInstance()
+            if (Build.VERSION.SDK_INT >= 33) lineBreakWordStyle = LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
         } },
         update = { view ->
             view.typeface = BundledFonts.googleSans(view.context)
@@ -92,6 +94,7 @@ internal fun isReleaseNotesWebLink(destination: String): Boolean = runCatching {
 /** Core rendering keeps release notes local; only a tapped web link opens another app. */
 internal fun createReleaseNotesMarkwon(
     context: Context,
+    snackbar: PageSnackbar? = null,
     configureTheme: (MarkwonTheme.Builder) -> Unit = {},
 ): Markwon = Markwon.builder(context).usePlugin(object : AbstractMarkwonPlugin() {
     override fun configureTheme(builder: MarkwonTheme.Builder) = configureTheme.invoke(builder)
@@ -99,13 +102,11 @@ internal fun createReleaseNotesMarkwon(
     override fun configureConfiguration(builder: MarkwonConfiguration.Builder) {
         builder.linkResolver { view, destination ->
             if (isReleaseNotesWebLink(destination)) {
+                // A missing or blocked browser is reported; the notes stay readable and the update installable.
                 try {
-                    view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(destination))
-                        .addCategory(Intent.CATEGORY_BROWSABLE))
-                } catch (_: ActivityNotFoundException) {
-                    // A device without a browser can still read the notes and install the update.
+                    openLink(view.context, Uri.parse(destination), snackbar)
                 } catch (_: SecurityException) {
-                    // A blocked browser must not interrupt the update screen.
+                    showNoAppForLink(view.context, snackbar)
                 }
             }
         }

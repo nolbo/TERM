@@ -1,5 +1,8 @@
 package dev.terminal.runtime.workspace
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.requireUser
 import dev.terminal.runtime.session.SessionLaunchSpec
 import dev.terminal.runtime.session.SessionProfile
 import dev.terminal.runtime.session.SessionRuntime
@@ -16,7 +19,7 @@ data class WorkspaceLaunch(val id: String, val name: String, val profileId: Stri
         require(directory.length <= 4096 && directory.none(Char::isISOControl))
     }
     fun resolve(profile: SessionProfile, resolve: (SessionProfile) -> SessionLaunchSpec): SessionLaunchSpec {
-        require(profile.id == profileId) { "Profile was removed" }
+        requireUser(profile.id == profileId, R.string.l10n_rt_workspace_profile_removed)
         val spec = resolve(if (directory.isEmpty()) profile else profile.copy(workingDirectory = directory))
         return if (name.isBlank()) spec else spec.withTabTitle(name)
     }
@@ -83,7 +86,7 @@ class WorkspaceRegistry(private val read: () -> String?, private val write: (Str
         require(previous == null || !workspace.temporary || previous.temporary) { "Permanent workspace cannot become temporary" }
         val rows = if (previous == null) state.workspaces + workspace
             else state.workspaces.map { if (it.id == workspace.id) workspace else it }
-        require(rows.size <= 128) { "Workspace limit reached" }
+        requireUser(rows.size <= 128, R.string.l10n_rt_workspace_limit)
         persist(state.copy(workspaces = rows))
     }
     /** Ignore deleted IDs and append groups created since the UI took its snapshot. */
@@ -99,13 +102,13 @@ class WorkspaceRegistry(private val read: () -> String?, private val write: (Str
     @Synchronized fun createTemporary(name: String): String = UUID.randomUUID().toString().also { save(Workspace(it, name, true)) }
     @Synchronized fun select(id: String) {
         val state = snapshot()
-        require(id in setOf(ALL, UNASSIGNED) || state.workspaces.any { it.id == id }) { "Workspace not found" }
+        requireUser(id in setOf(ALL, UNASSIGNED) || state.workspaces.any { it.id == id }, R.string.l10n_rt_workspace_not_found)
         persist(state.copy(selected = if (id == ALL) UNASSIGNED else id))
     }
     @Synchronized fun move(sessionId: String, workspaceId: String?) {
         require(sessionId.length in 1..256)
         val state = snapshot()
-        require(workspaceId == null || state.workspaces.any { it.id == workspaceId }) { "Workspace not found" }
+        requireUser(workspaceId == null || state.workspaces.any { it.id == workspaceId }, R.string.l10n_rt_workspace_not_found)
         persist(state.copy(memberships = (state.memberships - sessionId) + if (workspaceId == null) emptyMap() else mapOf(sessionId to workspaceId)))
     }
     @Synchronized fun delete(id: String) {
@@ -116,11 +119,11 @@ class WorkspaceRegistry(private val read: () -> String?, private val write: (Str
     /** Explicit toolbar deletion must not remove a promoted, occupied or unverifiable group. */
     @Synchronized fun deleteEmptyTemporary(id: String, liveIds: Set<String>?, pendingWorkspaceIds: Set<String> = emptySet()) {
         uuid(id)
-        check(liveIds != null) { "Cannot verify sessions" }
+        checkUser(liveIds != null, R.string.l10n_rt_sessions_unverified)
         val state = snapshot()
         val workspace = state.workspaces.firstOrNull { it.id == id } ?: return
-        check(workspace.temporary) { "Workspace is no longer temporary" }
-        check(id !in state.memberships.values && id !in pendingWorkspaceIds) { "Workspace has sessions or pending launches" }
+        checkUser(workspace.temporary, R.string.l10n_rt_workspace_not_temporary)
+        checkUser(id !in state.memberships.values && id !in pendingWorkspaceIds, R.string.l10n_rt_workspace_busy)
         delete(id)
     }
     /** A new runtime owner cannot recover local PTYs; archived records still retain membership. */
@@ -152,7 +155,6 @@ class WorkspaceRegistry(private val read: () -> String?, private val write: (Str
 
 private fun uuid(value: String) { require(UUID.fromString(value).toString() == value) { "Invalid workspace ID" } }
 private fun label(value: String, allowBlank: Boolean = false) {
-    require((allowBlank || value.isNotBlank()) && value.length <= 128 && value.none(Char::isISOControl)) {
-        if (allowBlank) "Name must contain at most 128 printable characters" else "Name must contain 1–128 printable characters"
-    }
+    requireUser((allowBlank || value.isNotBlank()) && value.length <= 128 && value.none(Char::isISOControl),
+        if (allowBlank) R.string.l10n_rt_title_invalid else R.string.l10n_rt_name_invalid)
 }

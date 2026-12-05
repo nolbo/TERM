@@ -2,6 +2,7 @@
 
 package dev.terminal.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.AnimatedContent
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -67,10 +69,48 @@ internal val LocalToolbarColors = staticCompositionLocalOf { TerminalChromeColor
 /** Share the sheet's animated geometry so tools also follow an interrupted animation or drag. */
 internal val LocalToolbarExpansionProgress = compositionLocalOf<State<Float>> { mutableFloatStateOf(1f) }
 internal val LocalToolbarExpandedContentHeight = compositionLocalOf<Dp?> { null }
+/** Tool content height at the Default anchor; low windows use a one-row compact Default. */
+internal val LocalToolbarDefaultContentHeight = compositionLocalOf { ToolbarHotkeyViewportHeight }
 private val LocalToolbarKeyInteractions = staticCompositionLocalOf<MutableInteractionSource?> { null }
 private val LocalToolbarKeyGestureLocked = compositionLocalOf { false }
 internal val ToolbarHotkeyViewportHeight = (HOTKEY_HEIGHT_DP * 2 + 4 + 8).dp
-internal data class ToolbarTaskCompletion(val id: Long, val title: String, val exitCode: Int?)
+/** One hotkey row with the grid's vertical padding; hotkeys scroll and snap inside it. */
+internal val ToolbarCompactHotkeyViewportHeight = (HOTKEY_HEIGHT_DP + 8).dp
+internal val ToolbarHandleHeight = 24.dp
+/** Default reserves terminal space, so it never leaves less than this for the terminal. */
+internal val ToolbarMinimumTerminalHeight = 160.dp
+/** Expanded overlays the terminal and must stay a distinct, useful step above Default. */
+internal val ToolbarMinimumExpansion = 56.dp
+internal data class ToolbarTaskCompletion(val id: Long, val title: String, val exitCode: Int?,
+    val sessionId: String? = null)
+
+internal data class ToolbarSheetHeights(val hidden: Dp, val normal: Dp, val expanded: Dp) {
+    val defaultContent: Dp get() = normal - hidden
+}
+
+/**
+ * Anchor heights for a window [available] tall (null when unknown). Default uses two hotkey rows
+ * only when the terminal keeps [ToolbarMinimumTerminalHeight]; otherwise it compacts to one row.
+ * [terminalInsets] is the space the terminal also loses to system bars (the sheet's navigation-bar
+ * padding and the terminal's top inset); it does not limit the sheet itself.
+ */
+internal fun toolbarSheetHeights(available: Dp?, maxExpanded: Dp, terminalInsets: Dp = 0.dp): ToolbarSheetHeights {
+    val hidden = ToolbarHandleHeight
+    val full = hidden + ToolbarHotkeyViewportHeight
+    val normal = if (available == null || available - terminalInsets - full >= ToolbarMinimumTerminalHeight) full
+        else hidden + ToolbarCompactHotkeyViewportHeight
+    val expanded = maxOf(maxExpanded, normal + ToolbarMinimumExpansion)
+        .let { if (available != null) it.coerceAtMost(available) else it }
+        .coerceAtLeast(normal)
+    return ToolbarSheetHeights(hidden, normal, expanded)
+}
+
+/** The theme's error color when readable on [background], otherwise [fallback] (text still conveys it). */
+@Composable
+internal fun toolbarErrorColor(background: Color, fallback: Color): Color {
+    val error = MaterialTheme.colorScheme.error
+    return if (colorContrast(error, background) >= 4.5f) error else fallback
+}
 
 /** Persistent, non-modal bottom sheet with a handle-only hidden anchor. No runtime ownership. */
 @Composable
@@ -84,6 +124,14 @@ internal fun TerminalToolbar(
     animateModeChanges: Boolean = true,
     taskCompletion: ToolbarTaskCompletion? = null,
     onTaskCompletionShown: (Long) -> Unit = {},
+    // Selecting the message opens its session; the caller also acknowledges it.
+    onTaskCompletionClick: (ToolbarTaskCompletion) -> Unit = { onTaskCompletionShown(it.id) },
+    // Full height of the window area the toolbar shares with the terminal.
+    availableHeight: Dp? = null,
+    // Height the terminal also loses to system-bar insets (see toolbarSheetHeights).
+    terminalInsetsHeight: Dp = 0.dp,
+    // A tool overlay (such as the profile picker) that Back closes before collapsing the sheet.
+    onBackDismiss: (() -> Unit)? = null,
     cornerColors: TerminalSheetCorners = TerminalSheetCorners(colors.background, colors.background),
     // Pager content is registered by stable tool ID; new tools need no sheet/gesture changes.
     content: @Composable (String, Boolean) -> Unit,
@@ -104,7 +152,8 @@ internal fun TerminalToolbar(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val motion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val hidden = 24.dp
+    val heights = toolbarSheetHeights(availableHeight, maxHeight, terminalInsetsHeight)
+    val hidden = heights.hidden
     val messageLineHeight = with(density) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
     val noticeHeight by animateDpAsState(if (taskCompletion != null) messageLineHeight + 16.dp else 0.dp,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(), label = "taskCompletionHandleHeight")
@@ -117,8 +166,8 @@ internal fun TerminalToolbar(
             onCompletionShown(it.id)
         }
     }
-    val expanded = maxHeight.coerceAtLeast(96.dp)
-    val normal = (hidden + ToolbarHotkeyViewportHeight).coerceAtMost(expanded)
+    val expanded = heights.expanded
+    val normal = heights.normal
     val anchors = remember(density, expanded, normal) {
         with(density) { DraggableAnchors {
             ToolbarSheetMode.Hidden at -hidden.toPx()
@@ -163,6 +212,13 @@ internal fun TerminalToolbar(
     val defaultLabel = stringResource(R.string.toolbar_default)
     val hideLabel = stringResource(R.string.toolbar_hide)
     fun settle(target: ToolbarSheetMode) { scope.launch { state.animateTo(target, motion) } }
+    // Back closes a tool overlay first, then returns Expanded to Default, then falls through.
+    val dismissOverlay by rememberUpdatedState(onBackDismiss)
+    BackHandler(enabled = onBackDismiss != null || state.targetValue == ToolbarSheetMode.Expanded) {
+        val dismiss = dismissOverlay
+        if (dismiss != null) dismiss() else settle(ToolbarSheetMode.Default)
+    }
+    val completionClick by rememberUpdatedState(onTaskCompletionClick)
     val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
         Column(Modifier.fillMaxWidth().then(ToolbarContentInset { measuredHeight ->
@@ -178,7 +234,8 @@ internal fun TerminalToolbar(
             drawRect(cornerColors.left)
             drawRect(cornerColors.right, topLeft = Offset(size.width / 2f, 0f),
                 size = Size(size.width / 2f, size.height))
-        }.clip(sheetShape).background(colors.sheetBackground).navigationBarsPadding()) {
+        }.clip(sheetShape).background(colors.sheetBackground)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)))) {
             Surface(color = colors.sheetBackground, contentColor = colors.foreground,
                 shape = sheetShape,
                 modifier = Modifier.fillMaxWidth().then(sheetHeight).clipToBounds()) {
@@ -206,7 +263,7 @@ internal fun TerminalToolbar(
                                 visible = tools.size > 1 && pager.isScrollInProgress && contentVisible,
                                 colors = colors)
                         }
-                        ToolbarCompletionMessage(taskCompletion, colors)
+                        ToolbarCompletionMessage(taskCompletion, colors) { completionClick(it) }
                     }
                     if (contentVisible) {
                         if (config.tools.isEmpty()) {
@@ -217,8 +274,11 @@ internal fun TerminalToolbar(
                             CompositionLocalProvider(
                                 LocalToolbarColors provides colors,
                                 LocalToolbarExpansionProgress provides expansionProgress,
+                                // Follow the sheet's own target: `mode` lags a user drag and can
+                                // disagree with the anchor the sheet is actually moving to.
                                 LocalToolbarExpandedContentHeight provides
-                                    if (mode == ToolbarSheetMode.Expanded) (expanded - hidden - noticeHeight) else null,
+                                    if (state.targetValue == ToolbarSheetMode.Expanded) (expanded - hidden - noticeHeight) else null,
+                                LocalToolbarDefaultContentHeight provides heights.defaultContent,
                             ) {
                                 ToolbarPages(config.tools, pager, state.settledValue != ToolbarSheetMode.Hidden,
                                     pageNavigationEnabled, content = content)
@@ -232,9 +292,12 @@ internal fun TerminalToolbar(
 }
 
 @Composable
-private fun ToolbarCompletionMessage(completion: ToolbarTaskCompletion?, colors: TerminalChromeColors) {
+private fun ToolbarCompletionMessage(completion: ToolbarTaskCompletion?, colors: TerminalChromeColors,
+    onClick: (ToolbarTaskCompletion) -> Unit) {
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val haptics = LocalTerminalHaptics.current
+    val openLabel = stringResource(R.string.toolbar_attention_open)
     AnimatedContent(completion, contentKey = { it?.id }, label = "taskCompletionMessage",
         transitionSpec = {
             ((fadeIn(effects) + slideInVertically(spatial) { it / 2 }) togetherWith
@@ -242,8 +305,12 @@ private fun ToolbarCompletionMessage(completion: ToolbarTaskCompletion?, colors:
         }) { message ->
         if (message != null) {
             val text = stringResource(R.string.session_task_handle_attention, message.title)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            // Its own click target: tapping opens the session instead of toggling the sheet.
+            Row(Modifier.fillMaxWidth().clickable(onClickLabel = openLabel) {
+                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                    onClick(message)
+                }.padding(horizontal = 16.dp, vertical = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_app_info_24), contentDescription = null,
                     tint = colors.foreground, modifier = Modifier.size(16.dp))

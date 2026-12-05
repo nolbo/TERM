@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -26,14 +27,32 @@ import dev.terminal.runtime.forwarding.*
 @Composable
 internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Boolean, unavailable: Boolean,
     saving: Boolean, actionError: String?, onBack: () -> Unit, onRefresh: () -> Unit,
-    onForward: (String, Int, String, () -> Unit) -> Unit, onCopy: (String) -> Unit,
-    onBrowse: (LocalService) -> Unit, onDismissError: () -> Unit) {
+    onForward: (String, Int, String, () -> Unit) -> Unit, onCopy: ((String) -> Unit)? = null,
+    onBrowse: ((LocalService) -> Unit)? = null, onDismissError: () -> Unit) {
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val services = snapshot?.services.orEmpty()
     val selected = snapshot?.services?.firstOrNull { it.id == selectedId }
-    SettingsPageScaffold(stringResource(R.string.local_services_title), onBack) { padding ->
+    // The page's own snackbar, also used by actions in the detail dialog (outside the scaffold).
+    val snackbarHost = remember { SnackbarHostState() }
+    val snackbar = rememberPageSnackbar(snackbarHost)
+    val context = LocalContext.current
+    val copyLabel = stringResource(R.string.local_services_android_address)
+    // Copy runs only from the details dialog, which stays open and would hide the page snackbar under
+    // its scrim; without a snackbar the shared helper confirms (before Android 13) and reports failures
+    // with a toast above the dialog.
+    val copyValue = onCopy ?: { value: String -> copyToClipboard(context, copyLabel, value); Unit }
+    val browse = onBrowse ?: { service: LocalService ->
+        // Only an explicit loopback HTTP(S) address is ever handed to another app.
+        val uri = service.browserUrl?.let(android.net.Uri::parse)
+        val valid = uri != null && uri.scheme in setOf("http", "https") && uri.host == "127.0.0.1" && uri.port in 1..65_535
+        // openLink reports a missing browser itself; an unusable address gets the same message.
+        val opened = if (valid) openLink(context, requireNotNull(uri), snackbar) else { showNoAppForLink(context, snackbar); false }
+        // Close the details so the page snackbar is not hidden behind the dialog.
+        if (!opened) selectedId = null
+    }
+    SettingsPageScaffold(stringResource(R.string.local_services_title), onBack, snackbarHostState = snackbarHost) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
@@ -90,14 +109,18 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
                             tint = if (service.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
                         supportingContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("${environmentLabel(service, snapshot)} · TCP ${service.port}" +
-                                    if (service.applicationProtocol != ApplicationProtocol.UNKNOWN) " · ${service.applicationProtocol.name}" else "")
+                                Text(if (service.applicationProtocol != ApplicationProtocol.UNKNOWN)
+                                    stringResource(R.string.misc_local_services_row_protocol, environmentLabel(service, snapshot),
+                                        service.port, service.applicationProtocol.name)
+                                else stringResource(R.string.misc_local_services_row, environmentLabel(service, snapshot), service.port))
                                 Text(serviceStatus(service), color = if (service.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                                 service.androidAddress?.let { Text(it, fontFamily = LocalTerminalMonospaceFontFamily.current) }
                             }
                         }, shapes = terminalListItemShapes(),
                         colors = terminalSettingsListItemColors(MaterialTheme.colorScheme.surfaceContainerLow),
-                        verticalAlignment = Alignment.CenterVertically) { Text(service.name ?: "TCP ${service.port}") }
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(service.name ?: stringResource(R.string.misc_local_services_tcp_port, service.port))
+                    }
                 }
             }
             item {
@@ -107,9 +130,27 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
         }
     }
     if (selected != null) AlertDialog(onDismissRequest = { selectedId = null },
-        title = { Text(selected.name ?: "TCP ${selected.port}") },
+        title = { Text(selected.name ?: stringResource(R.string.misc_local_services_tcp_port, selected.port)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Actions first, as one wrapping group, so they are reachable without scrolling past the details.
+                val canEdit = selected.source == ServiceSource.AVF_AGENT && selected.observation == ServiceObservation.LISTENING
+                if (selected.androidAddress != null || selected.browserUrl != null || canEdit) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        selected.androidAddress?.let { address ->
+                            DetailAction(R.string.local_services_copy_address, R.drawable.ic_material_symbol_content_copy_24) { copyValue(address) }
+                            selected.hostPort?.let { hostPort ->
+                                DetailAction(R.string.local_services_copy_port, R.drawable.ic_material_symbol_content_copy_24) { copyValue(hostPort.toString()) }
+                            }
+                        }
+                        if (selected.browserUrl != null) DetailAction(R.string.local_services_open_browser, R.drawable.ic_material_symbol_link_24) {
+                            browse(selected)
+                        }
+                        if (canEdit) DetailAction(R.string.local_services_edit_mapping, R.drawable.ic_material_symbol_edit_24, enabled = !saving) {
+                            onDismissError(); editorId = selected.id; selectedId = null
+                        }
+                    }
+                }
                 InfoRow(R.string.local_services_environment, environmentLabel(selected, snapshot))
                 InfoRow(R.string.local_services_status, serviceStatus(selected))
                 InfoRow(R.string.local_services_source_address, selected.sourceAddress?.let { address ->
@@ -122,23 +163,17 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
                     ServiceSource.LEGACY_AVF_AGENT -> R.string.local_services_legacy_source
                 }))
                 InfoRow(R.string.local_services_android_address, selected.androidAddress ?: stringResource(R.string.local_services_unconfirmed), true)
-                InfoRow(R.string.local_services_mapping,
-                    "${selected.port} → ${selected.hostPort ?: stringResource(R.string.local_services_unknown)}")
+                InfoRow(R.string.local_services_mapping, stringResource(R.string.misc_local_services_mapping,
+                    selected.port, selected.hostPort?.toString() ?: stringResource(R.string.local_services_unknown)))
                 selected.attemptedHostPort?.let { InfoRow(R.string.local_services_attempted_port, it.toString()) }
                 InfoRow(R.string.local_services_identity, selected.id, true)
                 InfoRow(R.string.local_services_environment_id, selected.environmentId ?: stringResource(R.string.local_services_unknown))
                 InfoRow(R.string.local_services_session, selected.sessionId ?: stringResource(R.string.local_services_unknown))
                 Text(stringResource(R.string.local_services_forward_hint), style = MaterialTheme.typography.bodySmall)
-                selected.androidAddress?.let { address ->
-                    TextButton(onClick = { onCopy(address) }) { Text(stringResource(R.string.local_services_copy_address)) }
-                    TextButton(onClick = { onCopy(requireNotNull(selected.hostPort).toString()) }) { Text(stringResource(R.string.local_services_copy_port)) }
-                }
-                if (selected.browserUrl != null) TextButton(onClick = { onBrowse(selected) }) { Text(stringResource(R.string.local_services_open_browser)) }
-                if (selected.source == ServiceSource.AVF_AGENT && selected.observation == ServiceObservation.LISTENING) {
-                    TextButton(onClick = { onDismissError(); editorId = selected.id; selectedId = null }, enabled = !saving) { Text(stringResource(R.string.local_services_edit_mapping)) }
-                }
             }
-        }, confirmButton = { TextButton(onClick = { selectedId = null }) { Text(stringResource(R.string.close)) } })
+        }, confirmButton = { TextButton(onClick = { selectedId = null }, shapes = ButtonDefaults.shapes()) {
+            Text(stringResource(R.string.close))
+        } })
     val currentEditorId = editorId
     if (currentEditorId != null && snapshot != null) key(currentEditorId) {
         val existing = snapshot.services.firstOrNull { it.id == currentEditorId }
@@ -157,10 +192,10 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
     var protocol by rememberSaveable { mutableStateOf(service.applicationProtocol.name) }
     val numericPort = port.takeIf { it.matches(Regex("[0-9]{1,5}")) }?.toIntOrNull()
     val validPort = numericPort != null && numericPort in 1024..65_535
-    AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(stringResource(R.string.local_services_edit_mapping)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    TextEntryAlertDialog(onDismissRequest = { if (!saving) onDismiss() },
+        title = stringResource(R.string.local_services_edit_mapping),
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(port, { port = it; clearError() },
                     label = { Text(stringResource(R.string.local_services_host_port)) },
                     supportingText = { Text(stringResource(R.string.local_services_host_port_range)) },
@@ -174,10 +209,20 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
                 error?.let { Text(errorLabel(it), color = MaterialTheme.colorScheme.error) }
                 if (saving) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             }
-        }, confirmButton = { TextButton(enabled = !saving && validPort, onClick = {
+        }, confirmButton = { TextButton(enabled = !saving && validPort, shapes = ButtonDefaults.shapes(), onClick = {
             onSave(requireNotNull(numericPort), protocol)
         }) { Text(stringResource(R.string.save)) } },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text(stringResource(R.string.cancel)) } })
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving, shapes = ButtonDefaults.shapes()) {
+            Text(stringResource(R.string.cancel))
+        } })
+}
+
+@Composable private fun DetailAction(label: Int, icon: Int, enabled: Boolean = true, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, enabled = enabled, shapes = ButtonDefaults.shapes()) {
+        Icon(painterResource(icon), null, Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(stringResource(label))
+    }
 }
 
 @Composable private fun InfoRow(label: Int, value: String, monospace: Boolean = false) {
@@ -189,7 +234,7 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
 @Composable private fun environmentLabel(service: LocalService, snapshot: LocalServicesSnapshot?): String {
     val name = snapshot?.environments?.firstOrNull { it.id == service.environmentId }?.name
         ?: stringResource(R.string.local_services_environment_unavailable)
-    return "$name · AVF Linux"
+    return stringResource(R.string.misc_local_services_environment, name, stringResource(R.string.runtime_avf_title))
 }
 @Composable private fun protocolLabel(protocol: ApplicationProtocol) = if (protocol == ApplicationProtocol.UNKNOWN)
     stringResource(R.string.local_services_unknown) else protocol.name

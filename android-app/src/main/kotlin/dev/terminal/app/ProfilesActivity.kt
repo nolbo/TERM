@@ -1,6 +1,9 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.terminal.app
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import android.content.Intent
 import android.os.Bundle
 import androidx.compose.foundation.layout.*
@@ -16,11 +19,17 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.terminal.app.ui.LIST_FILTER_THRESHOLD
+import dev.terminal.app.ui.ListFilterField
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.TerminalActivity
+import dev.terminal.app.ui.matchesListFilter
+import dev.terminal.app.ui.runtimeTitleResource
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
 import dev.terminal.runtime.session.SessionProfile
+import dev.terminal.runtime.session.SessionRuntime
 
 class ProfilesActivity : TerminalActivity() {
     private var revision by mutableStateOf(0)
@@ -31,13 +40,21 @@ class ProfilesActivity : TerminalActivity() {
         compose {
             var profiles by remember(revision) { mutableStateOf(store.all()) }
             var editing by rememberSaveable { mutableStateOf(false) }
+            var query by rememberSaveable { mutableStateOf("") }
             val scroll = rememberScrollState()
             var viewport by remember { mutableStateOf<Rect?>(null) }
+            val runtimeTitles = SessionRuntime.entries.associateWith { stringResource(runtimeTitleResource(it.wireName)) }
+            // Reordering needs the whole list, so edit mode clears the filter.
+            val filtering = !editing && query.isNotBlank()
+            val shown = if (!filtering) profiles else profiles.filter {
+                matchesListFilter(query, it.name, runtimeTitles[it.runtime], it.shell, it.ssh?.destination)
+            }
             SettingsPageScaffold(stringResource(R.string.profiles), { finish() }, floatingActionButton = {
-                if (profiles.isNotEmpty()) SettingsEditFab(editing, { editing = it })
+                if (profiles.isNotEmpty()) SettingsEditFab(editing, { editing = it; if (it) query = "" })
             }) { padding ->
+                // The scaffold's padding already reserves the Edit button and the keyboard.
                 Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }
-                    .verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 100.dp),
+                    .verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(if (editing) R.string.profiles_edit_summary else R.string.profiles_summary), modifier = Modifier.padding(horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -51,9 +68,16 @@ class ProfilesActivity : TerminalActivity() {
                     }
                     if (profiles.isEmpty()) Text(stringResource(R.string.profiles_empty))
                     if (profiles.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.profile_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        ProfileReorderList(profiles, editing, scroll, { viewport }, onReorder = { ids ->
+                        SettingsSectionTitle(R.string.profile_list)
+                        if (!editing && (profiles.size > LIST_FILTER_THRESHOLD || query.isNotEmpty())) {
+                            ListFilterField(query, { query = it }, stringResource(R.string.profile_filter),
+                                Modifier.padding(bottom = 12.dp))
+                        }
+                        if (shown.isEmpty()) Text(stringResource(R.string.profile_filter_empty),
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else ProfileReorderList(shown, editing, scroll, { viewport }, onReorder = { ids ->
                             store.reorder(ids)
                             profiles = store.all()
                         }, onEdit = ::edit)

@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.system.Os
 import dev.terminal.emulator.ScopedFileAccess
 import dev.terminal.protocol.FileTransfer
+import dev.terminal.runtime.runtimeFailureText
 import dev.terminal.runtime.session.EnvironmentId
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -54,10 +55,10 @@ class SharedFolderJobs(
     @Synchronized fun submit(id: String, encoded: String): String = runCatching {
         require(UUID.fromString(id).toString() == id && encoded.toByteArray().size <= 16 * 1024)
         if (id in records) return@runCatching ""
-        require(active.size < 2) { "Finish or cancel another file operation first" }
+        dev.terminal.runtime.requireUser(active.size < 2, dev.terminal.runtime.R.string.l10n_rt_shared_job_busy)
         val request = JSONObject(encoded)
         val mode = request.getString("mode")
-        require(mode in setOf("IMPORT_LEGACY", "EXPORT_LEGACY")) { "AVF는 공유 디렉토리 파일 작업을 지원하지 않습니다." }
+        dev.terminal.runtime.requireUser(mode in setOf("IMPORT_LEGACY", "EXPORT_LEGACY"), dev.terminal.runtime.R.string.l10n_rt_shared_avf_unsupported)
         val folderId = request.optString("folderId").takeIf(String::isNotEmpty)
         val imported = if (mode == "IMPORT_LEGACY") SharedFolder(UUID.randomUUID().toString(), request.getString("name"), emptySet()) else null
         require(sources().any { it.id == request.getString("sourceId") }) { "Legacy workspace not found" }
@@ -92,13 +93,13 @@ class SharedFolderJobs(
                 throw cancelled
             } catch (failure: Exception) {
                 if (!currentCoroutineContext().isActive) update(id, "CANCELLED", processed, "Cancelled; originals and existing destination files are preserved.")
-                else update(id, "FAILED", processed, failure.message ?: "File operation failed")
+                else update(id, "FAILED", processed, context.runtimeFailureText(failure))
             } finally { active.remove(id)?.stream?.getAndSet(null)?.let { runCatching { it.close() } } }
         }
         active[id] = Active(job, folderId = folderId, environmentId = request.optString("environmentId").takeIf(String::isNotEmpty))
         job.start()
         ""
-    }.exceptionOrNull()?.message.orEmpty()
+    }.exceptionOrNull()?.let(context::runtimeFailureText).orEmpty()
 
     fun cancel(id: String): Boolean = active[id]?.let {
         it.job.cancel()

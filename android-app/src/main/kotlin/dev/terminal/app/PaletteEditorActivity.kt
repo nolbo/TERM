@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -33,16 +35,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.terminal.app.ui.DiscardChangesDialog
+import dev.terminal.app.ui.FloatingToolbarAction
+import dev.terminal.app.ui.LocalPageSnackbar
+import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.TerminalActivity
+import dev.terminal.app.ui.settingsItemContainerColor
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.SettingsGroup
 import dev.terminal.app.ui.terminalListItemShapes
 
-/** Full-screen draft: no terminal palette changes until the user saves all 19 colors. */
+/**
+ * Full-screen draft: no terminal palette changes until the user saves all 19 colors. The global
+ * palette stays open after saving (new baseline); a profile palette ([EXTRA_RETURN_PALETTE])
+ * returns its draft to the profile editor and closes.
+ * List items (search [SettingsDetailActivity.EXTRA_SECTION_INDEX]): 0 hint, 1 preview,
+ * 2 main colors, 3 standard ANSI, 4 bright ANSI.
+ */
 class PaletteEditorActivity : TerminalActivity() {
     companion object {
         const val EXTRA_PALETTE = "palette"
@@ -54,42 +69,53 @@ class PaletteEditorActivity : TerminalActivity() {
         val initial = intent.getStringArrayListExtra(EXTRA_PALETTE)?.let(TerminalAppearance::fromPaletteList)
             ?: TerminalAppearance.paletteColors(preferences)
         val original = listOf(initial.foreground, initial.background, initial.cursor) + initial.ansi
+        val returnsPalette = intent.getBooleanExtra(EXTRA_RETURN_PALETTE, false)
+        val initialSection = intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0).coerceIn(0, 4)
         compose {
             val previewFont = remember { FontFamily(palettePreviewTypeface(preferences, this)) }
-            var draft by rememberSaveable { mutableStateOf(original.joinToString(",")) }
+            var baseline by rememberSaveable { mutableStateOf(original.joinToString(",")) }
+            var draft by rememberSaveable { mutableStateOf(baseline) }
             val colors = draft.split(',')
             var selected by rememberSaveable { mutableIntStateOf(-1) }
             var discard by rememberSaveable { mutableStateOf(false) }
-            val changed = colors != original
+            val changed = draft != baseline
             val leave = { if (changed) discard = true else finish() }
             BackHandler { leave() }
-            SettingsPageScaffold(stringResource(R.string.customize_palette), leave) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding)) {
-                    LazyColumn(
-                        Modifier.weight(1f),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        item {
-                            Text(stringResource(R.string.palette_editor_hint),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyLarge)
-                        }
-                        item { PalettePreview(colors, previewFont) }
-                        item { PaletteGroup(R.string.palette_main_colors, colors, 0..2) { selected = it } }
-                        item { PaletteGroup(R.string.palette_standard_colors, colors, 3..10) { selected = it } }
-                        item { PaletteGroup(R.string.palette_bright_colors, colors, 11..18) { selected = it } }
+            SettingsPageScaffold(stringResource(R.string.customize_palette), leave,
+                floatingActionButtonPosition = FabPosition.Center,
+                floatingActionButton = {
+                    val snackbar = LocalPageSnackbar.current
+                    val savedMessage = stringResource(R.string.settings_saved)
+                    val failedMessage = stringResource(R.string.base_error_generic)
+                    HorizontalFloatingToolbar(expanded = true) {
+                        FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
+                            enabled = changed, onClick = {
+                                if (returnsPalette) {
+                                    setResult(RESULT_OK, android.content.Intent().putStringArrayListExtra(EXTRA_PALETTE, ArrayList(colors)))
+                                    finish()
+                                } else runCatching {
+                                    TerminalAppearance.saveCustomPalette(preferences, TerminalAppearance.fromPaletteList(colors))
+                                }.onSuccess {
+                                    baseline = draft
+                                    snackbar?.show(savedMessage)
+                                }.onFailure {
+                                    android.util.Log.w("TERM", "Palette save failed", it)
+                                    snackbar?.showError(failedMessage)
+                                }
+                            })
                     }
-                    Button(
-                        onClick = {
-                            if (intent.getBooleanExtra(EXTRA_RETURN_PALETTE, false)) {
-                                setResult(RESULT_OK, android.content.Intent().putStringArrayListExtra(EXTRA_PALETTE, ArrayList(colors)))
-                            } else TerminalAppearance.saveCustomPalette(preferences, TerminalAppearance.fromPaletteList(colors))
-                            finish()
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(56.dp),
-                        shapes = ButtonDefaults.shapes(),
-                    ) { Text(stringResource(R.string.save)) }
+                }) { padding ->
+                LazyColumn(
+                    Modifier.fillMaxSize().padding(padding),
+                    state = rememberLazyListState(initialFirstVisibleItemIndex = initialSection),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    item { SettingsDescription(stringResource(R.string.palette_editor_hint)) }
+                    item { PalettePreview(colors, previewFont) }
+                    item { PaletteGroup(R.string.palette_main_colors, colors, 0..2) { selected = it } }
+                    item { PaletteGroup(R.string.palette_standard_colors, colors, 3..10) { selected = it } }
+                    item { PaletteGroup(R.string.palette_bright_colors, colors, 11..18) { selected = it } }
                 }
             }
             if (selected >= 0) {
@@ -110,12 +136,10 @@ class PaletteEditorActivity : TerminalActivity() {
                 }
             }
             if (discard) {
-                AlertDialog(
-                    onDismissRequest = { discard = false },
-                    title = { Text(stringResource(R.string.palette_discard_title)) },
-                    text = { Text(stringResource(R.string.palette_discard_message)) },
-                    confirmButton = { TextButton(onClick = { finish() }) { Text(stringResource(R.string.palette_discard)) } },
-                    dismissButton = { TextButton(onClick = { discard = false }) { Text(stringResource(R.string.cancel)) } },
+                DiscardChangesDialog(
+                    onDiscard = { discard = false; finish() },
+                    onDismiss = { discard = false },
+                    message = stringResource(R.string.palette_discard_message),
                 )
             }
         }
@@ -124,25 +148,31 @@ class PaletteEditorActivity : TerminalActivity() {
 
 @Composable
 private fun PalettePreview(colors: List<String>, fontFamily: FontFamily) {
+    val background = hexColor(colors[1])
+    // Swatches that disappear into the background (black ANSI 0 on black) get a foreground outline.
+    val outline = hexColor(colors[0]).copy(alpha = 0.6f)
     Column(
-        Modifier.fillMaxWidth().background(hexColor(colors[1]), RoundedCornerShape(28.dp)).padding(20.dp),
+        Modifier.fillMaxWidth().background(background, RoundedCornerShape(28.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(stringResource(R.string.palette_preview), color = hexColor(colors[0]), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            colors.drop(3).take(8).forEach { hex ->
-                Box(Modifier.weight(1f).height(12.dp).background(hexColor(hex), CircleShape))
-            }
+            colors.drop(3).take(8).forEach { hex -> PreviewSwatch(hexColor(hex), background, outline) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            colors.drop(11).forEach { hex ->
-                Box(Modifier.weight(1f).height(12.dp).background(hexColor(hex), CircleShape))
-            }
+            colors.drop(11).forEach { hex -> PreviewSwatch(hexColor(hex), background, outline) }
         }
         Text(PALETTE_PREVIEW_COMMAND, color = hexColor(colors[0]), style = MaterialTheme.typography.bodyMedium,
             fontFamily = fontFamily)
         Box(Modifier.size(width = 12.dp, height = 18.dp).background(hexColor(colors[2])))
     }
+}
+
+@Composable
+private fun RowScope.PreviewSwatch(color: Color, background: Color, outline: Color) {
+    Box(Modifier.weight(1f).height(12.dp).background(color, CircleShape).then(
+        if (paletteSwatchNeedsOutline(color.toArgb() and 0xFFFFFF, background.toArgb() and 0xFFFFFF))
+            Modifier.border(1.dp, outline, CircleShape) else Modifier))
 }
 
 private const val PALETTE_PREVIEW_COMMAND = "$ echo TERM"
@@ -155,15 +185,20 @@ internal fun palettePreviewTypeface(preferences: SharedPreferences, context: Con
 
 @Composable
 private fun PaletteGroup(@StringRes title: Int, colors: List<String>, indices: IntRange, onEdit: (Int) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(title), modifier = Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth()) {
+        SettingsSectionTitle(title)
         SettingsGroup {
+            val surface = settingsItemContainerColor().toArgb() and 0xFFFFFF
             indices.forEach { index ->
+                val swatch = hexColor(colors[index])
+                // A swatch close to the row colour gets the stronger outline so it stays visible.
+                val outline = if (paletteSwatchNeedsOutline(swatch.toArgb() and 0xFFFFFF, surface))
+                    MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
                 ListItem(
                     supportingContent = { Text(colors[index]) },
                     leadingContent = {
-                        Box(Modifier.size(40.dp).background(hexColor(colors[index]), CircleShape)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                        Box(Modifier.size(40.dp).background(swatch, CircleShape)
+                            .border(1.dp, outline, CircleShape))
                     },
                     onClick = { onEdit(index) },
                     shapes = terminalListItemShapes(),

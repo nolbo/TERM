@@ -1,5 +1,8 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.requireUser
+import dev.terminal.runtime.runtimeText
 import android.content.Context
 import dev.terminal.runtime.session.SessionCommand
 import java.io.File
@@ -43,7 +46,7 @@ internal class RootlessEnvironmentSetup(
         runStage(RootlessPhase.PACKAGES,
             if (layout.distribution == RootlessDistribution.ARCH) "packages-arch.sh" else "packages-debian.sh", packages)
         runStage(RootlessPhase.CONFIGURE, "configure.sh", listOf(layout.distribution.directory))
-        reporter.report(RootlessPhase.HOME, "기존 사용자 설정을 보존하고 누락된 셸 설정을 복원하고 있습니다")
+        reporter.report(RootlessPhase.HOME, runtimeText(R.string.l10n_rt_progress_home))
         configureRootlessLoginHome(layout)
         runStage(RootlessPhase.VERIFY, "verify.sh", listOf(layout.distribution.directory) + packages)
         RootlessEnvironmentProfile.markVerified(layout)
@@ -63,10 +66,10 @@ internal class RootlessEnvironmentSetup(
                 fastfdLibrary = fastfdLibrary, fastOpen = fastOpen, fastCreate = fastCreate, fastUnlink = fastUnlink,
                 tcgetsDirect = tcgetsDirect, idEntry = idEntry, sharedStat = sharedStat, resolverFile = resolverFile,
                 accelerationLibrary = if (fastfdLibrary == null && !openNotifyThread) rootlessAccelerationLibrary(engine) else null)
-            check(result.exitCode == 0) { "종료 코드 ${result.exitCode}\n${result.errorContext.ifBlank { result.output.takeLast(2000) }}" }
+            check(result.exitCode == 0) { runtimeText(R.string.l10n_rt_exit_code, result.exitCode, result.errorContext.ifBlank { result.output.takeLast(2000) }) }
         } catch (error: TimeoutCancellationException) {
             throw RootlessSetupException(progress.currentPhase,
-                IllegalStateException("20분 동안 단계가 완료되지 않았습니다. 네트워크와 패키지 상태를 확인한 뒤 재시도하세요", error))
+                dev.terminal.runtime.RuntimeUserStateException(dev.terminal.runtime.R.string.l10n_rt_setup_timeout, cause = error))
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -96,11 +99,10 @@ internal suspend fun runRootlessSetupCommand(
     resolverFile: File? = null,
 ): RootlessCommandResult = withContext(Dispatchers.IO) {
     File(layout.tmp, "graphics-shm").mkdirs()
-    require(engine is RootlessEngine.Proot || (!statKernelAcceleration && !pathKernelAcceleration &&
+    requireUser(engine is RootlessEngine.Proot || (!statKernelAcceleration && !pathKernelAcceleration &&
         !mutationEntryAcceleration && !fstatEntryAcceleration && !openNotifyThread && fastfdLibrary == null &&
-        !fastOpen && !fastCreate && !fastUnlink && !tcgetsDirect && !idEntry && !sharedStat && accelerationLibrary == null)) {
-        "PRoot 실험 옵션과 가속은 ue2에서 사용할 수 없습니다"
-    }
+        !fastOpen && !fastCreate && !fastUnlink && !tcgetsDirect && !idEntry && !sharedStat && accelerationLibrary == null),
+        R.string.l10n_rt_ue2_proot_options_refused)
     require(accelerationLibrary == null || (fastfdLibrary == null && !openNotifyThread)) {
         "Packaged acceleration cannot be combined with a separate DSO or notification experiment"
     }

@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -30,13 +29,20 @@ class AppUpdateFileProvider : FileProvider()
 
 class AppUpdatesActivity : TerminalActivity() {
     private val updates get() = (application as TerminalApplication).appUpdates
+    // Install problems are transient feedback on the page snackbar; not restored after recreation.
+    private var message by mutableStateOf<String?>(null)
+    private var installConfirmation by mutableStateOf(false)
+    /** Set while the user is in the system "install unknown apps" screen; checked when they return. */
+    private var awaitingInstallPermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installConfirmation = savedInstanceState?.getBoolean(STATE_CONFIRMATION) == true
+        awaitingInstallPermission = savedInstanceState?.getBoolean(STATE_AWAITING_PERMISSION) == true
         compose {
             val state = updates.state
-            var installConfirmation by rememberSaveable { mutableStateOf(false) }
-            SettingsPageScaffold(stringResource(R.string.app_updates), { finish() }) { padding ->
+            SettingsPageScaffold(stringResource(R.string.app_updates), { finish() },
+                snackbarMessage = message, onSnackbarMessageShown = { message = null }) { padding ->
                 val manifest = when (state) {
                     is AppUpdateState.Available -> state.manifest
                     is AppUpdateState.Downloading -> state.manifest
@@ -83,6 +89,8 @@ class AppUpdatesActivity : TerminalActivity() {
                                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = TerminalStatusBlue)
+                                    OutlinedButton(onClick = updates::cancelDownload, modifier = Modifier.fillMaxWidth(),
+                                        shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.misc_update_cancel_download)) }
                                 }
                                 is AppUpdateState.Available -> Button(onClick = updates::download, modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = TerminalStatusBlue, contentColor = MaterialTheme.colorScheme.onPrimary),
@@ -132,18 +140,41 @@ class AppUpdatesActivity : TerminalActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_CONFIRMATION, installConfirmation)
+        outState.putBoolean(STATE_AWAITING_PERMISSION, awaitingInstallPermission)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!awaitingInstallPermission) return
+        awaitingInstallPermission = false
+        // Back from the system screen: continue the install, or say on this page what is still missing.
+        if (!packageManager.canRequestPackageInstalls()) message = getString(R.string.update_allow_install)
+        else if (updates.state is AppUpdateState.Ready) installConfirmation = true
+    }
+
     private fun install(ready: AppUpdateState.Ready) {
         try {
-            if (!ready.apk.isFile) { Toast.makeText(this, R.string.update_cache_missing, Toast.LENGTH_LONG).show(); updates.check(); return }
+            if (!ready.apk.isFile) { message = getString(R.string.update_cache_missing); updates.check(); return }
             if (!packageManager.canRequestPackageInstalls()) {
-                Toast.makeText(this, R.string.update_allow_install, Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                awaitingInstallPermission = true
+                // The page is covered at once, so its snackbar would go unseen; this one message is a
+                // toast shown over the system screen.
+                Toast.makeText(applicationContext, getString(R.string.update_allow_install), Toast.LENGTH_LONG).show()
                 return
             }
             val uri = FileProvider.getUriForFile(this, "$packageName.app-updates", ready.apk)
             startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (_: ActivityNotFoundException) { Toast.makeText(this, R.string.update_installer_missing, Toast.LENGTH_LONG).show() }
-        catch (_: SecurityException) { Toast.makeText(this, R.string.update_installer_missing, Toast.LENGTH_LONG).show() }
+        } catch (_: ActivityNotFoundException) { message = getString(R.string.update_installer_missing) }
+        catch (_: SecurityException) { message = getString(R.string.update_installer_missing) }
+    }
+
+    private companion object {
+        const val STATE_CONFIRMATION = "install-confirmation"
+        const val STATE_AWAITING_PERMISSION = "awaiting-install-permission"
     }
 }

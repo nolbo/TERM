@@ -1,5 +1,9 @@
 package dev.terminal.runtime.backup
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserArgumentException
+import dev.terminal.runtime.RuntimeUserStateException
+import dev.terminal.runtime.requireUser
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -118,6 +122,7 @@ internal class EnvironmentBackupJobs(
                     synchronized(monitor) {
                         record.put("state", if (interrupted) "CANCELLED" else "FAILED").put("phase", if (interrupted) "CANCELLED" else "FAILED")
                             .put("error", (failure.message ?: failure.javaClass.simpleName).take(2048))
+                            .put("errorCode", if (interrupted) "" else backupErrorCode(failure))
                         persist(record)
                     }
                 } finally {
@@ -166,7 +171,7 @@ internal class EnvironmentBackupJobs(
         val legacyStorage = environment.storage.id == "legacy" || SessionStorage.isMigratedLegacy(files, environment.sessionRuntime, environment.storage.id)
         val legacy = environment.runtime == EnvironmentRuntime.ROOTLESS && legacyStorage
         val ue2 = environment.runtimeMetadata.engine == RootlessEngine.UE2
-        require(!ue2 || workspace == BackupWorkspace.NONE) { UE2_WORKSPACE_REFUSED }
+        requireUser(!ue2 || workspace == BackupWorkspace.NONE, UE2_WORKSPACE_REFUSED)
         require(workspace == BackupWorkspace.NONE || (workspace == BackupWorkspace.LEGACY_SHARED) == legacy) { "Workspace selection does not match this environment" }
         withLease(environment, workspace) { verifyWriters ->
             check(); verifyWriters()
@@ -186,12 +191,12 @@ internal class EnvironmentBackupJobs(
                     RootlessStorageFormat.LaunchFormat.EMULATED -> "emulated-hardlinks-1"
                     RootlessStorageFormat.LaunchFormat.LEGACY_EMULATED -> "legacy-emulated-hardlinks"
                     // Only a ue2 Environment has a link store; a PRoot record never points at one.
-                    RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> throw IllegalArgumentException("PRoot 실행환경에 ue2 링크 저장소 형식이 있어 백업할 수 없습니다")
+                    RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> throw RuntimeUserArgumentException(R.string.l10n_rt_ue2_link_store_proot_backup)
                 }
             }
             val inventory = archive.inventory(source)
             // Refused before the document is written: a Data restore has no rootfs to apply these in.
-            require(!ue2 || kind == BackupKind.FULL || inventory.ue2Commands == 0) { UE2_DATA_NEEDS_FULL }
+            requireUser(!ue2 || kind == BackupKind.FULL || inventory.ue2Commands == 0, UE2_DATA_NEEDS_FULL)
             // The host UI resolves dynamic built-in defaults (including the Native shell choice).
             // Saved overrides remain authoritative inside the shared manifest transaction.
             val builtIns = request.optJSONArray("defaultProfiles")?.let { encoded ->
@@ -260,7 +265,7 @@ internal class EnvironmentBackupJobs(
     private fun ue2RestoreSupport(): Ue2RestoreSupport =
         Ue2RestoreSupport({
             RootlessEngine.Ue2(ApkNativeExecutableLoader(context).resolvePackagedExecutable(RootlessEngine.UE2_EXECUTABLE).getOrElse {
-                throw IllegalStateException("APK의 Userspace 엔진 v2(libue2.so)를 실행할 수 없습니다: ${it.message}", it)
+                throw RuntimeUserStateException(R.string.l10n_rt_ue2_engine_unavailable, cause = it)
             })
         }, Os.getuid().toLong() and Ue2GuestMeta.ID_MASK, Os.getgid().toLong() and Ue2GuestMeta.ID_MASK, Ue2Xattrs.ANDROID)
     private fun summary(manifest: BackupManifest): JSONObject = manifest.toJson().apply {
@@ -279,10 +284,10 @@ internal fun ue2BackupStore(root: java.nio.file.Path): java.nio.file.Path? {
     val rootfs = root.resolve("rootfs")
     val store = Ue2LinkStore.directory(root)
     if (RootlessStorageFormat.usesUe2LinkStore(rootfs)) {
-        require(Files.isDirectory(store, NOFOLLOW_LINKS)) { UE2_STORE_MISSING }
+        requireUser(Files.isDirectory(store, NOFOLLOW_LINKS), UE2_STORE_MISSING)
         return store
     }
-    require(Files.exists(rootfs, NOFOLLOW_LINKS) || Files.notExists(store, NOFOLLOW_LINKS)) { UE2_STORE_AMBIGUOUS }
+    requireUser(Files.exists(rootfs, NOFOLLOW_LINKS) || Files.notExists(store, NOFOLLOW_LINKS), UE2_STORE_AMBIGUOUS)
     return null
 }
 

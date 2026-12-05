@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -26,7 +27,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
@@ -36,11 +36,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.terminalListItemShapes
 
@@ -61,7 +64,7 @@ internal fun ToolbarSettings(preferences: SharedPreferences, onBack: () -> Unit,
             SettingsEditFab(editing, { editing = it })
         }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }.verticalScroll(scroll)
-            .padding(horizontal = 16.dp).padding(bottom = 100.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ListItem(onClick = { update(config.copy(enabled = !config.enabled)) },
                 trailingContent = { Switch(config.enabled, onCheckedChange = null) },
@@ -73,13 +76,21 @@ internal fun ToolbarSettings(preferences: SharedPreferences, onBack: () -> Unit,
                 Text(stringResource(R.string.toolbar_enabled))
             }
             Column(Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.toolbar_tools), Modifier.padding(start = 16.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                SettingsSectionTitle(R.string.toolbar_tools)
                 if (config.tools.isEmpty() && !editing) Text(stringResource(R.string.toolbar_empty))
                 ToolbarReorderList(config, editing, tools, scroll, { viewport }, update, onOpenTool)
             }
-            Text(stringResource(if (editing) R.string.toolbar_edit_summary else R.string.toolbar_settings_summary),
+            if (editing) Text(stringResource(R.string.toolbar_edit_summary),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Tools without settings of their own (command history) are explained here instead.
+            else tools.forEach { tool ->
+                tool.description?.let { description ->
+                    Column(Modifier.fillMaxWidth()) {
+                        SettingsSectionTitle(tool.title)
+                        SettingsDescription(stringResource(description))
+                    }
+                }
+            }
         }
     }
 }
@@ -89,8 +100,11 @@ internal fun ToolbarSettings(preferences: SharedPreferences, onBack: () -> Unit,
 private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: List<ToolbarTool>,
     scroll: ScrollState, viewport: () -> Rect?, onUpdate: (ToolbarConfig) -> Unit, onOpen: (String) -> Unit) {
     val density = LocalDensity.current
-    // Match the single-line ListItem used by Profiles → Add profile.
-    val rowHeight = 56.dp
+    // Slots share one height so drag hit testing stays independent of spring-animated rows. It
+    // starts at the single-line ListItem height (Profiles → Add profile) and grows to the tallest
+    // row, so large fonts or wrapped names are never clipped.
+    var measuredRowHeight by remember { mutableIntStateOf(0) }
+    val rowHeight = maxOf(56.dp, with(density) { measuredRowHeight.toDp() })
     val rowStep = rowHeight + SettingsItemSpacing
     val rowPixels = with(density) { rowStep.toPx() }
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -134,7 +148,8 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
             }
         }
     }
-    Box(Modifier.fillMaxWidth().height(height).onGloballyPositioned { gridTop = it.boundsInRoot().top }
+    // Minimum height: children measure at their natural height so a taller row can be detected.
+    Box(Modifier.fillMaxWidth().heightIn(min = height).onGloballyPositioned { gridTop = it.boundsInRoot().top }
         .semantics { isTraversalGroup = true }) {
         // Compose in registry order so the pointer handler survives visual reordering.
         tools.forEach { tool -> key(tool.id) {
@@ -181,18 +196,18 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
                 modifier = Modifier.offset { IntOffset(0, (if (lifted) dragTop else position.value).roundToInt()) }
                     .zIndex(if (lifted) 1f else 0f).semantics { traversalIndex = index.toFloat() }) {
                 Box {
-                    ListItem(onClick = { if (!editing) tool.settings?.let(onOpen) },
-                        enabled = editing || tool.settings != null,
-                        modifier = Modifier.fillMaxWidth().height(rowHeight).graphicsLayer {
+                    val rowModifier = Modifier.fillMaxWidth()
+                        .onSizeChanged { if (it.height > measuredRowHeight) measuredRowHeight = it.height }
+                        .heightIn(min = rowHeight).graphicsLayer {
                             scaleX = scale; scaleY = scale; shadowElevation = elevation.toPx()
                             shape = rowShape
                             clip = true
-                        },
-                        shapes = ListItemDefaults.shapes(shape = rowShape, selectedShape = rowShape,
-                            pressedShape = rowShape, focusedShape = rowShape, hoveredShape = rowShape, draggedShape = rowShape),
-                        colors = ListItemDefaults.colors(containerColor = color),
-                        contentPadding = PaddingValues(start = startPadding, end = endPadding),
-                        verticalAlignment = Alignment.CenterVertically) {
+                        }
+                    val rowShapes = ListItemDefaults.shapes(shape = rowShape, selectedShape = rowShape,
+                        pressedShape = rowShape, focusedShape = rowShape, hoveredShape = rowShape, draggedShape = rowShape)
+                    val rowColors = ListItemDefaults.colors(containerColor = color)
+                    val rowPadding = PaddingValues(start = startPadding, end = endPadding)
+                    val rowContent: @Composable () -> Unit = {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(leadingWidth.coerceAtLeast(0.dp)).height(48.dp).clipToBounds()) {
                                 if (added && (editing || leadingWidth > 0.5.dp)) {
@@ -228,7 +243,7 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
                                     }
                                 }
                             }
-                            Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(name, Modifier.weight(1f))
                             val trailingWidth by animateDpAsState(if (editing) 48.dp else 24.dp,
                                 MaterialTheme.motionScheme.defaultSpatialSpec(), label = "toolbarActionWidth")
                             Box(Modifier.width(trailingWidth).height(48.dp), contentAlignment = Alignment.Center) {
@@ -244,6 +259,14 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
                             }
                         }
                     }
+                    // Only a tool with its own settings opens anything; in edit mode the row itself does
+                    // nothing (its handle and add/remove button act), so it is not clickable then.
+                    // One call site keeps the row's animations and handle state across edit mode.
+                    val settings = tool.settings
+                    val open = if (!editing && settings != null) Modifier.clickable(role = Role.Button) { onOpen(settings) }
+                        else Modifier
+                    ListItem(modifier = rowModifier.then(open), shapes = rowShapes, colors = rowColors, contentPadding = rowPadding,
+                        verticalAlignment = Alignment.CenterVertically) { rowContent() }
                 }
             }
         } }

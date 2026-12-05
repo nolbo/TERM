@@ -1,5 +1,8 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.R
+import dev.terminal.runtime.requireUser
 import android.util.Log
 import dev.terminal.emulator.PtyProcess
 import dev.terminal.emulator.KittyGraphicsTransport
@@ -234,9 +237,7 @@ internal fun buildRootlessLaunchSpec(
     /** Whether the debug-only `--emulate-links` marker is honoured; release builds ignore it. */
     debugBuild: Boolean = dev.terminal.runtime.BuildConfig.DEBUG,
 ): RootlessLaunchSpec {
-    check(!RootlessNativeMigration.pending(layout.root.parentFile.toPath())) {
-        RootlessNativeMigration.PENDING_MESSAGE
-    }
+    checkUser(!RootlessNativeMigration.pending(layout.root.parentFile.toPath()), RootlessNativeMigration.PENDING_MESSAGE)
     val format = RootlessStorageFormat.resolveForLaunch(layout.rootfs.toPath())
     val argv = dev.terminal.runtime.session.SessionCommand.decode(env)
     val guestCwd = cwd.takeIf { it.startsWith('/') } ?: "/root"
@@ -279,9 +280,7 @@ internal fun buildRootlessLaunchSpec(
     return when (engine) {
         is RootlessEngine.Proot -> {
             // PRoot cannot read ue2's link stubs; such an Environment is never reopened with PRoot.
-            require(format != RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) {
-                "이 실행환경은 ue2 링크 저장소 형식이라 PRoot로 열 수 없습니다"
-            }
+            requireUser(format != RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE, R.string.l10n_rt_ue2_link_store_proot_refused)
             val nativeLinks = format == RootlessStorageFormat.LaunchFormat.NATIVE
             accelerationLibrary?.let {
                 require(it.isFile && it.canRead()) { "Packaged Rootless acceleration library is missing" }
@@ -313,20 +312,18 @@ internal fun buildRootlessLaunchSpec(
             )
         }
         is RootlessEngine.Ue2 -> {
-            require(format == RootlessStorageFormat.LaunchFormat.NATIVE || format == RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) {
-                "ue2는 이 저장 형식(${format.name})을 열지 않습니다. ue2로 만든 새 실행환경에서만 사용할 수 있습니다"
-            }
-            require(accelerationLibrary == null && nssBindings.isEmpty()) { "PRoot 가속과 NSS 캐시는 ue2에서 사용할 수 없습니다" }
+            requireUser(format == RootlessStorageFormat.LaunchFormat.NATIVE || format == RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE,
+                R.string.l10n_rt_ue2_format_unsupported, format.name)
+            requireUser(accelerationLibrary == null && nssBindings.isEmpty(), R.string.l10n_rt_ue2_proot_acceleration_refused)
             val rootfs = ue2CleanPath(layout.rootfs.absolutePath, "rootfs")
             val bindOptions = ue2BindOptions(binds)
             // A link-store Environment always names its store; without it ue2 would neither read
             // nor create stubs. Native-hardlinks Environments launch without one, as before.
             val linkStore = if (format == RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) {
                 val store = Ue2LinkStore.directory(layout.root.absoluteFile)
-                require(java.nio.file.Files.isDirectory(store.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    "ue2 링크 저장소(${store.name})가 없어 이 실행환경을 열 수 없습니다"
-                }
-                listOf("--link-store", ue2CleanPath(store.absolutePath, "링크 저장소")) +
+                requireUser(java.nio.file.Files.isDirectory(store.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS),
+                    R.string.l10n_rt_ue2_link_store_missing, store.name)
+                listOf("--link-store", ue2CleanPath(store.absolutePath, "link store")) +
                     if (Ue2LinkStore.forcedEmulation(store, debugBuild)) listOf("--emulate-links") else emptyList()
             } else emptyList()
             val arguments = buildList {
@@ -359,12 +356,10 @@ internal fun buildRootlessLaunchSpec(
  * Shared storage (--share) keeps host semantics: no ownership records or link emulation there.
  */
 internal fun ue2BindOptions(binds: List<RootlessBind>): List<String> {
-    require(binds.size <= UE2_MAX_BINDS) {
-        "ue2는 bind와 공유 폴더를 합쳐 ${UE2_MAX_BINDS}개까지만 연결할 수 있습니다(요청 ${binds.size}개). 공유 폴더 수를 줄이세요"
-    }
+    requireUser(binds.size <= UE2_MAX_BINDS, R.string.l10n_rt_ue2_bind_limit, UE2_MAX_BINDS, binds.size)
     return binds.flatMap {
-        require(':' !in it.guest) { "ue2 bind의 게스트 경로에는 ':'를 쓸 수 없습니다: ${it.guest}" }
-        listOf(if (it.share) "--share" else "--bind", "${ue2CleanPath(it.host, "bind 원본")}:${ue2CleanPath(it.guest, "게스트")}")
+        requireUser(':' !in it.guest, R.string.l10n_rt_ue2_bind_colon, it.guest)
+        listOf(if (it.share) "--share" else "--bind", "${ue2CleanPath(it.host, "bind source")}:${ue2CleanPath(it.guest, "guest")}")
     }
 }
 
@@ -374,7 +369,7 @@ internal fun ue2CleanPath(path: String, role: String): String {
     val normalized = File(path).path
     require(normalized.startsWith('/') && '\u0000' !in normalized &&
         normalized.split('/').none { it == "." || it == ".." }) {
-        "ue2에 전달할 $role 경로는 '.'이나 '..'이 없는 절대 경로여야 합니다: $path"
+        "ue2 $role path must be absolute without '.' or '..': $path"
     }
     return normalized
 }

@@ -28,7 +28,7 @@ class ProfileEnvironmentSelectionTest {
         val originalProfiles = store.all().map { it.id }.toSet()
         val originalEnvironments = store.environments().map { it.id }.toSet()
         val expected = EnvironmentRegistry.defaultName("Native", store.all().map { it.name })
-        val expectedEnvironment = EnvironmentRegistry.defaultName("env-$expected", store.environments().map { it.name })
+        val expectedEnvironment = EnvironmentRegistry.defaultName(context.getString(R.string.profile_env_default_name, expected), store.environments().map { it.name })
         var saved: SessionProfile? = null
         try {
             ActivityScenario.launch(ProfileEditActivity::class.java).use { activity ->
@@ -70,10 +70,10 @@ class ProfileEnvironmentSelectionTest {
         try {
             ActivityScenario.launch(ProfileEditActivity::class.java).use { activity ->
                 setField(R.string.profile_name, name)
-                assertChoice(R.string.profile_storage_name, "env-$name")
+                assertChoice(R.string.profile_storage_name, context.getString(R.string.profile_env_default_name, name))
                 setField(R.string.profile_name, "$name renamed")
                 activity.recreate()
-                assertChoice(R.string.profile_storage_name, "env-$name renamed")
+                assertChoice(R.string.profile_storage_name, context.getString(R.string.profile_env_default_name, "$name renamed"))
                 setField(R.string.profile_storage_name, customEnvironmentName)
                 setField(R.string.profile_name, name)
                 activity.recreate()
@@ -299,7 +299,9 @@ class ProfileEnvironmentSelectionTest {
             choose(R.string.profile_storage, context.getString(R.string.profile_storage_new))
             assertChoice(R.string.profile_runtime, context.getString(runtimeTitleResource(current.sessionRuntime.wireName)))
             choose(R.string.profile_storage, context.getString(R.string.profile_storage_current))
-            click(R.string.profile_save)
+            // Restoring the current environment leaves no unsaved change: Save stays disabled and Back closes.
+            assertFalse(scrollTo(context.getString(R.string.profile_save), clickable = true).isEnabled)
+            assertTrue(instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
             await { activity.state == androidx.lifecycle.Lifecycle.State.DESTROYED }
         }
         assertEquals(profile, store.find(profile.id))

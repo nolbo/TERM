@@ -10,6 +10,8 @@ abstract class TerminalActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Keeps runtime text in the app language, including a choice made before it was recorded.
+        dev.terminal.runtime.RuntimeLanguage.store(this, dev.terminal.app.AppLanguage.selected().languageTag)
     }
 
     protected fun compose(

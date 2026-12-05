@@ -5,6 +5,7 @@ package dev.terminal.app.ui
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.R
+import dev.terminal.runtime.session.SessionRuntime
 
 internal enum class UsbSettingsAction { APPROVE, DENY, REVOKE, REMOVE_STORAGE }
 internal data class UsbSettingsCommand(val action: UsbSettingsAction, val id: String)
@@ -26,27 +28,40 @@ internal fun UsbSettingsScreen(
     state: UsbSettingsSnapshot?, connected: Boolean, busy: Boolean, error: String,
     onBack: () -> Unit, onCommand: (UsbSettingsCommand) -> Unit,
     onStorage: () -> Unit, onDismissError: () -> Unit,
+    sessionTitles: Map<String, String> = emptyMap(),
+    searchSection: Int = 0,
 ) {
-    var confirm by remember { mutableStateOf<UsbSettingsCommand?>(null) }
+    // Saved as a string so an open confirmation survives recreation and process death.
+    var confirmKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val confirm = confirmKey?.let(::decodeUsbSettingsCommand)
+    // A destructive confirmation stays open (in progress) until the submitted command finishes.
+    var submitted by rememberSaveable { mutableStateOf(false) }
     val request = state?.requests?.firstOrNull { it.requestId == confirm?.id }
-    LaunchedEffect(state, connected) {
-        if (!connected || (confirm?.action == UsbSettingsAction.APPROVE && request == null)) confirm = null
+    LaunchedEffect(state) {
+        // Only a loaded snapshot can prove that the request expired or was handled elsewhere.
+        if (state != null && confirm?.action == UsbSettingsAction.APPROVE && request == null) confirmKey = null
     }
-    SettingsPageScaffold(stringResource(R.string.usb_title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp),
+    LaunchedEffect(submitted, busy) {
+        if (submitted && !busy) { submitted = false; confirmKey = null }
+    }
+    val sessionName = { id: String -> sessionTitles[id]?.takeIf { it.isNotBlank() } ?: id }
+    val listState = rememberLazyListState()
+    // A search result scrolls to its section once, after the first snapshot fixes the section order.
+    var searchScrollDone by rememberSaveable { mutableStateOf(UsbSectionKeys.forSearchSection(searchSection) == null) }
+    LaunchedEffect(state != null) {
+        val target = UsbSectionKeys.forSearchSection(searchSection)
+        if (searchScrollDone || state == null || target == null) return@LaunchedEffect
+        val index = UsbSectionKeys.loadedOrder(state.requests.isNotEmpty()).indexOf(target)
+        if (index >= 0) listState.scrollToItem(index)
+        searchScrollDone = true
+    }
+    SettingsPageScaffold(stringResource(R.string.usb_title), onBack,
+        snackbarMessage = error.takeIf { it.isNotEmpty() }, onSnackbarMessageShown = onDismissError) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            item { Text(stringResource(R.string.usb_screen_intro), style = MaterialTheme.typography.bodyLarge,
+            item(key = UsbSectionKeys.INTRO) { Text(stringResource(R.string.usb_screen_intro), style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (error.isNotEmpty()) item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    shape = MaterialTheme.shapes.extraLarge) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text(error, color = MaterialTheme.colorScheme.onErrorContainer)
-                        TextButton(onClick = onDismissError, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.usb_dismiss_error)) }
-                    }
-                }
-            }
-            if (state == null) item {
+            if (state == null) item(key = UsbSectionKeys.DEVICES) {
                 UsbSection(R.string.usb_section_devices) {
                     ListItem(modifier = Modifier.settingsItemSurface(), colors = usbListColors(), leadingContent = { LoadingIndicator(Modifier.size(32.dp)) },
                         supportingContent = { Text(stringResource(R.string.usb_connecting_hint)) },
@@ -54,14 +69,14 @@ internal fun UsbSettingsScreen(
                 }
             }
             if (state != null) {
-                if (state.requests.isNotEmpty()) item {
+                if (state.requests.isNotEmpty()) item(key = UsbSectionKeys.REQUESTS) {
                     UsbSection(R.string.usb_section_requests, state.requests.size) {
                         state.requests.forEach { access ->
-                            AccessRow(access, state, pending = true)
+                            AccessRow(access, state, pending = true, sessionName(access.session))
                             if (access.waiting) Text(stringResource(R.string.usb_waiting_permission),
                                 Modifier.padding(horizontal = 16.dp), color = TerminalStatusBlue, style = MaterialTheme.typography.bodyMedium)
                             FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { confirm = UsbSettingsCommand(UsbSettingsAction.APPROVE, access.requestId) },
+                                Button(onClick = { confirmKey = encodeUsbSettingsCommand(UsbSettingsCommand(UsbSettingsAction.APPROVE, access.requestId)) },
                                     enabled = connected && !busy && !access.waiting, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.usb_approve)) }
                                 TextButton(onClick = { onCommand(UsbSettingsCommand(UsbSettingsAction.DENY, access.requestId)) },
                                     enabled = connected && !busy, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.usb_deny)) }
@@ -69,7 +84,7 @@ internal fun UsbSettingsScreen(
                         }
                     }
                 }
-                item {
+                item(key = UsbSectionKeys.DEVICES) {
                     UsbSection(R.string.usb_section_devices, state.devices.size) {
                         if (!state.supported) UsbEmpty(R.string.usb_unsupported, R.string.usb_host_hint)
                         else if (state.devices.isEmpty()) UsbEmpty(R.string.usb_no_devices, R.string.usb_cable_hint)
@@ -78,15 +93,15 @@ internal fun UsbSettingsScreen(
                         }
                     }
                 }
-                if (state.requests.isEmpty()) item {
+                if (state.requests.isEmpty()) item(key = UsbSectionKeys.REQUESTS) {
                     UsbSection(R.string.usb_section_requests) { UsbEmpty(R.string.usb_no_requests_title, R.string.usb_no_requests_hint) }
                 }
-                item {
+                item(key = UsbSectionKeys.GRANTS) {
                     UsbSection(R.string.usb_section_grants, state.grants.size) {
                         if (state.grants.isEmpty()) UsbEmpty(R.string.usb_no_grants, R.string.usb_grants_hint)
                         state.grants.forEach { access ->
-                            AccessRow(access, state, pending = false)
-                            TextButton(onClick = { confirm = UsbSettingsCommand(UsbSettingsAction.REVOKE, access.session) },
+                            AccessRow(access, state, pending = false, sessionName(access.session))
+                            TextButton(onClick = { confirmKey = encodeUsbSettingsCommand(UsbSettingsCommand(UsbSettingsAction.REVOKE, access.session)) },
                                 enabled = connected && !busy, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(horizontal = 8.dp)) {
                                 Text(stringResource(R.string.usb_revoke), color = MaterialTheme.colorScheme.error)
                             }
@@ -94,7 +109,7 @@ internal fun UsbSettingsScreen(
                     }
                 }
             }
-            item {
+            item(key = UsbSectionKeys.STORAGE) {
                 UsbSection(R.string.usb_section_storage, state?.storage?.size) {
                     ListItem(onClick = onStorage, enabled = connected && !busy, leadingContent = { UsbIcon(R.drawable.ic_material_symbol_add_24) },
                         trailingContent = { UsbIcon(R.drawable.ic_material_symbol_chevron_right_24) }, shapes = terminalListItemShapes(),
@@ -107,7 +122,7 @@ internal fun UsbSettingsScreen(
                                 else -> R.string.usb_storage_readonly
                             }), color = if (root.available) TerminalStatusBlue else MaterialTheme.colorScheme.onSurfaceVariant)
                         }, verticalAlignment = Alignment.CenterVertically) { Text(root.name.ifEmpty { stringResource(R.string.usb_storage_folder) }) }
-                        TextButton(onClick = { confirm = UsbSettingsCommand(UsbSettingsAction.REMOVE_STORAGE, root.id) },
+                        TextButton(onClick = { confirmKey = encodeUsbSettingsCommand(UsbSettingsCommand(UsbSettingsAction.REMOVE_STORAGE, root.id)) },
                             enabled = connected && !busy, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(horizontal = 8.dp)) {
                             Text(stringResource(R.string.usb_remove_storage))
                         }
@@ -116,7 +131,7 @@ internal fun UsbSettingsScreen(
                 Text(stringResource(R.string.usb_storage_help), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            item {
+            item(key = UsbSectionKeys.HELP) {
                 var help by rememberSaveable { mutableStateOf(false) }
                 var diagnostics by rememberSaveable { mutableStateOf(false) }
                 UsbSection(R.string.usb_section_help) {
@@ -153,13 +168,20 @@ internal fun UsbSettingsScreen(
     confirm?.let { action ->
         val approval = action.action == UsbSettingsAction.APPROVE
         val revoke = action.action == UsbSettingsAction.REVOKE
-        AlertDialog(onDismissRequest = { confirm = null },
-            title = { Text(stringResource(if (approval) R.string.usb_approve else if (revoke) R.string.usb_revoke_title else R.string.usb_remove_storage)) },
+        if (!approval) {
+            DestructiveConfirmDialog(
+                title = stringResource(if (revoke) R.string.usb_revoke_title else R.string.misc_usb_remove_storage_title),
+                message = stringResource(if (revoke) R.string.usb_revoke_confirmation else R.string.usb_remove_storage_confirmation),
+                confirmLabel = stringResource(R.string.usb_confirm_remove),
+                onConfirm = { submitted = true; onCommand(action) }, onDismiss = { confirmKey = null },
+                inProgress = submitted && busy, confirmEnabled = connected && !busy)
+        } else AlertDialog(onDismissRequest = { confirmKey = null },
+            title = { Text(stringResource(R.string.usb_approve)) },
             text = {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (approval && request != null) {
+                    if (request != null) {
                         item { Text(accessTitle(request)) }
-                        item { Text(stringResource(R.string.usb_session_label, runtimeLabel(request.runtime), request.session)) }
+                        item { Text(stringResource(R.string.usb_session_label, runtimeLabel(request.runtime), sessionName(request.session))) }
                         item { Text(stringResource(R.string.usb_target_label, targetLabel(request, state))) }
                         if (!request.driver.startsWith("storage-")) item { Text(stringResource(R.string.usb_device_id, request.device)) }
                         if (request.driver.isNotEmpty() && request.driver !in setOf("configuration", "storage-read", "storage-write"))
@@ -167,14 +189,25 @@ internal fun UsbSettingsScreen(
                         if (request.scope.isNotEmpty()) item { SelectionContainer { Text(request.scope) } }
                         item { Text(stringResource(accessConfirmation(request))) }
                         if (request.tool.isNotEmpty()) item { Text(stringResource(R.string.host_tool_probe_scope)) }
-                    } else item { Text(stringResource(if (revoke) R.string.usb_revoke_confirmation else R.string.usb_remove_storage_confirmation)) }
+                    } else item {
+                        // No snapshot yet (reconnecting or just recreated): say what the dialog waits for.
+                        if (connected) Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LoadingIndicator(Modifier.size(32.dp))
+                            Column {
+                                Text(stringResource(R.string.usb_connecting))
+                                Text(stringResource(R.string.usb_connecting_hint), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else Text(stringResource(R.string.usb_service_unavailable))
+                    }
                 }
             },
-            confirmButton = { Button(onClick = { onCommand(action); confirm = null },
-                enabled = connected && !busy && (!approval || (request != null && !request.waiting)), shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(if (approval) R.string.usb_approve else R.string.usb_confirm_remove))
+            confirmButton = { Button(onClick = { onCommand(action); confirmKey = null },
+                enabled = connected && !busy && request != null && !request.waiting, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.usb_approve))
             } },
-            dismissButton = { TextButton(onClick = { confirm = null }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+            dismissButton = { TextButton(onClick = { confirmKey = null }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     }
 }
 
@@ -214,10 +247,10 @@ private fun DeviceRow(device: UsbDeviceUi, active: Int) {
 }
 
 @Composable
-private fun AccessRow(access: UsbAccessUi, state: UsbSettingsSnapshot, pending: Boolean) {
+private fun AccessRow(access: UsbAccessUi, state: UsbSettingsSnapshot, pending: Boolean, sessionName: String) {
     ListItem(modifier = Modifier.settingsItemSurface(), colors = usbListColors(), supportingContent = {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(R.string.usb_session_label, runtimeLabel(access.runtime), access.session))
+            Text(stringResource(R.string.usb_session_label, runtimeLabel(access.runtime), sessionName))
             Text(stringResource(R.string.usb_target_label, targetLabel(access, state)))
             if (!access.driver.startsWith("storage-")) Text(stringResource(R.string.usb_device_id, access.device))
             if (access.scope.isNotEmpty()) SelectionContainer { Text(access.scope) }
@@ -240,13 +273,11 @@ private fun targetLabel(access: UsbAccessUi, state: UsbSettingsSnapshot?): Strin
         else -> stringResource(R.string.usb_interface_label, access.interfaceId)
     }
 }
-private fun runtimeLabel(runtime: String): String = when (runtime) {
-    "NATIVE" -> "Native"
-    "ROOTLESS" -> "Rootless Debian"
-    "ROOTLESS_UBUNTU" -> "Rootless Ubuntu"
-    "ROOTLESS_ARCH" -> "Rootless Arch Linux"
-    else -> runtime
-}
+/** The shared runtime names; the USB state carries no engine, so Userspace Linux is unmarked. */
+@Composable
+private fun runtimeLabel(runtime: String): String =
+    SessionRuntime.entries.firstOrNull { it.wireName == runtime }
+        ?.let { stringResource(profileRuntimeTitleResource(it, engine = null, defaultEngine = null)) } ?: runtime
 @Composable
 private fun accessTitle(access: UsbAccessUi): String = when {
     access.tool.isNotEmpty() -> stringResource(R.string.usb_tool_title, access.tool)
@@ -276,8 +307,7 @@ private fun accessConfirmation(access: UsbAccessUi) = when {
 @Composable
 private fun UsbSection(@StringRes title: Int, count: Int? = null, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        Text(stringResource(title) + (count?.let { " · $it" } ?: ""), Modifier.padding(start = 16.dp, bottom = 8.dp),
-            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        SettingsSectionTitle(stringResource(title) + (count?.let { " · $it" } ?: ""))
         SettingsGroup(content = content)
     }
 }

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="term_runtime_connecting">Connecting to the runtime…</string>
+    <string name="term_runtime_reconnecting">Lost the runtime connection. Reconnecting…</string>
+    <string name="term_session_preparing">Preparing the session…</string>
+    <string name="term_launch_timeout">Couldn’t start the session because the runtime didn’t connect. Try again.</string>
+    <string name="term_profile_environment_missing">This profile’s execution environment was deleted or is unavailable. Edit the profile.</string>
+    <string name="term_profile_status_failed">Couldn’t check the execution environment’s installation. Try again.</string>
+    <string name="term_workspace_launch_failed">Couldn’t start a session from the launch configuration. Check the configuration.</string>
+    <string name="term_workspaces_load_failed">Couldn’t load workspaces.</string>
+    <string name="term_workspace_change_failed">Couldn’t update the workspace.</string>
+    <string name="term_profiles_load_failed">Couldn’t load profiles.</string>
+    <string name="term_terminate_failed">Couldn’t end the session.</string>
+    <string name="term_rename_failed">Couldn’t rename the session.</string>
+    <string name="term_session_create_failed">Couldn’t start the session.</string>
+    <string name="term_install_cancel_failed">Couldn’t cancel the installation. Try again.</string>
+    <string name="term_operation_runtime">Runtime task</string>
+    <string name="term_operation_rootless_setup">Environment setup</string>
+    <string name="term_operation_rootless_remove">Distribution removal</string>
+    <plurals name="term_close_all_message">
+        <item quantity="one">The %2$d session shown in %1$s will end, along with any work running in it.</item>
+        <item quantity="other">The %2$d sessions shown in %1$s will end, along with any work running in them.</item>
+    </plurals>
+    <string name="term_rename_reset_hint">Leave empty to use the automatic name.</string>
+    <string name="term_rename_reset_action">Use automatic name</string>
+    <string name="term_avf_launch_cancel">Cancel start</string>
+    <string name="term_avf_launch_cancelled">AVF session start canceled.</string>
+    <string name="term_avf_launch_failed_message">The session couldn’t start in the virtual machine. Try again or check the execution environment.</string>
+    <string name="term_avf_install_continues">The AVF Linux image installation continues in the background.</string>
+    <string name="term_avf_install_show">Show progress</string>
+    <string name="term_install_error_clip_label">Installation error</string>
+</resources>

@@ -1,5 +1,8 @@
 package dev.terminal.runtime.backup
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
+import dev.terminal.runtime.runtimeUserMessage
 import dev.terminal.runtime.rootless.RootlessEngine
 import dev.terminal.runtime.rootless.RootlessStorageFormat
 import dev.terminal.runtime.rootless.Ue2LinkStore
@@ -370,7 +373,8 @@ class Ue2BackupTest {
         assertEquals(7 + 3, inventory.ue2Commands)
         // A stub whose data is missing fails instead of archiving an empty file.
         Files.delete(f.store.resolve("2b/data"))
-        assertTrue(runCatching { TermBackupArchive().inventory(source(f)) }.exceptionOrNull()?.message.orEmpty().contains("링크 저장소"))
+        assertEquals(R.string.l10n_rt_ue2_link_data_missing,
+            runCatching { TermBackupArchive().inventory(source(f)) }.exceptionOrNull()?.runtimeUserMessage()?.messageRes)
     }
 
     @Test fun backupsFindTheLinkStoreFromTheStorageFormatOnly() {
@@ -378,7 +382,7 @@ class Ue2BackupTest {
         assertEquals(linked.store, ue2BackupStore(linked.root))
         // A link-store Environment without its store never archives stubs as their zero-filled host size.
         Files.delete(linked.store!!)
-        assertEquals(UE2_STORE_MISSING, runCatching { ue2BackupStore(linked.root) }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_STORE_MISSING), runCatching { ue2BackupStore(linked.root) }.exceptionOrNull()?.message)
         // A leftover store beside a native rootfs is not used: the engine runs without --link-store there.
         val native = fixture(linkStore = false)
         Files.createDirectory(native.root.resolve(Ue2LinkStore.DIRECTORY))
@@ -388,7 +392,7 @@ class Ue2BackupTest {
         Files.delete(data.rootfs)
         assertNull(ue2BackupStore(data.root))
         Files.createDirectory(data.root.resolve(Ue2LinkStore.DIRECTORY))
-        assertEquals(UE2_STORE_AMBIGUOUS, runCatching { ue2BackupStore(data.root) }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_STORE_AMBIGUOUS), runCatching { ue2BackupStore(data.root) }.exceptionOrNull()?.message)
     }
 
     @Test fun linkStoreBackupRoundTripsTheGuestViewIntoANewNativeEnvironment()= roundTrip(sourceLinkStore = true, keepsHardLinks = true)
@@ -452,11 +456,11 @@ class Ue2BackupTest {
         assertFalse(Files.exists(root.resolve(".terminal-data-storage-format")))
         // A home that needs the engine (a record or a hard link) has no rootfs to apply it in.
         store(write(f.home, "owned", "x"), meta(1000, 1000, reg(420)))
-        assertEquals(UE2_DATA_NEEDS_FULL, runCatching { TermBackupArchive().inventory(source(f, full = false)) }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_DATA_NEEDS_FULL), runCatching { TermBackupArchive().inventory(source(f, full = false)) }.exceptionOrNull()?.message)
         Files.delete(f.home.resolve("owned"))
         write(f.store!!, "7/data", "linked")
         writeStub(f.home.resolve("a"), 7, 0); writeStub(f.home.resolve("b"), 7, 1)
-        assertEquals(UE2_DATA_NEEDS_FULL, runCatching { backup(f, full = false) }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_DATA_NEEDS_FULL), runCatching { backup(f, full = false) }.exceptionOrNull()?.message)
     }
 
     @Test fun unrestorableSourcesFailTheBackupClearly() {
@@ -465,11 +469,11 @@ class Ue2BackupTest {
         assertTrue(runCatching { TermBackupArchive().inventory(source(f)) }.exceptionOrNull()?.message.orEmpty().contains("/root"))
         store(f.rootfs.resolve("root/.bashrc"), meta(0, 0, reg(420)))
         Files.createLink(f.home.resolve("cross"), f.rootfs.resolve("etc/os-release"))
-        assertEquals(UE2_CROSS_LINK, runCatching { TermBackupArchive().inventory(source(f)) }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_CROSS_LINK), runCatching { TermBackupArchive().inventory(source(f)) }.exceptionOrNull()?.message)
         Files.delete(f.home.resolve("cross"))
         val device = Files.createFile(f.rootfs.resolve("dev-null")).also { store(it, meta(0, 0, Ue2GuestMeta.S_IFCHR or 438, 259)) }
         Files.createLink(f.rootfs.resolve("dev-alias"), device)
-        assertEquals(UE2_DEVICE_LINK, runCatching { TermBackupArchive().inventory(source(f)) }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_DEVICE_LINK), runCatching { TermBackupArchive().inventory(source(f)) }.exceptionOrNull()?.message)
         Files.delete(f.rootfs.resolve("dev-alias"))
         TermBackupArchive().inventory(source(f))
         assertTrue(runCatching { source(f).copy(included = setOf("home", "rootfs", "workspace")) }.isFailure)
@@ -485,15 +489,15 @@ class Ue2BackupTest {
             runCatching { restore(f, bytes, support) }.exceptionOrNull().also { xattrs.clear(); xattrs.putAll(sourceRecords) }
         // Builds without ue2 never turn the backup into a PRoot Environment.
         val missing = runCatching { restore(f, bytes, null) }.exceptionOrNull()
-        assertEquals(UE2_RESTORE_UNAVAILABLE, missing?.message)
+        assertEquals(runtimeText(UE2_RESTORE_UNAVAILABLE), missing?.message)
         val failing = Ue2RestoreSupport({ RootlessEngine.Ue2(File("/apk/lib/libue2.so")) }, uid, gid, reader, { false }, { true },
-            run = { _, _, _ -> throw IllegalStateException("ue2로 소유권·권한과 하드링크를 복원하지 못했습니다(종료 코드 1)") })
-        assertTrue(runCatching { restore(f, bytes, failing) }.exceptionOrNull()?.message.orEmpty().contains("종료 코드 1"))
+            run = { _, _, _ -> throw IllegalStateException(runtimeText(R.string.l10n_rt_ue2_restore_failed, 1, "")) })
+        assertTrue(runCatching { restore(f, bytes, failing) }.exceptionOrNull()?.message.orEmpty().contains(runtimeText(R.string.l10n_rt_ue2_restore_failed, 1, "")))
         // An engine that exits 0 without applying part of the list is caught by the read-back checks.
-        val noMetadata = failure(support(FakeEngine(skip = setOf("mknod", "chown", "chmod")), true))?.message.orEmpty()
-        assertTrue(noMetadata, noMetadata.startsWith("ue2가 소유권·권한을 복원하지 못했습니다: "))
-        val noLinks = failure(support(FakeEngine(skip = setOf("ln")), true))?.message.orEmpty()
-        assertTrue(noLinks, noLinks.startsWith("ue2가 하드링크를 만들지 않았습니다: "))
+        val noMetadata = failure(support(FakeEngine(skip = setOf("mknod", "chown", "chmod")), true))
+        assertEquals(noMetadata?.message, R.string.l10n_rt_ue2_meta_not_restored, noMetadata?.runtimeUserMessage()?.messageRes)
+        val noLinks = failure(support(FakeEngine(skip = setOf("ln")), true))
+        assertEquals(noLinks?.message, R.string.l10n_rt_ue2_link_not_created, noLinks?.runtimeUserMessage()?.messageRes)
         // The archive's shell cannot make Kotlin set times through a symbolic link it left behind.
         val victim = temporary.newFolder("victim").toPath()
         Files.setLastModifiedTime(victim, FileTime.fromMillis(1_000))
@@ -504,7 +508,7 @@ class Ue2BackupTest {
                 Files.move(rootfs.resolve("srv"), rootfs.resolve("srv-moved"))
                 Files.createSymbolicLink(rootfs.resolve("srv"), victim)
             })
-        assertEquals(UE2_RESTORE_TREE_CHANGED, failure(swap)?.message)
+        assertEquals(runtimeText(UE2_RESTORE_TREE_CHANGED), failure(swap)?.message)
         assertEquals(1_000L, Files.getLastModifiedTime(victim).toMillis())
         assertEquals(listOf(f.environment), f.registry.transaction { all() })
         assertTrue(f.registry.storage.transaction { pendingRestores().isEmpty() })
@@ -551,7 +555,7 @@ class Ue2BackupTest {
             forged(ue2) { guest(it, dir(493)); home(it); file(it, 420) }, // Data restores cannot apply records
         )
         val expected = listOf("Invalid or excessive backup entries", "Non-canonical ue2 file permissions: home/f", "Invalid ue2 file metadata: home/f",
-            "Invalid or excessive backup entries", "Dangling ue2 metadata record", UE2_DATA_NEEDS_FULL)
+            "Invalid or excessive backup entries", "Dangling ue2 metadata record", runtimeText(UE2_DATA_NEEDS_FULL))
         attacks.forEachIndexed { index, bytes ->
             assertEquals("attack $index", expected[index], runCatching { restore(f, bytes, support(FakeEngine(), true)) }.exceptionOrNull()?.message)
         }
@@ -609,8 +613,8 @@ class Ue2BackupTest {
         for (name in listOf("home/a\nb", "rootfs/root", "rootfs/root/.bashrc", "workspace/x")) {
             assertTrue(name, runCatching { Ue2RestorePlan.guestPath(name) }.isFailure)
         }
-        assertEquals(UE2_CROSS_LINK, runCatching { plan.link("home/-dash", "rootfs/x") }.exceptionOrNull()?.message)
-        assertEquals(UE2_DEVICE_LINK, runCatching { plan.link("rootfs/srv/null", "rootfs/srv/zero") }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_CROSS_LINK), runCatching { plan.link("home/-dash", "rootfs/x") }.exceptionOrNull()?.message)
+        assertEquals(runtimeText(UE2_DEVICE_LINK), runCatching { plan.link("rootfs/srv/null", "rootfs/srv/zero") }.exceptionOrNull()?.message)
         // Entries without a record must already be what the host mode says.
         assertTrue(runCatching { plan.file("home/stub-like", 512, 1, null) }.isFailure)
         assertTrue(runCatching { plan.directory("home/closed", 365, null) }.isFailure)

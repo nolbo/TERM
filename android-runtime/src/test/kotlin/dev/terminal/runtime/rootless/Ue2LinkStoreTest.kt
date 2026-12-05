@@ -1,5 +1,8 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
+import dev.terminal.runtime.runtimeUserMessage
 import dev.terminal.runtime.rootless.RootlessStorageFormat.LaunchFormat
 import dev.terminal.runtime.session.GraphicsMediaResolver
 import java.io.BufferedOutputStream
@@ -63,7 +66,7 @@ class Ue2LinkStoreTest {
         assertTrue(runCatching { RootlessStorageFormat.prepareUe2LinkStoreInstallation(root) }.isFailure)
         // PRoot never opens it.
         val refused = runCatching { buildRootlessLaunchSpec(layout, proot, "/bin/sh", "/root", emptyMap()) }.exceptionOrNull()
-        assertTrue(refused is IllegalArgumentException && refused.message.orEmpty().contains("PRoot로 열 수 없습니다"))
+        assertTrue(refused is IllegalArgumentException && refused.runtimeUserMessage()?.messageRes == R.string.l10n_rt_ue2_link_store_proot_refused)
         // The native-links probe cannot be asked to produce it, and a restore can never pin it.
         assertTrue(runCatching { RootlessStorageFormat.prepareNewInstallation(temporary.newFolder("other").toPath(),
             LaunchFormat.UE2_LINK_STORE) }.exceptionOrNull() is IllegalArgumentException)
@@ -98,7 +101,7 @@ class Ue2LinkStoreTest {
         // A link-store Environment whose store is gone is refused rather than launched without stubs.
         Ue2LinkStore.directory(layout.root).deleteRecursively()
         val missing = runCatching { buildRootlessLaunchSpec(layout, ue2, "/bin/sh", "/root", emptyMap()) }.exceptionOrNull()
-        assertTrue(missing is IllegalArgumentException && missing.message.orEmpty().contains("ue2 링크 저장소"))
+        assertTrue(missing is IllegalArgumentException && missing.runtimeUserMessage()?.messageRes == R.string.l10n_rt_ue2_link_store_missing)
     }
 
     @Test fun forcedEmulationIsADebugOnlyPerEnvironmentSwitch() {
@@ -135,10 +138,10 @@ class Ue2LinkStoreTest {
         assertEquals(0, probes) // The debug override needs no probe.
         assertEquals(LaunchFormat.NATIVE, Ue2LinkStore.selectFormat(LaunchFormat.NATIVE, true, keeps))
         val nativePin = runCatching { Ue2LinkStore.selectFormat(LaunchFormat.NATIVE, false, refuses) }.exceptionOrNull()
-        assertEquals(Ue2LinkStore.UE2_RESTORED_NATIVE_REFUSED, nativePin?.message)
+        assertEquals(runtimeText(Ue2LinkStore.UE2_RESTORED_NATIVE_REFUSED), nativePin?.message)
         for (pin in listOf(LaunchFormat.EMULATED, LaunchFormat.LEGACY_EMULATED, LaunchFormat.UE2_LINK_STORE)) {
             val refused = runCatching { Ue2LinkStore.selectFormat(pin, false, keeps) }.exceptionOrNull()
-            assertTrue(pin.name, refused is IllegalArgumentException && refused.message == Ue2LinkStore.UE2_RESTORED_FORMAT_UNSUPPORTED)
+            assertTrue(pin.name, refused is IllegalArgumentException && refused.message == runtimeText(Ue2LinkStore.UE2_RESTORED_FORMAT_UNSUPPORTED))
         }
     }
 
@@ -196,7 +199,8 @@ class Ue2LinkStoreTest {
             RootlessHardLink(root.resolve("a\\b/ space /한글"), root.resolve("usr/bin/tool")),
         )
         assertEquals("/usr/bin/tool\n/usr/bin/-dash name\n/usr/bin/tool\n/a\\b/ space /한글\n", Ue2LinkStore.hardLinkList(root, links))
-        assertTrue(runCatching { Ue2LinkStore.guestPath(root, root.resolve("bad\nname")) }.exceptionOrNull()?.message.orEmpty().contains("줄바꿈"))
+        assertEquals(R.string.l10n_rt_ue2_link_name_newline,
+            runCatching { Ue2LinkStore.guestPath(root, root.resolve("bad\nname")) }.exceptionOrNull()?.runtimeUserMessage()?.messageRes)
         assertTrue(runCatching { Ue2LinkStore.guestPath(root, root.resolve("../escape")) }.isFailure)
         assertTrue(runCatching { Ue2LinkStore.guestPath(root, root) }.isFailure)
         assertTrue(runCatching { Ue2LinkStore.guestPath(root, temporary.root.toPath().resolve("elsewhere")) }.isFailure)
@@ -255,7 +259,7 @@ class Ue2LinkStoreTest {
         val failure = runCatching {
             Ue2LinkStore.applyHardLinks(failing, rootfs, store, listOf(RootlessHardLink(rootfs.resolve("usr/bin/other"), tool)), false)
         }.exceptionOrNull()
-        assertTrue(failure?.message.orEmpty(), failure?.message.orEmpty().contains("종료 코드 3") && failure?.message.orEmpty().contains("ln: refused"))
+        assertEquals(runtimeText(R.string.l10n_rt_ue2_link_failed, 1, 3, "ln: refused"), failure?.message)
         assertFalse(Files.exists(rootfs.resolve(".terminal-hardlinks")))
 
         // An engine that exits 0 without creating the name is caught too.
@@ -342,7 +346,7 @@ class Ue2LinkStoreTest {
         val refused = runCatching {
             removeRootlessImage(stranded.rootfs.toPath(), home = stranded.home.toPath(), removeHome = false)
         }.exceptionOrNull()
-        assertEquals(Ue2LinkStore.HOME_STUBS_REFUSED, refused?.message)
+        assertEquals(runtimeText(Ue2LinkStore.HOME_STUBS_REFUSED), refused?.message)
         assertTrue(stranded.rootfs.isDirectory && stranded.ue2LinkStore.isDirectory)
         // Without a home argument the Environment's own home is checked.
         assertTrue(runCatching { removeRootlessImage(stranded.rootfs.toPath()) }.isFailure)
@@ -388,7 +392,7 @@ class Ue2LinkStoreTest {
         val needed = linkStoreLayout("needed/debian")
         stub(needed.home.toPath().resolve("linked"), 7, 0)
         val refused = runCatching { cleanupIncompleteRootlessInstall(needed.rootfs.toPath(), downloads) }.exceptionOrNull()
-        assertTrue(refused?.message.orEmpty().contains("홈까지 함께 제거"))
+        assertEquals(runtimeText(Ue2LinkStore.HOME_STUBS_REFUSED), refused?.message)
 
         // With the data in the store, home keeps it as an ordinary file and the retry proceeds.
         val kept = linkStoreLayout("kept-retry/debian")
@@ -436,7 +440,7 @@ class Ue2LinkStoreTest {
         val stale = RootlessDebianLayout(File(temporary.root, "stale/debian")).apply { createHostDirectories() }
         stub(stale.home.toPath().resolve("old-link"), 0x1234, 0)
         val refused = runCatching { prepareUe2LinkStoreLocation(stale.root.toPath()) }.exceptionOrNull()
-        assertEquals(UE2_STALE_HOME_STUBS, refused?.message)
+        assertEquals(runtimeText(UE2_STALE_HOME_STUBS), refused?.message)
 
         // Stubs only in /dev/shm scratch space are cleared instead.
         val scratch = RootlessDebianLayout(File(temporary.root, "scratch/debian")).apply { createHostDirectories() }
@@ -457,7 +461,7 @@ class Ue2LinkStoreTest {
         val layout = linkStoreLayout("migrate/rootless/debian")
         layout.workspace.mkdirs()
         val refused = runCatching { RootlessNativeMigration(layout).migrate() }.exceptionOrNull()
-        assertTrue(refused is IllegalArgumentException && refused.message.orEmpty().contains("ue2 링크 저장소"))
+        assertTrue(refused is IllegalArgumentException && refused.runtimeUserMessage()?.messageRes == R.string.l10n_rt_migration_ue2_refused)
         assertTrue(RootlessStorageFormat.usesUe2LinkStore(layout.rootfs.toPath()))
         assertFalse(RootlessNativeMigration.pending(layout.root.parentFile.toPath()))
     }

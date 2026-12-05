@@ -10,12 +10,16 @@ internal const val SESSIONS_TOOL = "sessions"
 internal const val HOTKEY_TOOL = "hotkeys"
 internal const val HISTORY_TOOL = "history"
 
-/** Stable IDs are shared by persistence, settings destinations and pager content. */
-internal data class ToolbarTool(val id: String, val title: Int, val settings: String?, val removable: Boolean = true)
+/**
+ * Stable IDs are shared by persistence, settings destinations and pager content. A tool without
+ * preferences has no [settings] screen; its [description] is shown on the toolbar settings page.
+ */
+internal data class ToolbarTool(val id: String, val title: Int, val settings: String?, val removable: Boolean = true,
+    val description: Int? = null)
 internal val toolbarTools = listOf(
     ToolbarTool(SESSIONS_TOOL, R.string.toolbar_sessions, "toolbar-sessions", removable = false),
     ToolbarTool(HOTKEY_TOOL, R.string.settings_hotkeys_title, "hotkeys"),
-    ToolbarTool(HISTORY_TOOL, R.string.toolbar_history, "toolbar-history"),
+    ToolbarTool(HISTORY_TOOL, R.string.toolbar_history, null, description = R.string.toolbar_history_description),
 )
 
 internal data class ToolbarConfig(val enabled: Boolean = true, val tools: List<String> = listOf(SESSIONS_TOOL, HOTKEY_TOOL))

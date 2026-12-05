@@ -18,29 +18,30 @@ class EnvironmentRegistryTest {
         val registry = EnvironmentRegistry(temporary.newFolder())
         registry.transaction {
             val first = save(profile())
-            assertEquals("env-Development", requireEnvironment(requireNotNull(first.environmentId)).name)
+            assertEquals("Development", requireEnvironment(requireNotNull(first.environmentId)).name)
             val second = save(profile(runtime = SessionRuntime.NATIVE))
-            assertEquals("env-Development (2)", requireEnvironment(requireNotNull(second.environmentId)).name)
+            assertEquals("Development (2)", requireEnvironment(requireNotNull(second.environmentId)).name)
             deleteProfile(first.id, false)
             val third = save(profile(runtime = SessionRuntime.ROOTLESS_UBUNTU))
-            assertEquals("env-Development (3)", requireEnvironment(requireNotNull(third.environmentId)).name)
+            assertEquals("Development (3)", requireEnvironment(requireNotNull(third.environmentId)).name)
             val custom = Environment.create(SessionRuntime.ROOTLESS, "My environment")
             save(profile(), custom)
             assertEquals(custom.name, requireEnvironment(custom.id).name)
         }
         EnvironmentRegistry(registry.storage).transaction {
-            assertEquals(setOf("env-Development", "env-Development (2)", "env-Development (3)", "My environment"),
+            assertEquals(setOf("Development", "Development (2)", "Development (3)", "My environment"),
                 all().map { it.name }.toSet())
         }
     }
 
     @Test fun defaultEnvironmentNamesBoundThePrefixAndSuffixWithoutSplittingUnicode() {
-        assertEquals("env-Development", EnvironmentRegistry.defaultEnvironmentName(" Development "))
-        val profileName = "x".repeat(115) + "😀tail"
+        assertEquals("Development", EnvironmentRegistry.defaultEnvironmentName(" Development "))
+        // Without runtime resources (JVM) the default is the bare profile name.
+        val profileName = "x".repeat(119) + "😀tail"
         val first = EnvironmentRegistry.defaultEnvironmentName(profileName)
         val second = EnvironmentRegistry.defaultEnvironmentName(profileName, listOf(first))
         listOf(first, second).forEach { name ->
-            assertTrue(name.startsWith("env-"))
+            assertTrue(name.startsWith("x".repeat(100)))
             assertTrue(name.length <= StorageRegistry.MAX_NAME_LENGTH)
             assertTrue(name.none { it.isSurrogate() })
         }

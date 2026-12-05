@@ -1,5 +1,12 @@
 package dev.terminal.runtime.backup
 
+import dev.terminal.runtime.userError
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserArgumentException
+import dev.terminal.runtime.RuntimeUserStateException
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.requireUser
+import dev.terminal.runtime.runtimeText
 import dev.terminal.runtime.rootless.RootlessBind
 import dev.terminal.runtime.rootless.RootlessEngine
 import dev.terminal.runtime.rootless.RootlessStorageFormat
@@ -94,7 +101,7 @@ internal fun interface Ue2Xattrs {
                 android.system.Os.getxattr(path.toString(), Ue2GuestMeta.NAME)
             } catch (failure: android.system.ErrnoException) {
                 if (failure.errno == android.system.OsConstants.ENODATA) null
-                else throw IOException("ue2 소유권·권한 기록을 읽을 수 없어 백업을 중단했습니다: ${path.fileName} (${failure.message})", failure)
+                else throw IOException(runtimeText(R.string.l10n_rt_ue2_record_unreadable, path.fileName, failure.message.orEmpty()), failure)
             }
         }
     }
@@ -121,9 +128,7 @@ class Ue2GuestView internal constructor(val store: Path?, private val realUid: L
             val dataAttributes = try {
                 Files.readAttributes(data, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
             } catch (_: IOException) { null }
-            require(dataAttributes?.isRegularFile == true) {
-                "ue2 링크 저장소에서 하드링크 데이터를 찾을 수 없어 백업할 수 없습니다: ${path.fileName}"
-            }
+            requireUser(dataAttributes?.isRegularFile == true, R.string.l10n_rt_ue2_link_data_missing, path.fileName)
             return Entry(data, "ue2-object:${stub.objectNumber}", dataAttributes!!, view(data), Ue2GuestMeta.S_IFREG)
         }
         val kind = if (attributes.isDirectory) Ue2GuestMeta.S_IFDIR else Ue2GuestMeta.S_IFREG
@@ -193,7 +198,7 @@ internal class Ue2RestorePlan {
     }
 
     fun link(existing: String, name: String) {
-        require(records[existing]?.isDevice != true) { UE2_DEVICE_LINK }
+        requireUser(records[existing]?.isDevice != true, UE2_DEVICE_LINK)
         checkLink(existing, name)
         links += existing to name
     }
@@ -237,21 +242,21 @@ internal class Ue2RestorePlan {
 
         /** The guest path of an archive name: home is bound at /root, rootfs is /. */
         fun guestPath(name: String): String {
-            require('\n' !in name && '\u0000' !in name) { "ue2로 복원할 이름에 줄바꿈을 쓸 수 없습니다: ${name.replace("\n", "\\n")}" }
+            if ('\n' in name || '\u0000' in name) throw RuntimeUserArgumentException(R.string.l10n_rt_ue2_restore_name_newline, name.replace("\n", "\\n"))
             return when {
                 name == "home" -> "/root"
                 name.startsWith("home/") -> "/root/" + name.removePrefix("home/")
-                name == "rootfs/root" || name.startsWith("rootfs/root/") -> throw IllegalArgumentException(
-                    "rootfs의 /root는 홈에 가려져 ue2가 소유권·권한과 하드링크를 적용할 수 없습니다: ${name.removePrefix("rootfs")}")
+                name == "rootfs/root" || name.startsWith("rootfs/root/") -> throw RuntimeUserArgumentException(
+                    R.string.l10n_rt_ue2_rootfs_root_hidden, name.removePrefix("rootfs"))
                 name == "rootfs" -> "/"
                 name.startsWith("rootfs/") -> "/" + name.removePrefix("rootfs/")
-                else -> throw IllegalArgumentException("ue2 백업에는 홈과 rootfs만 들어갈 수 있습니다: $name")
+                else -> throw RuntimeUserArgumentException(R.string.l10n_rt_ue2_backup_components, name)
             }
         }
 
         /** A hard link joins two names of one component; ue2 refuses links across its binds. */
         fun checkLink(existing: String, name: String) {
-            require(existing.substringBefore('/') == name.substringBefore('/')) { UE2_CROSS_LINK }
+            requireUser(existing.substringBefore('/') == name.substringBefore('/'), UE2_CROSS_LINK)
             guestPath(existing)
             guestPath(name)
         }
@@ -261,7 +266,7 @@ internal class Ue2RestorePlan {
             add(engine.executable.absolutePath)
             addAll(listOf("--rootfs", ue2CleanPath(rootfs.toString(), "rootfs")))
             addAll(ue2BindOptions(listOf(RootlessBind(home.toString(), "/root"))))
-            if (store != null) addAll(listOf("--link-store", ue2CleanPath(store.toString(), "링크 저장소")))
+            if (store != null) addAll(listOf("--link-store", ue2CleanPath(store.toString(), "link store")))
             if (forceEmulation) add("--emulate-links")
             addAll(listOf("--kill-on-exit", "--cwd", "/", "--", "/bin/sh", "-c", SCRIPT, "terminal-ue2-restore", "/$LIST"))
         }
@@ -281,7 +286,7 @@ class Ue2RestoreSupport internal constructor(
     private val keepsHardLinks: (Path) -> Boolean = { rootlessStorageKeepsHardLinks(it) },
     private val run: (List<String>, Path, () -> Unit) -> Unit = { command, rootfs, checkCancellation ->
         Ue2LinkStore.runEngineCommand(command, rootfs, checkCancellation, Ue2LinkStore.HARD_LINK_TIMEOUT_MS,
-            "ue2 복원 단계가 제한 시간 안에 끝나지 않았습니다") { code, tail -> "ue2로 소유권·권한과 하드링크를 복원하지 못했습니다(종료 코드 $code)\n$tail" }
+            runtimeText(R.string.l10n_rt_ue2_restore_timeout)) { code, tail -> runtimeText(R.string.l10n_rt_ue2_restore_failed, code, tail) }
     },
 ) {
     /**
@@ -305,7 +310,7 @@ class Ue2RestoreSupport internal constructor(
             } else try {
                 RootlessStorageFormat.prepareNewInstallation(rootfs, RootlessStorageFormat.LaunchFormat.NATIVE)
             } catch (refused: IllegalArgumentException) {
-                throw IllegalStateException(Ue2LinkStore.UE2_RESTORED_NATIVE_REFUSED, refused)
+                throw RuntimeUserStateException(Ue2LinkStore.UE2_RESTORED_NATIVE_REFUSED, cause = refused)
             }
         } finally {
             // Those helpers restore only the rwx bits; keep any special bits of the rootfs.
@@ -323,7 +328,7 @@ class Ue2RestoreSupport internal constructor(
             // The archive's own /bin/sh has just run here: from now on the tree is untrusted, so no
             // name is resolved through a symbolic link and no time is set through one.
             plan.links.forEach { (_, name) ->
-                check(untrusted(root, root.resolve(name))?.isRegularFile == true) { "ue2가 하드링크를 만들지 않았습니다: ${Ue2RestorePlan.guestPath(name)}" }
+                if (untrusted(root, root.resolve(name))?.isRegularFile != true) userError(R.string.l10n_rt_ue2_link_not_created, Ue2RestorePlan.guestPath(name))
             }
             val view = Ue2GuestView(store.takeIf { linkStore }, realUid, realGid, xattrs)
             plan.records.forEach { (name, expected) ->
@@ -331,10 +336,8 @@ class Ue2RestoreSupport internal constructor(
                 val path = root.resolve(name)
                 val attributes = untrusted(root, path)?.takeIf { it.isDirectory || it.isRegularFile }
                 val actual = attributes?.let { view.entry(path, it).meta }
-                check(actual != null && actual.uid == expected.uid && actual.gid == expected.gid && actual.mode == expected.mode &&
-                    (!expected.isDevice || actual.rdev == expected.rdev)) {
-                    "ue2가 소유권·권한을 복원하지 못했습니다: ${Ue2RestorePlan.guestPath(name)}"
-                }
+                if (!(actual != null && actual.uid == expected.uid && actual.gid == expected.gid && actual.mode == expected.mode &&
+                    (!expected.isDevice || actual.rdev == expected.rdev))) userError(R.string.l10n_rt_ue2_meta_not_restored, Ue2RestorePlan.guestPath(name))
             }
         }
         // A device node is never a stub (devices are never hard-linked), so its time can be set here.
@@ -349,11 +352,11 @@ class Ue2RestoreSupport internal constructor(
          * missing. Fails when any directory on the way is not a real directory (a symbolic link).
          */
         fun untrusted(root: Path, path: Path): BasicFileAttributes? {
-            check(path.normalize() == path && path.startsWith(root)) { UE2_RESTORE_TREE_CHANGED }
+            checkUser(path.normalize() == path && path.startsWith(root), UE2_RESTORE_TREE_CHANGED)
             var part = root
             root.relativize(path).toList().dropLast(1).forEach { component ->
                 part = part.resolve(component)
-                check(Files.isDirectory(part, NOFOLLOW_LINKS)) { UE2_RESTORE_TREE_CHANGED }
+                checkUser(Files.isDirectory(part, NOFOLLOW_LINKS), UE2_RESTORE_TREE_CHANGED)
             }
             return try {
                 Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
@@ -365,19 +368,18 @@ class Ue2RestoreSupport internal constructor(
         /** Sets the time of a directory (or a device's regular host file) without following links. */
         fun setTime(root: Path, path: Path, time: Long, directory: Boolean) {
             val attributes = if (path == root) Files.readAttributes(root, BasicFileAttributes::class.java, NOFOLLOW_LINKS) else untrusted(root, path)
-            check(attributes != null && if (directory) attributes.isDirectory else attributes.isRegularFile) { UE2_RESTORE_TREE_CHANGED }
+            checkUser(attributes != null && if (directory) attributes.isDirectory else attributes.isRegularFile, UE2_RESTORE_TREE_CHANGED)
             Files.getFileAttributeView(path, BasicFileAttributeView::class.java, NOFOLLOW_LINKS).setTimes(FileTime.fromMillis(time), null, null)
         }
     }
 }
 
-internal const val UE2_DATA_NEEDS_FULL = "홈에 소유권·권한 기록, 장치 파일 또는 하드링크가 있어 Userspace 엔진 v2(ue2) 실행환경의 " +
-    "데이터 백업으로는 보존할 수 없습니다. 전체 백업을 사용하세요"
-internal const val UE2_RESTORE_TREE_CHANGED = "ue2 복원 명령이 복원 중인 실행환경의 디렉터리를 예상과 다르게 바꿨습니다. 복원을 취소했습니다"
-internal const val UE2_STORE_MISSING = "ue2 링크 저장소가 없어 하드링크의 데이터를 읽을 수 없으므로 백업할 수 없습니다"
-internal const val UE2_STORE_AMBIGUOUS = "rootfs 없이 ue2 링크 저장소가 남아 있어 홈의 하드링크를 판단할 수 없으므로 백업할 수 없습니다"
-internal const val UE2_CROSS_LINK = "홈과 rootfs에 걸친 하드링크는 ue2 실행환경에서 복원할 수 없어 백업할 수 없습니다"
-internal const val UE2_DEVICE_LINK = "하드링크로 연결된 장치 파일은 ue2 실행환경 백업에서 지원하지 않습니다"
-internal const val UE2_WORKSPACE_REFUSED = "Userspace 엔진 v2(ue2) 실행환경 백업에는 워크스페이스를 포함할 수 없습니다"
-internal const val UE2_RESTORE_UNAVAILABLE = "이 백업은 Userspace 엔진 v2(ue2) 실행환경의 백업입니다. ue2가 포함된 앱 빌드에서만 " +
-    "ue2 실행환경으로 복원할 수 있으며 PRoot 실행환경으로는 복원하지 않습니다"
+/** User-facing refusals of ue2 backups and restores (runtime string resources). */
+internal val UE2_DATA_NEEDS_FULL = R.string.l10n_rt_ue2_data_needs_full
+internal val UE2_RESTORE_TREE_CHANGED = R.string.l10n_rt_ue2_restore_tree_changed
+internal val UE2_STORE_MISSING = R.string.l10n_rt_ue2_store_missing
+internal val UE2_STORE_AMBIGUOUS = R.string.l10n_rt_ue2_store_ambiguous
+internal val UE2_CROSS_LINK = R.string.l10n_rt_ue2_cross_link
+internal val UE2_DEVICE_LINK = R.string.l10n_rt_ue2_device_link
+internal val UE2_WORKSPACE_REFUSED = R.string.l10n_rt_ue2_workspace_refused
+internal val UE2_RESTORE_UNAVAILABLE = R.string.l10n_rt_ue2_restore_unavailable

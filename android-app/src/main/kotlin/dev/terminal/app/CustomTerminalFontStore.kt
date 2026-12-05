@@ -6,9 +6,29 @@ import android.content.SharedPreferences
 import android.graphics.fonts.Font
 import android.net.Uri
 import java.io.File
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.io.FileOutputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
+
+internal enum class FontImportFailure { UNREADABLE, INVALID, STORAGE }
+
+internal class FontImportException(val reason: FontImportFailure, cause: Throwable? = null) :
+    Exception("Font import failed: $reason", cause)
+
+/** Reports a failure to read the selected document as [FontImportFailure.UNREADABLE], apart from write failures. */
+internal class SourceReadFailures(input: InputStream) : FilterInputStream(input) {
+    override fun read(): Int = try { super.read() } catch (failure: IOException) {
+        throw FontImportException(FontImportFailure.UNREADABLE, failure)
+    }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = try {
+        super.read(buffer, offset, length)
+    } catch (failure: IOException) {
+        throw FontImportException(FontImportFailure.UNREADABLE, failure)
+    }
+}
 
 /**
  * App-owned font copies. A newly added font is identified by the SHA-256 of its bytes
@@ -20,23 +40,50 @@ internal class CustomTerminalFontStore(context: Context) {
     private val app = context.applicationContext
     private val directory = File(app.filesDir, "terminal-fonts")
 
-    /** Copies and validates the selected document, then returns the app-owned font ID. */
+    /**
+     * Copies and validates the selected document, then returns the app-owned font ID.
+     * Failures are [FontImportException]s that say whether the file, its format or app storage failed.
+     */
     fun import(uri: Uri): String {
-        check(directory.mkdirs() || directory.isDirectory)
-        val temporary = File.createTempFile("font-", ".tmp", directory)
+        val temporary = try {
+            check(directory.mkdirs() || directory.isDirectory) { "Cannot create font directory" }
+            File.createTempFile("font-", ".tmp", directory)
+        } catch (failure: Exception) {
+            throw FontImportException(FontImportFailure.STORAGE, failure)
+        }
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            app.contentResolver.openInputStream(uri).use { input ->
-                requireNotNull(input) { "Cannot open font" }
-                FileOutputStream(temporary).use { output ->
-                    DigestInputStream(input, digest).copyTo(output)
-                    output.fd.sync()
+            val opened = try {
+                app.contentResolver.openInputStream(uri)
+            } catch (failure: Exception) {
+                throw FontImportException(FontImportFailure.UNREADABLE, failure)
+            }
+            val source = opened ?: throw FontImportException(FontImportFailure.UNREADABLE)
+            source.use { input ->
+                val output = try {
+                    FileOutputStream(temporary)
+                } catch (failure: Exception) {
+                    throw FontImportException(FontImportFailure.STORAGE, failure)
+                }
+                output.use {
+                    // Read failures become UNREADABLE inside the stream; an IOException reaching this
+                    // catch can only come from writing or syncing the copy (such as a full device).
+                    try {
+                        DigestInputStream(SourceReadFailures(input), digest).copyTo(it)
+                        it.fd.sync()
+                    } catch (failure: java.io.IOException) {
+                        throw FontImportException(FontImportFailure.STORAGE, failure)
+                    }
                 }
             }
-            validate(temporary)
+            try {
+                validate(temporary)
+            } catch (failure: Exception) {
+                throw FontImportException(FontImportFailure.INVALID, failure)
+            }
             val id = APP_FONT_PREFIX + hex(digest.digest())
             val target = appFile(id)
-            if (!target.isFile) check(temporary.renameTo(target)) { "Cannot store font" }
+            if (!target.isFile && !temporary.renameTo(target)) throw FontImportException(FontImportFailure.STORAGE)
             return id
         } finally {
             temporary.delete()
@@ -109,6 +156,15 @@ internal class CustomTerminalFontStore(context: Context) {
 
     companion object {
         const val APP_FONT_PREFIX = "app-font:"
+
+        /** Localized message for an [import] failure; never the exception's own text. */
+        @androidx.annotation.StringRes
+        fun importFailureMessage(failure: Throwable): Int = when ((failure as? FontImportException)?.reason) {
+            FontImportFailure.UNREADABLE -> R.string.settings_font_import_unreadable
+            FontImportFailure.INVALID -> R.string.settings_font_import_invalid
+            FontImportFailure.STORAGE -> R.string.settings_font_import_storage
+            null -> R.string.custom_font_import_error
+        }
         fun isAppFont(id: String) = id.startsWith(APP_FONT_PREFIX)
         private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
     }

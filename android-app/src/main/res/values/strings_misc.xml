@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="misc_crash_report_load_failed">Couldn\'t load the crash report. Close this screen and open it again.</string>
+    <string name="misc_avf_logs_clear_title">Delete saved logs?</string>
+    <string name="misc_avf_logs_clear_message">All saved diagnostic logs are deleted and cannot be recovered. Running VMs and sessions are unaffected.</string>
+    <string name="misc_update_cancel_download">Cancel download</string>
+    <string name="misc_usb_remove_storage_title">Remove folder access?</string>
+    <string name="misc_local_services_row">%1$s · TCP %2$d</string>
+    <string name="misc_local_services_row_protocol">%1$s · TCP %2$d · %3$s</string>
+    <string name="misc_local_services_tcp_port">TCP %1$d</string>
+    <string name="misc_local_services_mapping">%1$d → %2$s</string>
+    <string name="misc_local_services_environment">%1$s · %2$s</string>
+    <string name="misc_userspace_dns_server_required">Add at least one server to save a custom DNS setting.</string>
+</resources>

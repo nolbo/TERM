@@ -1,5 +1,11 @@
 package dev.terminal.runtime.rootless
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.RuntimeUserStateException
+import dev.terminal.runtime.checkUser
+import dev.terminal.runtime.requireUser
+import dev.terminal.runtime.runtimeText
+import dev.terminal.runtime.userError
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -24,7 +30,7 @@ internal class RootlessNativeMigration(
     private val transaction = parent.resolve(TRANSACTION)
     private val roots = listOf(layout.rootfs, layout.home, layout.workspace).map {
         val parent = it.parentFile.toPath()
-        require(Files.isDirectory(parent)) { "이전 대상의 부모가 실제 디렉터리가 아닙니다" }
+        requireUser(Files.isDirectory(parent), R.string.l10n_rt_migration_parent_invalid)
         parent.toRealPath().resolve(it.name)
     }
     // Keep the historic three indices for old journals and permission records.
@@ -43,9 +49,9 @@ internal class RootlessNativeMigration(
         val format = RootlessStorageFormat.resolveForLaunch(roots[0])
         if (format == RootlessStorageFormat.LaunchFormat.NATIVE) return
         // This converts PRoot's emulated links. ue2's link store is never rewritten in place.
-        require(format != RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE) { "ue2 링크 저장소 형식은 네이티브 하드링크 형식으로 이전할 수 없습니다" }
+        requireUser(format != RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE, R.string.l10n_rt_migration_ue2_refused)
         workspaceIncluded = exists(roots[2])
-        selectedRoots().forEach { require(Files.isDirectory(it, NOFOLLOW_LINKS) && it.toRealPath() == it) { "이전 대상 경로가 실제 디렉터리가 아닙니다: $it" } }
+        selectedRoots().forEach { requireUser(Files.isDirectory(it, NOFOLLOW_LINKS) && it.toRealPath() == it, R.string.l10n_rt_migration_path_invalid, it) }
         state("STAGING")
         try {
             Files.createDirectory(transaction)
@@ -53,15 +59,8 @@ internal class RootlessNativeMigration(
             val probe = Files.write(transaction.resolve("probe"), byteArrayOf(1))
             try { createLink(transaction.resolve("probe-link"), probe) }
             catch (error: Exception) {
-                throw IllegalStateException(
-                    "하드링크 생성 시험에 실패하여 가속 형식으로 이전하지 못했습니다. 기존 설치는 유지됩니다.\n" +
-                        "진단 단계: native-migration/hardlink-probe (Files.createLink)\n" +
-                        "대상: 앱 내부 저장소의 임시 시험 파일\n" +
-                        describeLinkFailure(error) + "\n" +
-                        "이 메시지만으로 기기 정책 차단이나 하드링크 미지원을 확정할 수 없습니다. " +
-                        "문제 보고 시 위 진단 정보와 앱 버전·Android 버전·기기 모델을 함께 보내주세요.",
-                    error,
-                )
+                throw RuntimeUserStateException(R.string.l10n_rt_migration_probe_failed,
+                    "native-migration/hardlink-probe (Files.createLink)", describeLinkFailure(error), cause = error)
             }
             Files.delete(transaction.resolve("probe-link")); Files.delete(probe)
             val entries = linkedMapOf<Path, BasicFileAttributes>()
@@ -94,23 +93,19 @@ internal class RootlessNativeMigration(
             links.keys.filter { special(target(it)) && entries[target(it)]?.isSymbolicLink == true }.forEach { member ->
                 val intermediate = target(member)
                 val data = target(intermediate)
-                require(entries[data]?.isRegularFile == true && data.parent == intermediate.parent &&
-                    data.fileName.toString().matches(Regex(Regex.escape(intermediate.fileName.toString()) + "\\.[0-9]{4}"))) {
-                    "손상되거나 범위 밖에 있는 에뮬레이션 링크입니다: $member"
-                }
+                requireUser(entries[data]?.isRegularFile == true && data.parent == intermediate.parent &&
+                    data.fileName.toString().matches(Regex(Regex.escape(intermediate.fileName.toString()) + "\\.[0-9]{4}")),
+                    R.string.l10n_rt_migration_link_damaged, member)
                 groups.getOrPut(intermediate) { mutableListOf() }.add(member)
                 finals[intermediate] = data
             }
             groups.forEach { (intermediate, members) ->
-                require(finals.getValue(intermediate).fileName.toString().takeLast(4).toInt() == members.size) {
-                    "에뮬레이션 링크 수가 맞지 않습니다. 다른 배포판 또는 외부 저장소를 향한 링크인지 확인하세요: $intermediate"
-                }
+                requireUser(finals.getValue(intermediate).fileName.toString().takeLast(4).toInt() == members.size,
+                    R.string.l10n_rt_migration_link_count, intermediate)
             }
             val members = groups.values.flatten().toSet()
             links.keys.filter { special(target(it)) }.forEach { path ->
-                require(path in groups || path in members) {
-                    "인식할 수 없거나 외부 저장소를 향한 에뮬레이션 링크입니다: $path"
-                }
+                requireUser(path in groups || path in members, R.string.l10n_rt_migration_link_unknown, path)
             }
             val replacements = groups.flatMap { (intermediate, members) -> members.map { it to finals.getValue(intermediate) } }.toMap()
             val omitted = groups.keys + finals.values + roots[0].resolve(".terminal-storage-format")
@@ -129,7 +124,7 @@ internal class RootlessNativeMigration(
                             }
                             attrs.isRegularFile -> createLink(destination, source)
                             attrs.isSymbolicLink -> Files.createSymbolicLink(destination, links.getValue(source))
-                            else -> error("특수 파일은 자동 이전할 수 없습니다. 기존 설치는 유지됩니다: $source")
+                            else -> userError(R.string.l10n_rt_migration_special_file, source)
                         }
                     }
                 }
@@ -144,7 +139,7 @@ internal class RootlessNativeMigration(
                     }
             }
             RootlessStorageFormat.prepareNewInstallation(stage(0), createLink)
-            check(RootlessStorageFormat.usesNativeLinks(stage(0))) { "네이티브 하드링크 검증에 실패했습니다" }
+            checkUser(RootlessStorageFormat.usesNativeLinks(stage(0)), R.string.l10n_rt_migration_verify_failed)
             java.nio.channels.FileChannel.open(stage(0).resolve(".terminal-storage-format"),
                 java.nio.file.StandardOpenOption.WRITE).use { it.force(true) }
             syncDirectory(stage(0))
@@ -176,7 +171,7 @@ internal class RootlessNativeMigration(
      */
     fun recover() {
         if (!exists(journal)) {
-            require(!exists(transaction)) { "이전 임시 디렉터리를 확인해야 합니다: $transaction" }
+            requireUser(!exists(transaction), R.string.l10n_rt_migration_transaction_left, transaction)
             return
         }
         require(Files.isRegularFile(journal, NOFOLLOW_LINKS) && Files.size(journal) <= 128)
@@ -191,10 +186,8 @@ internal class RootlessNativeMigration(
             require(length <= 128)
             String(bytes, 0, length, Charsets.UTF_8).split('\n')
         }
-        require((parts.size == 2 || parts.size == 3 && parts[2] == "NO_WORKSPACE") && parts[0] == layout.distribution.name &&
-            parts[1] in setOf("STAGING", "PUBLISHING", "COMMITTED")) {
-            "다른 배포판 또는 알 수 없는 이전 기록입니다. 해당 배포판에서 이전을 다시 실행하세요"
-        }
+        requireUser((parts.size == 2 || parts.size == 3 && parts[2] == "NO_WORKSPACE") && parts[0] == layout.distribution.name &&
+            parts[1] in setOf("STAGING", "PUBLISHING", "COMMITTED"), R.string.l10n_rt_migration_journal_foreign)
         workspaceIncluded = parts.size == 2
         require(!exists(transaction) || Files.isDirectory(transaction, NOFOLLOW_LINKS))
         if (parts[1] == "PUBLISHING") selectedRoots().indices.reversed().forEach { index ->
@@ -287,8 +280,7 @@ internal class RootlessNativeMigration(
 
     companion object {
         /** Shown while a journal blocks use; the service recovers it once every session is closed. */
-        internal const val PENDING_MESSAGE =
-            "중단된 가속 형식 이전이 있습니다. 앱의 모든 터미널 세션을 닫으면 다음 세션을 시작할 때 자동으로 복구합니다"
+        internal val PENDING_MESSAGE = R.string.l10n_rt_migration_pending
         private const val JOURNAL = ".native-migration-state"
         private const val TRANSACTION = ".native-migration-trees"
         fun pendingOwner(rootlessParent: Path): RootlessDistribution? = runCatching {
@@ -316,9 +308,11 @@ internal fun describeLinkFailure(error: Throwable): String {
     var current: Throwable? = error
     while (current != null && details.size < 6 && seen.add(current)) {
         val reason = if (current is java.nio.file.FileSystemException) current.reason else current.message
-        val text = reason?.takeIf { it.isNotBlank() } ?: "운영체제가 상세 이유를 제공하지 않았습니다"
+        val text = reason?.takeIf { it.isNotBlank() } ?: runtimeText(R.string.l10n_rt_migration_no_reason)
         details += "${current.javaClass.simpleName}: ${text.replace('\n', ' ').replace('\r', ' ').take(512)}"
         current = current.cause
     }
-    return "원인: " + details.joinToString("\n원인 하위: ")
+    return details.mapIndexed { index, detail ->
+        runtimeText(if (index == 0) R.string.l10n_rt_migration_cause else R.string.l10n_rt_migration_cause_nested, detail)
+    }.joinToString("\n")
 }

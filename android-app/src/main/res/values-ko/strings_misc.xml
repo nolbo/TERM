@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="misc_crash_report_load_failed">크래시 리포트를 불러오지 못했습니다. 화면을 닫았다가 다시 여세요.</string>
+    <string name="misc_avf_logs_clear_title">저장된 로그를 삭제할까요?</string>
+    <string name="misc_avf_logs_clear_message">저장된 진단 로그를 모두 삭제하며 복구할 수 없습니다. 실행 중인 VM과 세션에는 영향을 주지 않습니다.</string>
+    <string name="misc_update_cancel_download">다운로드 취소</string>
+    <string name="misc_usb_remove_storage_title">폴더 접근을 해제할까요?</string>
+    <string name="misc_local_services_row">%1$s · TCP %2$d</string>
+    <string name="misc_local_services_row_protocol">%1$s · TCP %2$d · %3$s</string>
+    <string name="misc_local_services_tcp_port">TCP %1$d</string>
+    <string name="misc_local_services_mapping">%1$d → %2$s</string>
+    <string name="misc_local_services_environment">%1$s · %2$s</string>
+    <string name="misc_userspace_dns_server_required">사용자 지정 DNS를 저장하려면 서버를 1개 이상 추가하세요.</string>
+</resources>

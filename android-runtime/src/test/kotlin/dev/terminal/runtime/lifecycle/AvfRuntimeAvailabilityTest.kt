@@ -1,5 +1,7 @@
 package dev.terminal.runtime.lifecycle
 
+import dev.terminal.runtime.R
+import dev.terminal.runtime.runtimeText
 import dev.terminal.runtime.api.GuestConnection
 import dev.terminal.runtime.api.RuntimeBackend
 import dev.terminal.runtime.api.RuntimeConfig
@@ -19,8 +21,7 @@ class AvfRuntimeAvailabilityTest {
     @Test fun nativeEnvironmentsDoNotClaimAvfReadiness() {
         val state = avfRuntimeAvailability(listOf(NativeOwner))
         assertFalse(state.available)
-        assertFalse(state.detail.contains("특권 AVF 제품 빌드"))
-        assertTrue(state.detail.contains("프로필을 선택"))
+        assertEquals(runtimeText(R.string.l10n_rt_avf_select_profile), state.detail)
     }
 
     @Test fun avfEnvironmentIsReadyAndBecomesUnavailableWhenStopped() = runBlocking {
@@ -54,7 +55,7 @@ class AvfRuntimeAvailabilityTest {
         avf.observeState().first { it is RuntimeState.Booting }
         val state = avfRuntimeAvailability(listOf(avf))
         assertFalse(state.available)
-        assertTrue(state.detail.contains("시작하고"))
+        assertEquals(runtimeText(R.string.l10n_rt_avf_booting), state.detail)
         boot.complete(Unit)
         pending.join()
         assertTrue(avfRuntimeAvailability(listOf(avf)).available)

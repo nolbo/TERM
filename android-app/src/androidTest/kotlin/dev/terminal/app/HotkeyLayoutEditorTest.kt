@@ -320,7 +320,8 @@ class HotkeyLayoutEditorTest {
         val restore = awaitLabel(restoreLabel)
         val add = awaitLabel(context.getString(R.string.hotkey_add))
         val saveButton = awaitLabel(context.getString(R.string.save))
-        assertTrue(restore.right <= add.left && add.right <= saveButton.left)
+        // Canonical toolbar order: Save first, then the other actions.
+        assertTrue(saveButton.right <= add.left && add.right <= restore.left)
         assertEquals(restore.centerY(), saveButton.centerY())
         assertTrue(findNode(context.getString(R.string.save))?.text.isNullOrEmpty())
         assertNull("The page must no longer offer Cancel", findNode(context.getString(R.string.cancel)))

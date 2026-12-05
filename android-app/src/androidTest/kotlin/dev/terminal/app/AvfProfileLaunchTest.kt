@@ -145,7 +145,7 @@ class AvfProfileLaunchTest {
                 assertEquals("LAUNCH_FAILED", tab.state)
                 assertEquals("AVF requires privileged custom VM access", tab.launchError)
                 assertNull("AVF errors must not enqueue a snackbar", state<String?>(activity, "feedbackMessage").value)
-                assertFalse(state<String>(activity, "runtimeMessage").value.contains(tab.launchError!!))
+                assertFalse(state<String?>(activity, "runtimeError").value.orEmpty().contains(tab.launchError!!))
             }
             scenario.recreate()
             awaitService(scenario)
@@ -154,6 +154,10 @@ class AvfProfileLaunchTest {
                 find(automation.rootInActiveWindow, "AVF requires privileged custom VM access"))
             if (InstrumentationRegistry.getArguments().getString("preview") == "true") SystemClock.sleep(20_000)
             if (InstrumentationRegistry.getArguments().getString("externalDismiss") != "true") closeDialog()
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { activity -> assertNull(state<String?>(activity, "avfLaunchFailure").value) }
+            // The failed tab keeps the error with Retry and Close; Close dismisses the request.
+            closeDialog()
             awaitGone("AVF requires privileged custom VM access")
             awaitGone(title)
             assertNull(find(automation.rootInActiveWindow, context.getString(R.string.avf_session_loading), contentDescription = true))
@@ -190,12 +194,15 @@ class AvfProfileLaunchTest {
                 render(activity, snapshot)
                 listener.onOperationError("SESSION_CREATE:AVF:legacy:$requestId", message)
                 assertNull(state<String?>(activity, "feedbackMessage").value)
-                assertFalse(state<String>(activity, "runtimeMessage").value.contains(message))
+                assertFalse(state<String?>(activity, "runtimeError").value.orEmpty().contains(message))
             }
             try {
                 awaitText(message)
                 closeDialog()
-                awaitGone(message)
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertNull(state<String?>(activity, "avfLaunchFailure").value)
+                }
                 scenario.onActivity { activity ->
                     render(activity, snapshot)
                     listener.onOperationError("SESSION_CREATE:AVF:legacy:$requestId", message)

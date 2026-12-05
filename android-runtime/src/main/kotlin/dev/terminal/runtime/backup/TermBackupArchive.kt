@@ -1,5 +1,6 @@
 package dev.terminal.runtime.backup
 
+import dev.terminal.runtime.requireUser
 import dev.terminal.runtime.rootless.RootlessEngine
 import dev.terminal.runtime.rootless.RootlessStorageFormat
 import dev.terminal.runtime.session.EnvironmentRuntime
@@ -33,7 +34,7 @@ class TermBackupArchive(
         init {
             require(roots.keys == setOf("home", "rootfs", "workspace"))
             require("home" in included && included.all { it in roots })
-            require(ue2 == null || rootless && "workspace" !in included) { UE2_WORKSPACE_REFUSED }
+            requireUser(ue2 == null || rootless && "workspace" !in included, UE2_WORKSPACE_REFUSED)
         }
     }
     /** [ue2Commands]: entries a ue2 restore must give guest metadata, plus extra hard-link names. */
@@ -65,9 +66,9 @@ class TermBackupArchive(
         val record = guest.needsRecord && linkedTo == null
         if (!record && linkedTo == null) return 0
         // A Data restore has no rootfs to run the engine in.
-        require("rootfs" in source.included) { UE2_DATA_NEEDS_FULL }
+        requireUser("rootfs" in source.included, UE2_DATA_NEEDS_FULL)
         if (linkedTo != null) {
-            require(!guest.meta.isDevice) { UE2_DEVICE_LINK }
+            requireUser(!guest.meta.isDevice, UE2_DEVICE_LINK)
             Ue2RestorePlan.checkLink(linkedTo, name)
         } else Ue2RestorePlan.guestPath(name)
         return 1
@@ -93,7 +94,7 @@ class TermBackupArchive(
             require((manifest.engine == RootlessEngine.UE2) == (source.ue2 != null)) { "Backup source does not match its engine" }
             walk(source) { path, name, attrs ->
                 checkCancellation()
-                require(++entries <= manifest.entries) { "Environment changed during backup" }
+                if (++entries > manifest.entries) throw EnvironmentChangedDuringBackupException("Environment changed during backup")
                 budget.entry(name)
                 // ue2: the guest's view; a link stub stands for its object's data, times and record.
                 val guest = source.ue2?.takeIf { attrs.isDirectory || attrs.isRegularFile }?.entry(path, attrs)
@@ -131,7 +132,8 @@ class TermBackupArchive(
                     FILE -> {
                         emittedFiles += name
                         val size = content.size()
-                        require(size >= 0 && size <= manifest.bytes - completed) { "Environment grew during backup" }
+                        if (size < 0 || size > manifest.bytes - completed)
+                            throw EnvironmentChangedDuringBackupException("Environment grew during backup")
                         data.writeLong(size)
                         if (size > 0) readable(contentPath, source.ue2 != null) {
                             Files.newInputStream(contentPath, NOFOLLOW_LINKS).use { input ->
@@ -139,16 +141,18 @@ class TermBackupArchive(
                                     completed += amount
                                     progress(BackupProgress("WRITING", completed, manifest.bytes, entries))
                                 }
-                                require(input.read() == -1) { "File grew during backup: $name" }
+                                if (input.read() != -1) throw EnvironmentChangedDuringBackupException("File grew during backup: $name")
                             }
                         }
                         val after = Files.readAttributes(contentPath, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-                        require(after.isRegularFile && after.fileKey() == content.fileKey() && after.size() == size &&
-                            after.lastModifiedTime() == content.lastModifiedTime()) { "File changed during backup: $name" }
+                        if (!(after.isRegularFile && after.fileKey() == content.fileKey() && after.size() == size &&
+                            after.lastModifiedTime() == content.lastModifiedTime()))
+                            throw EnvironmentChangedDuringBackupException("File changed during backup: $name")
                     }
                 }
             }
-            require(entries == manifest.entries && completed == manifest.bytes) { "Environment changed during backup" }
+            if (entries != manifest.entries || completed != manifest.bytes)
+                throw EnvironmentChangedDuringBackupException("Environment changed during backup")
             // A .l2s chain must be wholly contained in the selected data; dangling user links are allowed.
             validateEmulatedLinks(symbolic, emittedFiles)
             checkCancellation(); beforeFinish(); checkCancellation()
@@ -278,7 +282,7 @@ class TermBackupArchive(
                     progress(BackupProgress("EXTRACTING", completed, manifest.bytes, count))
                 }
                 // A Data restore has no rootfs in which the engine could apply anything.
-                require(plan == null || manifest.kind == BackupKind.FULL || plan.isEmpty) { UE2_DATA_NEEDS_FULL }
+                requireUser(plan == null || manifest.kind == BackupKind.FULL || plan.isEmpty, UE2_DATA_NEEDS_FULL)
                 require(count == manifest.entries && completed == manifest.bytes && "home" in paths &&
                     (manifest.kind != BackupKind.FULL || "rootfs" in paths) &&
                     (manifest.workspace == BackupWorkspace.NONE || "workspace" in paths)) { "Incomplete backup contents" }

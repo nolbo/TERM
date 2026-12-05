@@ -15,6 +15,8 @@ internal class SessionSnapshotPipeline(
 
     private val mutex = Mutex()
     private val renamedTitles = mutableMapOf<String, String>()
+    /** Sessions whose explicit name was cleared; their configured launch title is not reapplied. */
+    private val automaticTitleIds = mutableSetOf<String>()
     private val initialTitles = mutableMapOf<String, String>()
     private var revision = 0L
     private var current: SessionSnapshot? = null
@@ -67,6 +69,15 @@ internal class SessionSnapshotPipeline(
             val snapshot = current ?: throw NoSuchElementException("Session not found")
             val session = snapshot.sessions.firstOrNull { it.id == sessionId }
                 ?: throw NoSuchElementException("Session not found")
+            if (title.isBlank()) {
+                // An empty title clears the explicit name and restores the automatic title.
+                automaticTitleIds += sessionId
+                if (renamedTitles.remove(sessionId) == null) return@runCatching snapshot
+                return@runCatching commit(
+                    snapshot.sessions.map { if (it.id == sessionId) it.copy(title = initialTitles[sessionId] ?: it.title) else it },
+                    force = true,
+                )
+            }
             val normalized = normalizedSessionTitle(title)
             if (session.title == normalized && sessionId in snapshot.explicitTitleIds) return@runCatching snapshot
             renamedTitles[sessionId] = normalized
@@ -96,6 +107,7 @@ internal class SessionSnapshotPipeline(
         close()
         renamedTitles.clear()
         initialTitles.clear()
+        automaticTitleIds.clear()
         commit(emptyList(), force = true)
     }
 
@@ -105,10 +117,11 @@ internal class SessionSnapshotPipeline(
         val sessionIds = sessions.mapTo(mutableSetOf()) { it.id }
         renamedTitles.keys.retainAll(sessionIds)
         initialTitles.keys.retainAll(sessionIds)
+        automaticTitleIds.retainAll(sessionIds)
         sessions.forEach {
             initialTitles.putIfAbsent(it.id, it.title)
             // Assign a configured custom title before the session's first publication.
-            launchTitle(it.id)?.let { title -> renamedTitles.putIfAbsent(it.id, title) }
+            if (it.id !in automaticTitleIds) launchTitle(it.id)?.let { title -> renamedTitles.putIfAbsent(it.id, title) }
         }
         return commit(sessions.map { session ->
             (renamedTitles[session.id] ?: initialTitles[session.id])?.let { session.copy(title = it) } ?: session
@@ -129,12 +142,10 @@ internal class SessionSnapshotPipeline(
 
 internal fun normalizedSessionTitle(value: String): String {
     val title = value.trim()
-    require(title.isNotEmpty()) { "세션 이름을 입력하세요" }
-    require(title.codePointCount(0, title.length) <= MAX_SESSION_TITLE_CODE_POINTS) {
-        "세션 이름은 ${MAX_SESSION_TITLE_CODE_POINTS}자 이하여야 합니다"
-    }
-    require(title.encodeToByteArray().size <= MAX_SESSION_TITLE_UTF8_BYTES) { "세션 이름이 너무 깁니다" }
-    require(title.none(Char::isISOControl)) { "세션 이름에 제어 문자를 사용할 수 없습니다" }
+    dev.terminal.runtime.requireUser(title.isNotEmpty(), dev.terminal.runtime.R.string.l10n_rt_session_title_empty)
+    dev.terminal.runtime.requireUser(title.codePointCount(0, title.length) <= MAX_SESSION_TITLE_CODE_POINTS &&
+        title.encodeToByteArray().size <= MAX_SESSION_TITLE_UTF8_BYTES, dev.terminal.runtime.R.string.l10n_rt_session_title_too_long)
+    dev.terminal.runtime.requireUser(title.none(Char::isISOControl), dev.terminal.runtime.R.string.l10n_rt_session_title_control)
     return title
 }
 
