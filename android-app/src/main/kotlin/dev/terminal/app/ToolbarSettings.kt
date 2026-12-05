@@ -3,11 +3,9 @@
 package dev.terminal.app
 
 import android.content.SharedPreferences
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -58,20 +56,9 @@ internal fun ToolbarSettings(preferences: SharedPreferences, onBack: () -> Unit,
         config = it
         preferences.edit().putString(KEY_TOOLBAR, serializeToolbarConfig(it)).apply()
     }
-    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    val editLabel = stringResource(if (editing) R.string.toolbar_done else R.string.toolbar_edit)
     SettingsPageScaffold(stringResource(R.string.toolbar_settings), onBack,
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { editing = !editing },
-                modifier = Modifier.semantics { contentDescription = editLabel },
-                icon = {
-                    AnimatedContent(editing, transitionSpec = {
-                        fadeIn(effects) togetherWith fadeOut(effects)
-                    }, label = "toolbarEditIcon") { edit ->
-                        Icon(painterResource(if (edit) R.drawable.ic_material_symbol_check_circle_24 else R.drawable.ic_toolbar_edit), null)
-                    }
-                },
-                text = { Text(editLabel) })
+            SettingsEditFab(editing, { editing = it })
         }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }.verticalScroll(scroll)
             .padding(horizontal = 16.dp).padding(bottom = 100.dp),

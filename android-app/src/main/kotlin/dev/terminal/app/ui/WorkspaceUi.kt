@@ -5,10 +5,6 @@ package dev.terminal.app.ui
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -239,16 +235,8 @@ internal fun WorkspacesScreen(state: WorkspaceRegistry.State?, error: String?, c
     val scroll = rememberScrollState()
     var viewport by remember { mutableStateOf<Rect?>(null) }
     val enabled = connected && !saving
-    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    val editLabel = stringResource(if (editing) R.string.toolbar_done else R.string.toolbar_edit)
     SettingsPageScaffold(stringResource(R.string.workspaces_title), onBack, floatingActionButton = {
-        if (state?.workspaces?.isNotEmpty() == true) ExtendedFloatingActionButton(onClick = { if (enabled) editing = !editing },
-            modifier = Modifier.semantics { contentDescription = editLabel },
-            icon = {
-                AnimatedContent(editing, transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) }, label = "workspaceEditIcon") { edit ->
-                    Icon(painterResource(if (edit) R.drawable.ic_material_symbol_check_circle_24 else R.drawable.ic_toolbar_edit), null)
-                }
-            }, text = { Text(editLabel) })
+        if (state?.workspaces?.isNotEmpty() == true) dev.terminal.app.SettingsEditFab(editing, { editing = it }, enabled = enabled)
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }
             .verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 100.dp),
@@ -314,6 +302,9 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
     var launches by rememberSaveable(encoded) { mutableStateOf(original.getJSONArray("launches").toString()) }
     var pendingLaunchId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var editingLaunches by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    var viewport by remember { mutableStateOf<Rect?>(null) }
     val context = LocalContext.current
     val rows = remember(launches) { JSONArray(launches).let { json -> List(json.length()) { WorkspaceLaunch.parse(json.getJSONObject(it)) } } }
     val dirty = name != original.getString("name") || icon != original.getString("icon") || launches != original.getJSONArray("launches").toString()
@@ -336,11 +327,14 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
         pendingLaunchId = JSONObject(draft).getString("id")
         launchEditor.launch(WorkspaceLaunchEditActivity.intent(context, draft))
     }
+    val editing = editingLaunches && rows.isNotEmpty()
     SettingsEditorPage(stringResource(if (newItem) R.string.workspace_create else R.string.workspace_settings),
-        stringResource(R.string.workspace_edit_summary), error, saving, newItem, dirty,
+        stringResource(if (editing) R.string.workspace_launches_edit_summary else R.string.workspace_edit_summary), error, saving, newItem, dirty,
         canSave = validWorkspaceName(name), onBack = onBack,
         onSave = { onSave(Workspace(original.getString("id"), name.trim(), false, rows, icon)) },
-        onDelete = if (newItem) null else { { deleting = true } }) {
+        onDelete = if (newItem) null else { { deleting = true } },
+        reorder = SettingsEditorReorder(available = rows.isNotEmpty(), editing = editing,
+            onEditingChange = { editingLaunches = it }, scroll = scroll, onViewport = { viewport = it })) {
         ProfileSection(R.string.workspace_information) {
             SettingsTextRow(R.string.workspace_name, name, enabled = !saving, valid = ::validWorkspaceName,
                 confirmLabel = R.string.confirm) { name = it }
@@ -356,25 +350,34 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
                     editLaunch(JSONObject().put("id", UUID.randomUUID().toString()).put("name", "")
                         .put("profileId", profiles.first().id).put("directory", "").put("_new", true).toString())
                 })
-            rows.forEach { launch ->
-                val profile = profiles.firstOrNull { it.id == launch.profileId }
-                val launchName = workspaceLaunchName(launch, profile)
-                ListItem(onClick = { editLaunch(launch.json().toString()) }, enabled = !saving,
-                    leadingContent = profile?.let { { ProfileIcon(it.icon, it.runtime.wireName) } },
-                    supportingContent = if (launch.name.isNotBlank() || profile == null) {
-                        { Text(profile?.name ?: stringResource(R.string.workspace_profile_missing)) }
-                    } else null,
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onRun(Workspace.parse(original), launch) },
-                                enabled = !saving && !newItem && !dirty && profile != null) {
-                                Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24), stringResource(R.string.workspace_run, launchName))
-                            }
-                            Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), contentDescription = null)
+        }
+        if (rows.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.workspace_launch_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            val launchProfiles = rows.associate { launch -> launch.id to profiles.firstOrNull { it.id == launch.profileId } }
+            val names = rows.associate { launch -> launch.id to workspaceLaunchName(launch, launchProfiles[launch.id]) }
+            val missingProfile = stringResource(R.string.workspace_profile_missing)
+            dev.terminal.app.SettingsReorderList(rows, editing, scroll, { viewport },
+                onReorder = { ids ->
+                    val byId = rows.associateBy { it.id }
+                    launches = JSONArray(ids.mapNotNull { byId[it]?.json() }).toString()
+                },
+                onEdit = { launch -> editLaunch(launch.json().toString()) },
+                itemId = { it.id }, itemName = { names.getValue(it.id) }, enabled = !saving,
+                leadingIcon = { launch -> launchProfiles[launch.id]?.let { ProfileIcon(it.icon, it.runtime.wireName) } },
+                hasSupportingContent = { launch -> launch.name.isNotBlank() || launchProfiles[launch.id] == null },
+                supportingContent = { launch -> Text(launchProfiles[launch.id]?.name ?: missingProfile) },
+                trailingContent = { launch ->
+                    val profile = launchProfiles[launch.id]
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onRun(Workspace.parse(original), launch) },
+                            enabled = !editing && !saving && !newItem && !dirty && profile != null) {
+                            Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
+                                stringResource(R.string.workspace_run, names.getValue(launch.id)))
                         }
-                    }, verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
-                    colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(launchName) }
-            }
+                        Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), contentDescription = null)
+                    }
+                })
         }
     }
     if (deleting) AlertDialog(onDismissRequest = { if (!saving) deleting = false },

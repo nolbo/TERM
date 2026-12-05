@@ -23,8 +23,10 @@
     <string name="workspace_launch_name_summary">비우면 목록에 프로필 이름이 표시되고 기본 세션 제목을 사용합니다.</string>
     <string name="workspace_launch_default_name">실행 구성</string>
     <string name="workspace_edit_summary">이름·아이콘·실행 구성을 편집합니다. 전체 저장 시 적용됩니다.</string>
+    <string name="workspace_launches_edit_summary">핸들을 드래그해 실행 구성 순서를 바꾸세요. 전체 저장 시 적용됩니다.</string>
     <string name="workspace_promote">저장하면 영구 워크스페이스로 전환됩니다.</string>
     <string name="workspace_launches">실행 구성</string>
+    <string name="workspace_launch_list">실행 구성 목록</string>
     <string name="workspace_startup_launches">시작 시 실행</string>
     <string name="workspace_startup_launches_summary">빈 워크스페이스를 열면 선택한 구성을 순서대로 실행합니다. 여러 개를 선택할 수 있습니다.</string>
     <string name="workspace_startup_none">선택 없음</string>
@@ -40,6 +42,7 @@
     <string name="workspace_delete_summary">소속 세션을 미소속으로 전환합니다. 세션 프로세스, 실행환경 및 파일은 보존합니다.</string>
     <string name="shared_folders_title">공유 디렉토리</string>
     <string name="shared_folders_summary">Native와 Userspace Linux에서 사용할 공유 디렉토리입니다. Native는 호스트 경로, Userspace Linux는 /mnt/term-shares/&lt;name&gt;을 사용합니다. AVF는 지원하지 않습니다.</string>
+    <string name="shared_folders_edit_summary">핸들을 드래그해 순서를 바꾸세요. 즉시 저장됩니다.</string>
     <string name="shared_folders_security">연결 설정은 보안 격리가 아닙니다. Native·Userspace Linux는 같은 Android UID를 사용합니다.</string>
     <string name="shared_folder_android_storage">앱 전용 저장소로 전환</string>
     <string name="shared_folder_android_conversion_summary">이전 공유 방식으로 내부 공유 저장소에 보관된 폴더입니다. 저장하면 그곳의 최신 데이터를 검증해 앱 전용 저장소로 복사하고 모든 연결 환경이 전환된 사본을 사용합니다. 모든 세션·이 폴더의 VM·파일 작업을 먼저 종료하세요. 모든 파일 접근 권한은 이번 복사에만 필요합니다. 공유 저장소 원본과 이전 앱 전용 원본은 보존하며 자동 삭제하지 않습니다. 일반 파일·디렉터리만 최대 2 GiB·100,000개 항목을 전환합니다. 이후 AVF 공유에는 이 권한이 필요하지 않습니다.</string>

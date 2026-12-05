@@ -3,6 +3,7 @@
 package dev.terminal.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -11,6 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -78,22 +82,32 @@ internal fun SettingsOperationError(error: String?) {
 @Composable
 internal fun SettingsEditorPage(title: String, description: String, error: String?, saving: Boolean,
     newItem: Boolean, dirty: Boolean, canSave: Boolean, onBack: () -> Unit, onSave: () -> Unit,
-    onDelete: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    onDelete: (() -> Unit)? = null, reorder: SettingsEditorReorder? = null, content: @Composable ColumnScope.() -> Unit) {
     var discard by rememberSaveable { mutableStateOf(false) }
     val back = { if (!saving) { if (dirty) discard = true else onBack() } }
     BackHandler(onBack = back)
+    // Registered after the page handler: Back first leaves list edit mode.
+    reorder?.let { dev.terminal.app.SettingsEditBackHandler(it.editing) { it.onEditingChange(false) } }
+    val toolbar = !newItem || reorder?.available == true
     SettingsPageScaffold(title, back, floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
-            if (!newItem) HorizontalFloatingToolbar(expanded = true) {
-                FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
+            if (toolbar) HorizontalFloatingToolbar(expanded = true) {
+                if (!newItem) FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
                     enabled = !saving && canSave, onClick = onSave)
-                onDelete?.let { remove -> FloatingToolbarAction(stringResource(R.string.delete), R.drawable.ic_material_symbol_delete_24,
+                if (!newItem) onDelete?.let { remove -> FloatingToolbarAction(stringResource(R.string.delete), R.drawable.ic_material_symbol_delete_24,
                     enabled = !saving, destructive = true, onClick = remove) }
+                reorder?.takeIf { it.available }?.let { edit ->
+                    FloatingToolbarAction(stringResource(if (edit.editing) R.string.toolbar_done else R.string.toolbar_edit),
+                        dev.terminal.app.settingsEditIcon(edit.editing), enabled = !saving,
+                        onClick = { edit.onEditingChange(!edit.editing) })
+                }
             }
         }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()
+            .onGloballyPositioned { coordinates -> reorder?.onViewport?.invoke(coordinates.boundsInRoot()) }
+            .verticalScroll(reorder?.scroll ?: rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 8.dp,
-                bottom = if (newItem) 16.dp else FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2),
+                bottom = if (toolbar) FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2 else 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SettingsDescription(description)
             SettingsOperationError(error)
@@ -107,3 +121,7 @@ internal fun SettingsEditorPage(title: String, description: String, error: Strin
         confirmButton = { TextButton(onClick = { discard = false; onBack() }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.palette_discard)) } },
         dismissButton = { TextButton(onClick = { discard = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
 }
+
+/** Optional list edit mode inside an editor page; toggled from the page toolbar. */
+internal class SettingsEditorReorder(val available: Boolean, val editing: Boolean, val onEditingChange: (Boolean) -> Unit,
+    val scroll: ScrollState, val onViewport: (Rect) -> Unit)

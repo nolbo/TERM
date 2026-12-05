@@ -3,10 +3,6 @@ package dev.terminal.app
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,8 +15,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.TerminalActivity
@@ -39,18 +33,8 @@ class ProfilesActivity : TerminalActivity() {
             var editing by rememberSaveable { mutableStateOf(false) }
             val scroll = rememberScrollState()
             var viewport by remember { mutableStateOf<Rect?>(null) }
-            val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-            val editLabel = stringResource(if (editing) R.string.toolbar_done else R.string.toolbar_edit)
             SettingsPageScaffold(stringResource(R.string.profiles), { finish() }, floatingActionButton = {
-                if (profiles.isNotEmpty()) ExtendedFloatingActionButton(onClick = { editing = !editing },
-                    modifier = Modifier.semantics { contentDescription = editLabel },
-                    icon = {
-                        AnimatedContent(editing, transitionSpec = {
-                            fadeIn(effects) togetherWith fadeOut(effects)
-                        }, label = "profileEditIcon") { edit ->
-                            Icon(painterResource(if (edit) R.drawable.ic_material_symbol_check_circle_24 else R.drawable.ic_toolbar_edit), null)
-                        }
-                    }, text = { Text(editLabel) })
+                if (profiles.isNotEmpty()) SettingsEditFab(editing, { editing = it })
             }) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }
                     .verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 100.dp),

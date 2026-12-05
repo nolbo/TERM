@@ -19,16 +19,23 @@ class SharedFoldersActivity : TerminalActivity() {
         },
         onDisconnected = { error = getString(R.string.runtime_disconnected) })
     private val runtime: IRuntimeService? get() = binding.runtime
+    private val order by lazy { SettingsListOrder(this, SettingsListOrder.SHARED_FOLDERS) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         compose { SharedFoldersScreen(snapshot, error, { finish() },
             onCreate = { startActivity(Intent(this, SharedFolderCreateActivity::class.java)) },
-            onEdit = { folder -> startActivity(SharedFolderEditActivity.intent(this, folder.id)) }) }
+            onEdit = { folder -> startActivity(SharedFolderEditActivity.intent(this, folder.id)) },
+            onReorder = { ids ->
+                snapshot?.let { current ->
+                    order.reorder(current.folders.map { it.id }, ids)
+                    snapshot = current.copy(folders = order.apply(current.folders) { it.id })
+                }
+            }) }
     }
     override fun onStop() { observing?.cancel(); observing = null; super.onStop() }
     private suspend fun refresh() {
         val service = runtime ?: return
         val result = withContext(Dispatchers.IO) { runCatching { SharedFoldersSnapshot.parse(service.sharedFoldersJson) } }
-        if (runtime === service) { snapshot = result.getOrNull(); if (result.isFailure) error = result.exceptionOrNull()?.message }
+        if (runtime === service) { snapshot = result.getOrNull()?.let { it.copy(folders = order.apply(it.folders) { folder -> folder.id }) }; if (result.isFailure) error = result.exceptionOrNull()?.message }
     }
 }

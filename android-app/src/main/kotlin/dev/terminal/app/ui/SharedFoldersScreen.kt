@@ -5,12 +5,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -19,6 +23,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import dev.terminal.app.R
 import dev.terminal.app.ProfileSection
+import dev.terminal.app.SettingsEditFab
+import dev.terminal.app.SettingsReorderList
 import dev.terminal.app.openInternalStorageSettings
 import dev.terminal.runtime.session.*
 import dev.terminal.runtime.storage.*
@@ -41,25 +47,38 @@ internal data class SharedFoldersSnapshot(val folders: List<SharedFolder>, val p
 @Composable
 internal fun SharedFoldersScreen(snapshot: SharedFoldersSnapshot?, error: String?, onBack: () -> Unit,
     onCreate: () -> Unit,
-    onEdit: (SharedFolder) -> Unit) {
-    SettingsPageScaffold(stringResource(R.string.shared_folders_title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    onEdit: (SharedFolder) -> Unit, onReorder: (List<String>) -> Unit = {}) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberLazyListState()
+    var viewport by remember { mutableStateOf<Rect?>(null) }
+    SettingsPageScaffold(stringResource(R.string.shared_folders_title), onBack, floatingActionButton = {
+        if (snapshot?.folders?.isNotEmpty() == true) SettingsEditFab(editing, { editing = it })
+    }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }, state = scroll,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            item { SettingsDescription(stringResource(R.string.shared_folders_summary)) }
+            item { SettingsDescription(stringResource(if (editing) R.string.shared_folders_edit_summary else R.string.shared_folders_summary)) }
             item { Text(stringResource(R.string.shared_folders_security), Modifier.padding(horizontal = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (error != null) item { SettingsOperationError(error) }
             if (snapshot == null) item { LinearWavyProgressIndicator(Modifier.fillMaxWidth()) } else {
                 item {
-                    ProfileSection(R.string.shared_folder_list) {
+                    ProfileSection(R.string.shared_folders_title) {
                         SettingsNavigationRow(stringResource(R.string.shared_folder_create),
                             leadingIcon = R.drawable.ic_material_symbol_add_24, onClick = onCreate)
-                        snapshot.folders.forEach { folder ->
-                            val connections = snapshot.environments.filter { it.runtime != EnvironmentRuntime.AVF && it.id in folder.environments }.joinToString { it.name }
-                            SettingsNavigationRow(folder.name,
-                                supporting = connections.ifEmpty { stringResource(R.string.shared_folder_no_environments) },
-                                onClick = { onEdit(folder) })
-                        }
+                    }
+                }
+                if (snapshot.folders.isNotEmpty()) item {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.shared_folder_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        val noEnvironments = stringResource(R.string.shared_folder_no_environments)
+                        SettingsReorderList(snapshot.folders, editing, scroll, { viewport }, onReorder, onEdit,
+                            itemId = { it.id }, itemName = { it.name }, leadingIcon = null,
+                            supportingContent = { folder ->
+                                Text(snapshot.environments.filter { it.runtime != EnvironmentRuntime.AVF && it.id in folder.environments }
+                                    .joinToString { it.name }.ifEmpty { noEnvironments })
+                            })
                     }
                 }
                 if (snapshot.folders.isEmpty()) item { SettingsDescription(stringResource(R.string.shared_folders_empty)) }

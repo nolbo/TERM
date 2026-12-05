@@ -14,6 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -154,6 +157,9 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         var revision by remember { mutableIntStateOf(0) }
         val measurement = remember { Semaphore(1) }
         val scrollState = rememberLazyListState()
+        val listOrder = remember { SettingsListOrder(this, SettingsListOrder.ENVIRONMENTS) }
+        var editing by rememberSaveable { mutableStateOf(false) }
+        var viewport by remember { mutableStateOf<Rect?>(null) }
         // AVF image work runs in WorkManager in this process; the runtime cannot report its transitions.
         val imageInstallKey = imageInstallations.map { it.workId to it.state }
         LaunchedEffect(revision, imageInstallKey) {
@@ -164,7 +170,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             for (request in environmentRefreshes) {
                 val service = runtime ?: continue
                 runStorageOperation { withContext(Dispatchers.IO) { EnvironmentItem.parse(service.environmentsJson) } }
-                    .onSuccess { rows -> entries = rows }
+                    .onSuccess { rows -> entries = listOrder.apply(rows) { it.id } }
                     .onFailure { entries = null; error = it.message }
             }
         }
@@ -248,8 +254,9 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             }
         }
         SettingsPageScaffold(stringResource(titleResource), { finish() },
-            floatingActionButtonPosition = FabPosition.Center,
+            floatingActionButtonPosition = if (selectedKey == null) FabPosition.End else FabPosition.Center,
             floatingActionButton = {
+                if (selectedKey == null && !entries.isNullOrEmpty()) SettingsEditFab(editing, { editing = it })
                 detail?.let { row ->
                     val starting = row.environment.runtime == EnvironmentRuntime.AVF &&
                         ((operating?.first?.id == row.id && operating?.second == "START") ||
@@ -264,12 +271,12 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                     )
                 }
             }) { padding ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding),
+            LazyColumn(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() },
                 state = scrollState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
-                    bottom = if (detail != null) FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2 else 8.dp)) {
+                    bottom = if (detail != null) FloatingToolbarDefaults.ContainerSize + FloatingToolbarDefaults.ScreenOffset * 2 else 100.dp)) {
                 item(key = "description") {
-                    Text(stringResource(R.string.storage_summary), Modifier.padding(horizontal = 4.dp),
+                    Text(stringResource(if (selectedKey == null && editing) R.string.environments_edit_summary else R.string.storage_summary), Modifier.padding(horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 error?.let { message -> item(key = "operation-error") {
@@ -387,8 +394,18 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                         if (group.isEmpty()) item(key = "empty:$used") { EnvironmentGroupCard(true, true) { EnvironmentEmpty() } }
-                        // Keep each row lazy with small gaps and reduced inner corners.
-                        itemsIndexed(group, key = { _, row -> row.key }) { index, row ->
+                        // Reordering needs the whole group measured; ordinary browsing keeps each row lazy.
+                        if (editing && group.isNotEmpty()) item(key = "reorder:$used") {
+                            val titles = group.associate { it.id to environmentRuntimeTitle(it.environment) }
+                            SettingsReorderList(group, editing = true, scrollState, { viewport },
+                                onReorder = { ids ->
+                                    val current = entries.orEmpty()
+                                    listOrder.reorder(current.map { it.id }, ids)
+                                    entries = listOrder.apply(current) { it.id }
+                                },
+                                onEdit = {}, itemId = { it.id }, itemName = { it.name ?: titles.getValue(it.id) },
+                                leadingIcon = null, supportingContent = { Text(titles.getValue(it.id)) })
+                        } else itemsIndexed(group, key = { _, row -> row.key }) { index, row ->
                             EnvironmentGroupCard(index == 0, index == group.lastIndex) {
                                 EnvironmentRow(row, runtime, measurement) {
                                     startActivity(EnvironmentDetailActivity.intent(this@EnvironmentScreenActivity, row.id))

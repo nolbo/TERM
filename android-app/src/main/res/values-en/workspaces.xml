@@ -22,8 +22,10 @@
     <string name="workspace_launch_name_summary">Leave empty to show the profile name in lists and use the default session title.</string>
     <string name="workspace_launch_default_name">Launch configuration</string>
     <string name="workspace_edit_summary">Edit the name, icon and launch configurations. Apply with Save.</string>
+    <string name="workspace_launches_edit_summary">Drag handles to reorder launch configurations. Apply with Save.</string>
     <string name="workspace_promote">Save to make this workspace permanent.</string>
     <string name="workspace_launches">Launch configurations</string>
+    <string name="workspace_launch_list">Launch configuration list</string>
     <string name="workspace_startup_launches">Run on workspace start</string>
     <string name="workspace_startup_launches_summary">Opening an empty workspace runs selected configurations in order. Select one or more.</string>
     <string name="workspace_startup_none">None selected</string>
@@ -39,6 +41,7 @@
     <string name="workspace_delete_summary">Sessions become unassigned. Session processes, execution environments and files are preserved.</string>
     <string name="shared_folders_title">Shared Directory</string>
     <string name="shared_folders_summary">Shared directories for Native and Userspace Linux. Native uses host paths; Userspace Linux uses /mnt/term-shares/&lt;name&gt;. AVF is not supported.</string>
+    <string name="shared_folders_edit_summary">Drag handles to reorder. Saves immediately.</string>
     <string name="shared_folders_security">Connections do not isolate access. Native and Userspace Linux share an Android UID.</string>
     <string name="shared_folder_android_storage">Move into app-private storage</string>
     <string name="shared_folder_android_conversion_summary">This folder uses the previous shared-storage method. Saving verifies and copies the latest shared-storage data into app-private storage; all connected environments then use that copy. Close all sessions, VMs using this folder, and file operations first. All-files access is required only for this copy. The public source and previous private original are retained, not automatically deleted. Conversion supports regular files/directories up to 2 GiB and 100,000 entries. Subsequent AVF sharing does not require this permission.</string>

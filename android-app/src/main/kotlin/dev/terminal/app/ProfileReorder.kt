@@ -2,10 +2,15 @@
 
 package dev.terminal.app
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
@@ -35,7 +40,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun ProfileReorderList(profiles: List<SessionProfile>, editing: Boolean,
-    scroll: ScrollState, viewport: () -> Rect?,
+    scroll: ScrollableState, viewport: () -> Rect?,
     onReorder: (List<String>) -> Unit, onEdit: (SessionProfile) -> Unit) {
     SettingsReorderList(profiles, editing, scroll, viewport, onReorder, onEdit,
         itemId = { it.id }, itemName = { it.name },
@@ -45,12 +50,36 @@ internal fun ProfileReorderList(profiles: List<SessionProfile>, editing: Boolean
         })
 }
 
+/**
+ * The Edit/Done FAB shared by reorderable settings lists. While editing, system Back leaves edit
+ * mode instead of the screen; it is registered after the page's own handlers so it takes priority.
+ */
+@Composable
+internal fun SettingsEditFab(editing: Boolean, onEditingChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    SettingsEditBackHandler(editing) { onEditingChange(false) }
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val editLabel = stringResource(if (editing) R.string.toolbar_done else R.string.toolbar_edit)
+    ExtendedFloatingActionButton(onClick = { if (enabled) onEditingChange(!editing) },
+        modifier = Modifier.semantics { contentDescription = editLabel },
+        icon = {
+            AnimatedContent(editing, transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) },
+                label = "settingsEditIcon") { edit -> Icon(painterResource(settingsEditIcon(edit)), null) }
+        }, text = { Text(editLabel) })
+}
+
+@Composable
+internal fun SettingsEditBackHandler(editing: Boolean, onExit: () -> Unit) = BackHandler(enabled = editing, onBack = onExit)
+
+internal fun settingsEditIcon(editing: Boolean) =
+    if (editing) R.drawable.ic_material_symbol_check_circle_24 else R.drawable.ic_toolbar_edit
+
 /** Stable composition and measured slots support multiline settings rows without losing a drag. */
 @Composable
 internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
-    scroll: ScrollState, viewport: () -> Rect?, onReorder: (List<String>) -> Unit, onEdit: (T) -> Unit,
-    itemId: (T) -> String, itemName: (T) -> String, leadingIcon: @Composable (T) -> Unit,
-    supportingContent: @Composable (T) -> Unit, enabled: Boolean = true) {
+    scroll: ScrollableState, viewport: () -> Rect?, onReorder: (List<String>) -> Unit, onEdit: (T) -> Unit,
+    itemId: (T) -> String, itemName: (T) -> String, leadingIcon: (@Composable (T) -> Unit)?,
+    supportingContent: @Composable (T) -> Unit, enabled: Boolean = true,
+    trailingContent: (@Composable (T) -> Unit)? = null, hasSupportingContent: (T) -> Boolean = { true }) {
     val density = LocalDensity.current
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -181,13 +210,14 @@ internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
                                 }
                             }
                         }
-                        leadingIcon(item)
+                        leadingIcon?.invoke(item)
                     }
                 },
-                supportingContent = { supportingContent(item) },
+                supportingContent = if (hasSupportingContent(item)) { { supportingContent(item) } } else null,
                 trailingContent = {
-                    Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null,
-                        Modifier.graphicsLayer { alpha = 1f - editAlpha })
+                    Box(Modifier.graphicsLayer { alpha = 1f - editAlpha }) {
+                        trailingContent?.invoke(item) ?: Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
+                    }
                 }) { Text(itemName(item)) }
         } }
     }
