@@ -1,5 +1,6 @@
 package dev.terminal.runtime.notifications
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,7 +12,11 @@ import android.os.SystemClock
 import dev.terminal.runtime.R
 
 /** App-owned notifications; PTY output cannot supply Android intents, actions or notification text. */
-internal class SessionTaskNotifications(private val context: Context, private val completionsChanged: () -> Unit) {
+internal class SessionTaskNotifications(
+    private val context: Context,
+    private val appForeground: () -> Boolean = { uiProcessForeground(context) },
+    private val completionsChanged: () -> Unit,
+) {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val preferences = context.getSharedPreferences("runtime-settings", Context.MODE_PRIVATE)
     private val tracker = SessionActivityTracker(SystemClock::elapsedRealtime)
@@ -38,7 +43,11 @@ internal class SessionTaskNotifications(private val context: Context, private va
     fun workActive() = tracker.workActive()
     fun nextExpiryMs() = tracker.nextExpiryMs()
     fun input(id: String, bytes: ByteArray) = tracker.input(id, bytes)
-    fun setFocusedSessions(ids: Set<String>) = synchronized(lock) { tracker.setFocusedSessions(ids) }
+    fun setFocusedSessions(ids: Set<String>) = synchronized(lock) {
+        tracker.setFocusedSessions(ids)
+        // A session the user is now viewing no longer needs its Android notification.
+        ids.forEach { manager.cancel(it, NOTIFICATION_ID) }
+    }
     fun activity(id: String, events: List<String>, title: () -> String): Boolean = synchronized(lock) {
         val result = tracker.activity(id, events)
         result.alerts.forEach { post(it, title()) }
@@ -64,9 +73,12 @@ internal class SessionTaskNotifications(private val context: Context, private va
         // Both surfaces use the same rate-limited bell/attention events.
         // Command boundaries still update work state, but never produce a notice.
         if (!enabled || alert.kind != SessionActivityTracker.Kind.ATTENTION) return@synchronized
-        completions.add(alert.sessionId, title, null)
-        completionsChanged()
-        if (!manager.areNotificationsEnabled()) return@synchronized
+        // One unread handle message per session: repeated bells while away collapse into it.
+        if (completions.add(alert.sessionId, title, null)) completionsChanged()
+        // While the app is in the foreground the toolbar handle is the only surface.
+        if (appForeground() || !manager.areNotificationsEnabled()) return@synchronized
+        // An undismissed notice for this session already covers the new request; never re-alert.
+        if (manager.activeNotifications.any { it.id == NOTIFICATION_ID && it.tag == alert.sessionId }) return@synchronized
         // The installed application ID may have a suffix; the Activity's code namespace does not.
         val intent = Intent().setClassName(context.packageName, "dev.terminal.app.MainActivity")
             .setData(Uri.Builder().scheme("terminal").authority("session").appendPath(alert.sessionId).build())
@@ -90,5 +102,13 @@ internal class SessionTaskNotifications(private val context: Context, private va
         const val CHANNEL_ID = "session-tasks"
         const val NOTIFICATION_ID = 1002
         const val EXTRA_SESSION_ID = SessionNotificationSettings.EXTRA_SESSION_ID
+
+        /** The runtime lives in :vmhost; an app activity on top makes another app process foreground. */
+        private fun uiProcessForeground(context: Context): Boolean = runCatching {
+            context.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty().any {
+                it.pid != android.os.Process.myPid() &&
+                    it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            }
+        }.getOrDefault(false)
     }
 }

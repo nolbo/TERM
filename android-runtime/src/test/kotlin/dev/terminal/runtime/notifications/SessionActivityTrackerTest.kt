@@ -130,9 +130,9 @@ class SessionActivityTrackerTest {
         assertEquals("native-b", tracker.send(osc("133;D;0"), "native-b").single().sessionId)
         assertFalse(tracker.workActive())
         now += 1000
+        tracker.setFocusedSessions(emptySet())
         assertEquals("Suppressed completion must not consume the session limit",
             SessionActivityTracker.Kind.ATTENTION, tracker.send("\u0007").single().kind)
-        tracker.setFocusedSessions(emptySet())
         now += 10000
         assertTrue("Returning to a background prompt must not replay completion", tracker.send(osc("133;A")).isEmpty())
     }
@@ -165,12 +165,33 @@ class SessionActivityTrackerTest {
         assertFalse(tracker.workActive())
     }
 
-    @Test fun explicitAttentionStillNotifiesForFocusedSessions() {
+    @Test fun focusedSessionAttentionIsSuppressedWithoutConsumingLimits() {
         val tracker = tracker()
         tracker.setFocusedSessions(setOf("native-a"))
+        assertTrue(tracker.send("\u0007").isEmpty())
+        assertTrue(tracker.send(osc("777;notify;title;body")).isEmpty())
+        assertTrue(tracker.send(osc("9;attention")).isEmpty())
+        assertEquals("native-b", tracker.send("\u0007", "native-b").single().sessionId)
+        now += 1000
+        tracker.setFocusedSessions(emptySet())
         assertEquals(SessionActivityTracker.Kind.ATTENTION, tracker.send("\u0007").single().kind)
-        now += 10000
-        assertEquals(SessionActivityTracker.Kind.ATTENTION, tracker.send(osc("777;notify;title;body")).single().kind)
+    }
+
+    @Test fun bellEchoedForInputIsLineEditorFeedbackButExplicitRequestsAreNot() {
+        val tracker = tracker()
+        tracker.running(setOf("native-a"))
+        now = 100_000
+        tracker.input("native-a", "\u007f".toByteArray())
+        now += 50
+        assertTrue("Backspace on an empty prompt must not notify", tracker.send("\u0007").isEmpty())
+        now += SessionActivityTracker.INPUT_BELL_MS - 100
+        assertTrue("Delayed remote echo is still input feedback", tracker.send("\u0007").isEmpty())
+        tracker.input("native-a", "\t".toByteArray())
+        assertEquals(1, tracker.send(osc("777;notify;title;body")).size)
+        now += 10_000
+        tracker.input("native-a", "x".toByteArray())
+        now += SessionActivityTracker.INPUT_BELL_MS
+        assertEquals("A bell after the input window is a real request", 1, tracker.send("\u0007").size)
     }
 
     @Test fun fragmentedFramesAndUtf8DoNotInventBellOrControlRequests() {

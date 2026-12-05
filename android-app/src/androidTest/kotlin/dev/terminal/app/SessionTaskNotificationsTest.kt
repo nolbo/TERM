@@ -182,10 +182,11 @@ class SessionTaskNotificationsTest {
             assertEquals(normalHandleHeight, handleHeight())
             assertNull("Completion must not post an Android notification", alert(background))
             assertNull("Focused completion must not post an Android notification", alert(focused))
-            connected.writeSessionInput(background, "printf '\\007'\n".toByteArray())
+            // Delay past the input-echo window so the bell models a background program.
+            connected.writeSessionInput(background, "sleep 3; printf '\\007'\n".toByteArray())
             await("bell appears in the hidden toolbar handle") { visibleText(backgroundText) }
-            await("bell also posts an Android notification") { alert(background) != null }
             SystemClock.sleep(500)
+            assertNull("A foreground app shows the handle only", alert(background))
             assertTrue("Handle expands for the message", handleHeight() > normalHandleHeight)
             scenario.onActivity { assertEquals(ToolbarSheetMode.Hidden, toolbarMode(it).value) }
             assertFalse(visibleText(focusedText))
@@ -196,10 +197,9 @@ class SessionTaskNotificationsTest {
             connected.setSessionTaskNotifications(false)
             connected.setSessionTaskNotifications(true)
             connected.writeSessionInput(focused, "printf '\\033]777;notify;private-title;private-output\\007'\n".toByteArray())
-            await("focused attention appears in both surfaces") { visibleText(focusedText) && alert(focused) != null }
-            connected.setSessionTaskNotifications(false)
-            await("disabling clears focused attention") { !visibleText(focusedText) && alert(focused) == null }
-            connected.setSessionTaskNotifications(true)
+            SystemClock.sleep(1500)
+            assertFalse("The viewed session needs no handle message", visibleText(focusedText))
+            assertNull("The viewed session needs no Android notification", alert(focused))
             markers.first().delete()
             connected.writeSessionInput(focused, "sleep 1; printf '\\033]9;attention\\007'; printf done > '${markers.first().absolutePath}'\n".toByteArray())
             scenario.onActivity { it.startActivity(Intent(context, SettingsActivity::class.java)) }
@@ -210,7 +210,9 @@ class SessionTaskNotificationsTest {
                 }
                 settings != null
             }
-            await("attention arrives behind settings") { markers.first().exists() && alert(focused) != null }
+            await("attention arrives behind settings") { markers.first().exists() }
+            SystemClock.sleep(500)
+            assertNull("Settings in the foreground suppress Android notifications", alert(focused))
             instrumentation.runOnMainSync { settings?.finish() }
             settings = null
             await("terminal has window focus on return") { terminalWindowFocused() }

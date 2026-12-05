@@ -6,10 +6,13 @@ internal class SessionTaskCompletionQueue {
     private val pending = ArrayDeque<Completion>()
     private var nextId = 0L
 
-    @Synchronized fun add(sessionId: String, title: String, exitCode: Int?) {
+    /** Keeps at most one unread message per session; returns false when one is already pending. */
+    @Synchronized fun add(sessionId: String, title: String, exitCode: Int?): Boolean {
+        if (pending.any { it.sessionId == sessionId }) return false
         val name = title.filter { !it.isISOControl() && it !in '\u202a'..'\u202e' && it !in '\u2066'..'\u2069' }.take(80)
         pending.addLast(Completion(++nextId, sessionId, name, exitCode))
         while (pending.size > 16) pending.removeFirst()
+        return true
     }
 
     @Synchronized fun snapshot(): List<Completion> = pending.toList()

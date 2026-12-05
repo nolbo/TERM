@@ -14,6 +14,7 @@ internal class SessionActivityTracker(
         var observedAt = 0L
         var atPrompt = false
         var lastAlert: Long? = null
+        var lastInput: Long? = null
         var inputEscape = ""
         var paste = false
     }
@@ -37,7 +38,11 @@ internal class SessionActivityTracker(
     @Synchronized fun nextExpiryMs(): Long? = sessions.values.filter { it.work == Work.UNKNOWN }
         .map { UNKNOWN_WORK_LEASE_MS - (clock() - it.observedAt) }.filter { it > 0 }.minOrNull()
 
-    companion object { const val UNKNOWN_WORK_LEASE_MS = 10 * 60 * 1000L }
+    companion object {
+        const val UNKNOWN_WORK_LEASE_MS = 10 * 60 * 1000L
+        /** Covers echo latency of a remote line editor over SSH. */
+        const val INPUT_BELL_MS = 2_000L
+    }
 
     @Synchronized fun setEnabled(value: Boolean) {
         if (value == enabled) return
@@ -49,6 +54,7 @@ internal class SessionActivityTracker(
     @Synchronized fun input(id: String, bytes: ByteArray) {
         val session = sessions.getOrPut(id, ::Session)
         session.observedAt = clock()
+        session.lastInput = session.observedAt
         // Pasted newlines inside bracketed paste are editing, not command submission.
         for (byte in bytes) {
             val char = (byte.toInt() and 255).toChar()
@@ -78,9 +84,12 @@ internal class SessionActivityTracker(
         session.observedAt = now
         if (events.isEmpty()) return Activity(emptyList(), previous == null || wasActive != (session.work != Work.IDLE))
         val alerts = mutableListOf<Alert>()
-        fun alert(kind: Kind, code: Int? = null) {
+        fun alert(kind: Kind, code: Int? = null, bell: Boolean = false) {
             val now = clock()
-            if (!enabled || kind == Kind.COMPLETED && id in focusedSessions) return
+            // The user is already looking at a focused session. A plain BEL right after
+            // input is line-editor feedback (e.g. Backspace on an empty prompt), not a request.
+            if (!enabled || id in focusedSessions) return
+            if (bell && session.lastInput?.let { now - it < INPUT_BELL_MS } == true) return
             if (kind == Kind.ATTENTION) {
                 if (session.lastAlert?.let { now - it < 10_000 } == true || lastAlert?.let { now - it < 1_000 } == true) return
                 session.lastAlert = now
@@ -101,7 +110,8 @@ internal class SessionActivityTracker(
                 }
                 value == "133;D" || value.startsWith("133;D;") -> complete(value.substringAfter("133;D;", "").substringBefore(';').toIntOrNull())
                 value == "133;A" || value.startsWith("133;A;") -> { complete(null); session.atPrompt = true }
-                value.isEmpty() || value.startsWith("9;") && !value.startsWith("9;4;") ||
+                value.isEmpty() -> alert(Kind.ATTENTION, bell = true)
+                value.startsWith("9;") && !value.startsWith("9;4;") ||
                     value.startsWith("777;notify;") -> alert(Kind.ATTENTION)
             }
         }

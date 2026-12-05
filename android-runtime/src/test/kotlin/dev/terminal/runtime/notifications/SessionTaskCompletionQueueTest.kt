@@ -20,6 +20,18 @@ class SessionTaskCompletionQueueTest {
         assertTrue(queue.snapshot().single().id > first.last().id)
     }
 
+    @Test fun repeatedRequestsFromOneSessionCollapseUntilTheMessageIsShown() {
+        val queue = SessionTaskCompletionQueue()
+        assertTrue(queue.add("native-a", "SSH", null))
+        assertFalse(queue.add("native-a", "SSH", null))
+        assertTrue(queue.add("native-b", "Build", null))
+        assertFalse(queue.add("native-a", "SSH", null))
+        assertEquals(listOf("native-a", "native-b"), queue.snapshot().map { it.sessionId })
+        assertTrue(queue.acknowledge(queue.snapshot().first().id))
+        assertTrue(queue.add("native-a", "SSH", null))
+        assertEquals(listOf("native-b", "native-a"), queue.snapshot().map { it.sessionId })
+    }
+
     @Test fun queueIsBoundedAndSessionTitlesCannotInjectControlCharacters() {
         val queue = SessionTaskCompletionQueue()
         repeat(20) { queue.add("native-$it", "\u001b\n\u202e\u2066" + "x".repeat(100), it) }

@@ -416,9 +416,13 @@ initial PS0 / PROMPT_COMMAND hooks supply work boundaries without rewriting user
 files. Native submission ignores bracketed-paste newlines until Enter is sent.
 Command completion updates work state but produces neither a toolbar message nor
 an Android notification, regardless of duration or terminal focus.
-Bell and explicit attention events feed both surfaces, including the focused session,
-with the same monotonic per-session (10 seconds) and global (1 second) rate limits.
-Accepted requests enter a runtime-owned FIFO (at most 16 unread items), independently
+Bell and explicit attention events from sessions other than the focused one feed the
+toolbar handle with the same monotonic per-session (10 seconds) and global (1 second)
+rate limits. The focused session (resumed terminal with window focus) produces neither
+surface, and a plain BEL within 2 seconds of input to that session is treated as
+line-editor feedback (for example Backspace on an empty prompt), not a request.
+Accepted requests enter a runtime-owned FIFO (at most 16 unread items, one per session;
+further requests from a session with an unread item collapse into it), independently
 of Android notification permission. The UI receives snapshots through its Binder
 listener and acknowledges each item only after displaying it in the toolbar handle.
 The existing completion-named Binder methods and payload are retained for compatibility;
@@ -426,8 +430,11 @@ they now carry attention messages with no exit code.
 Re-registration replays unread items; UI pause or recreation never consumes them.
 Disabling clears this queue; runtime process death does not persist it.
 Attention requests also post on a separate Android notification channel with an
-immutable, session-specific activity PendingIntent for click-through; missing sessions
-are never recreated. Disabling the preference cancels task notifications and unread
+immutable, session-specific activity PendingIntent for click-through, but only while no
+app process other than the runtime's `:vmhost` is at foreground importance (the toolbar
+handle is the only surface while the app is in front). A session with an undismissed
+notification is not re-alerted, and focusing a session cancels its notification. Missing
+sessions are never recreated. Disabling the preference cancels task notifications and unread
 attention messages. Permission denial cannot stop PTYs or toolbar messages.
 User output cannot choose Android actions or notification body text.
 
