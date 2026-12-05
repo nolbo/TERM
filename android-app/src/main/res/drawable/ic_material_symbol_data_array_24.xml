@@ -1,0 +1,8 @@
+<!-- Material Symbols Rounded; Apache-2.0. Source: https://raw.githubusercontent.com/google/material-design-icons/master/symbols/web/data_array/materialsymbolsrounded/data_array_24px.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="960" android:viewportHeight="960">
+  <group android:translateX="-0" android:translateY="960">
+    <path android:fillColor="@android:color/white" android:fillType="nonZero" android:pathData="M640-160q-17 0-28.5-11.5T600-200q0-17 11.5-28.5T640-240h80v-480h-80q-17 0-28.5-11.5T600-760q0-17 11.5-28.5T640-800h80q33 0 56.5 23.5T800-720v480q0 33-23.5 56.5T720-160h-80Zm-400 0q-33 0-56.5-23.5T160-240v-480q0-33 23.5-56.5T240-800h80q17 0 28.5 11.5T360-760q0 17-11.5 28.5T320-720h-80v480h80q17 0 28.5 11.5T360-200q0 17-11.5 28.5T320-160h-80Z"/>
+  </group>
+</vector>

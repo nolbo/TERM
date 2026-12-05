@@ -3,6 +3,8 @@ package dev.terminal.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -70,5 +72,29 @@ internal fun iconChoiceLabel(id: String): String = stringResource(when (id) {
     "star" -> R.string.icon_choice_star
     "bolt" -> R.string.icon_choice_lightning
     "lightbulb" -> R.string.icon_choice_lightbulb
-    else -> if (id.endsWith(":mask")) R.string.profile_icon_tintable else R.string.profile_icon_original
+    else -> BuiltInIconCatalog.symbols[id]?.second
+        ?: if (id.endsWith(":mask")) R.string.profile_icon_tintable else R.string.profile_icon_original
 })
+
+internal const val ICON_CHOICE_COLUMNS = 4
+
+/** Category-grouped built-in choices for an icon dialog's LazyColumn: a title per category, then rows. */
+internal fun LazyListScope.builtInIconChoiceItems(tile: @Composable (icon: String, modifier: Modifier) -> Unit) {
+    BuiltInIconCatalog.categories.forEach { category ->
+        item(key = "icon-category:${category.title}") {
+            Text(stringResource(category.title), style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+        }
+        items(category.ids.chunked(ICON_CHOICE_COLUMNS), key = { "icon-row:${it.first()}" }) { row ->
+            IconChoiceRow(row) { icon, modifier -> tile(icon, modifier) }
+        }
+    }
+}
+
+@Composable
+internal fun IconChoiceRow(icons: List<String>, tile: @Composable (icon: String, modifier: Modifier) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        icons.forEach { icon -> tile(icon, Modifier.weight(1f)) }
+        repeat(ICON_CHOICE_COLUMNS - icons.size) { Spacer(Modifier.weight(1f)) }
+    }
+}

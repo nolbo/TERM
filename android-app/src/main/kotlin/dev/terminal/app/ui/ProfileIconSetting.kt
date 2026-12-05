@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,7 +21,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ProfileIconStore
 import dev.terminal.app.R
-import dev.terminal.runtime.session.SessionProfileIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,31 +47,34 @@ internal fun ProfileIconSetting(value: String, runtime: String, onChange: (Strin
     if (visible) AlertDialog(onDismissRequest = { if (!busy) visible = false },
         title = { Text(stringResource(R.string.profile_icon)) },
         text = {
-            val options = SessionProfileIcon.builtIns + imported
             LazyColumn(Modifier.fillMaxWidth()) {
                 item { Text(stringResource(R.string.profile_icon_help), style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 12.dp)) }
-                items((options.size + 2) / 3) { row ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        options.drop(row * 3).take(3).forEach { icon ->
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconChoiceTile(icon, selected = draft == icon, modifier = Modifier.fillMaxWidth(),
-                                    enabled = !busy, runtime = runtime, onSelect = { draft = icon })
-                                if (SessionProfileIcon.isImage(icon)) {
-                                    val deleteLabel = stringResource(R.string.profile_icon_delete)
-                                    // Avoid Material 3's child-semantics node when lazy rows detach.
-                                    Box(Modifier.size(48.dp).clip(CircleShape)
-                                        .clickable(enabled = !busy, role = Role.Button) { pendingRemoval = icon }
-                                        .semantics { contentDescription = deleteLabel },
-                                        contentAlignment = Alignment.Center) {
-                                        Icon(painterResource(R.drawable.ic_material_symbol_delete_24),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error)
-                                    }
-                                }
+                    modifier = Modifier.padding(bottom = 4.dp)) }
+                builtInIconChoiceItems { icon, modifier ->
+                    IconChoiceTile(icon, selected = draft == icon, modifier = modifier,
+                        enabled = !busy, runtime = runtime, onSelect = { draft = icon })
+                }
+                // Previously imported images keep their select/delete controls after the built-in categories.
+                if (imported.isNotEmpty()) item(key = "imported-title") {
+                    Text(stringResource(R.string.icon_category_imported), style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                }
+                items(imported.chunked(ICON_CHOICE_COLUMNS), key = { "imported-row:${it.first()}" }) { row ->
+                    IconChoiceRow(row) { icon, modifier ->
+                        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconChoiceTile(icon, selected = draft == icon, modifier = Modifier.fillMaxWidth(),
+                                enabled = !busy, runtime = runtime, onSelect = { draft = icon })
+                            val deleteLabel = stringResource(R.string.profile_icon_delete)
+                            // Avoid Material 3's child-semantics node when lazy rows detach.
+                            Box(Modifier.size(48.dp).clip(CircleShape)
+                                .clickable(enabled = !busy, role = Role.Button) { pendingRemoval = icon }
+                                .semantics { contentDescription = deleteLabel },
+                                contentAlignment = Alignment.Center) {
+                                Icon(painterResource(R.drawable.ic_material_symbol_delete_24),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error)
                             }
                         }
-                        repeat(3 - options.drop(row * 3).take(3).size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
                 item {

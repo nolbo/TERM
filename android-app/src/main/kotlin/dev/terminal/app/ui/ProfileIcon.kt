@@ -60,7 +60,7 @@ internal fun profileIconDrawable(id: String): Int = when (id) {
     "star" -> R.drawable.ic_material_symbol_star_24
     "bolt" -> R.drawable.ic_material_symbol_bolt_24
     "lightbulb" -> R.drawable.ic_material_symbol_lightbulb_24
-    else -> R.drawable.ic_material_symbol_terminal_24
+    else -> BuiltInIconCatalog.symbols[id]?.first ?: R.drawable.ic_material_symbol_terminal_24
 }
 
 /** All surfaces share sizing and tint policy; full-color imports never get a tint filter. */

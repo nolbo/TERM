@@ -40,15 +40,8 @@ internal fun WorkspaceIconSetting(icon: String, enabled: Boolean, onChange: (Str
             LazyColumn(Modifier.fillMaxWidth()) {
                 item { Text(stringResource(R.string.workspace_icon_help), style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(bottom = 12.dp)) }
-                items((WorkspaceIcons.builtIns.size + 2) / 3) { row ->
-                    val icons = WorkspaceIcons.builtIns.drop(row * 3).take(3)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        icons.forEach { icon ->
-                            IconChoiceTile(icon, selected = draft == icon, modifier = Modifier.weight(1f),
-                                enabled = enabled, onSelect = { draft = icon })
-                        }
-                        repeat(3 - icons.size) { Spacer(Modifier.weight(1f)) }
-                    }
+                builtInIconChoiceItems { icon, modifier ->
+                    IconChoiceTile(icon, selected = draft == icon, modifier = modifier, enabled = enabled, onSelect = { draft = icon })
                 }
             }
         },
