@@ -3,6 +3,11 @@
 package dev.terminal.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.R
 
@@ -130,8 +136,15 @@ internal fun SettingsTextEntryDialog(
 
 @Composable
 internal fun SettingsDescription(text: String) {
-    Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    // Edit modes swap the page description: fade between the texts and resize smoothly.
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
+    AnimatedContent(text, Modifier.fillMaxWidth(), transitionSpec = {
+        fadeIn(effects) togetherWith fadeOut(effects) using SizeTransform(clip = false) { _, _ -> spatial }
+    }, contentAlignment = Alignment.TopStart, label = "settingsDescription") { value ->
+        Text(value, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable

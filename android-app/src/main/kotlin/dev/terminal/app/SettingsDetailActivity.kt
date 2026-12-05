@@ -397,8 +397,10 @@ class SettingsDetailActivity : TerminalActivity() {
                 }
                 if (visibleFonts.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
                     SettingsSectionTitle(R.string.custom_font_list)
-                    if (editingFonts) Text(stringResource(R.string.custom_fonts_edit_summary), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    EditModeVisibility(editingFonts) {
+                        Text(stringResource(R.string.custom_fonts_edit_summary), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     SettingsReorderList(visibleFonts, editingFonts, listState, viewport,
                         onReorder = { ids -> reorderCustomFonts(selectedStyle, ids) }, onEdit = null,
                         itemId = { it.uri }, itemName = { it.name }, leadingIcon = null,

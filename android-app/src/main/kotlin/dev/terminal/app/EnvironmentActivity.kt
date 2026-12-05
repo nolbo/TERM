@@ -29,12 +29,18 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import dev.terminal.app.ui.DestructiveConfirmDialog
 import dev.terminal.app.ui.ProfileIcon
 import dev.terminal.app.ui.FloatingToolbarAction
 import dev.terminal.app.ui.FloatingToolbarSeparator
 import dev.terminal.app.ui.LocalPageSnackbar
+import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsOperationError
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.SettingsSectionTitle
@@ -261,6 +267,20 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         val measurement = remember { Semaphore(1) }
         val scrollState = rememberLazyListState()
         var editing by rememberSaveable { mutableStateOf(false) }
+        // Browsing keeps rows lazy so sizes are measured per visible row; reordering needs the whole
+        // group measured. The reorder list stays mounted while its handles slide back out, and shows
+        // the sizes the lazy rows already measured instead of measuring every row again.
+        var reorderMounted by rememberSaveable { mutableStateOf(editing) }
+        val sizeLabels = remember { mutableStateMapOf<String, String>() }
+        LaunchedEffect(editing) {
+            if (editing) reorderMounted = true
+            else if (reorderMounted) {
+                // Follow the system animation scale, as the reorder list's own motion does.
+                val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+                delay((EDIT_MODE_EXIT_MILLIS * scale).toLong())
+                reorderMounted = false
+            }
+        }
         var viewport by remember { mutableStateOf<Rect?>(null) }
         // AVF image work runs in WorkManager in this process; the runtime cannot report its transitions.
         val imageInstallKey = imageInstallations.map { it.workId to it.state }
@@ -399,8 +419,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 state = scrollState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
                 item(key = "description") {
-                    Text(stringResource(if (selectedKey == null && editing) R.string.environments_edit_summary else R.string.storage_summary), Modifier.padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsDescription(stringResource(if (selectedKey == null && editing) R.string.environments_edit_summary else R.string.storage_summary))
                 }
                 // Reading the list failed: say why and offer Retry. Any cached rows stay below.
                 loadProblem?.let { message -> item(key = "load-error") {
@@ -521,19 +540,33 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                         item(key = "group:$used") { SettingsSectionTitle(title, Modifier.padding(top = 20.dp)) }
                         if (group.isEmpty()) item(key = "empty:$used") { EnvironmentGroupCard(true, true) { EnvironmentEmpty() } }
                         // Reordering needs the whole group measured; ordinary browsing keeps each row lazy.
-                        if (editing && group.isNotEmpty()) item(key = "reorder:$used") {
+                        if ((editing || reorderMounted) && group.isNotEmpty()) item(key = "reorder:$used") {
                             val titles = group.associate { it.id to environmentRuntimeTitle(it.environment) }
-                            SettingsReorderList(group, editing = true, scrollState, { viewport },
+                            // Mount with the handles hidden for one frame so they slide in like other lists.
+                            var entered by remember { mutableStateOf(false) }
+                            val sizeSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
+                            LaunchedEffect(Unit) { entered = true }
+                            SettingsReorderList(group, editing = editing && entered, scrollState, { viewport },
                                 onReorder = { ids ->
                                     val current = entries.orEmpty()
                                     listOrder.reorder(current.map { it.id }, ids)
                                     entries = listOrder.apply(current) { it.id }
                                 },
                                 onEdit = null, itemId = { it.id }, itemName = { it.name ?: titles.getValue(it.id) },
-                                leadingIcon = null, supportingContent = { Text(titles.getValue(it.id)) })
+                                leadingIcon = null, supportingContent = { Text(titles.getValue(it.id)) },
+                                trailingContent = { row ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        // The size folds away while reordering so long names keep their width.
+                                        AnimatedVisibility(!(editing && entered), enter = expandHorizontally(sizeSpatial, Alignment.Start),
+                                            exit = shrinkHorizontally(sizeSpatial, Alignment.Start)) {
+                                            sizeLabels[row.id]?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+                                        }
+                                        EnvironmentChevron()
+                                    }
+                                })
                         } else itemsIndexed(group, key = { _, row -> row.key }) { index, row ->
                             EnvironmentGroupCard(index == 0, index == group.lastIndex) {
-                                EnvironmentRow(row, runtime, measurement, fresh) {
+                                EnvironmentRow(row, runtime, measurement, fresh, sizeLabels[row.id], onSize = { sizeLabels[row.id] = it }) {
                                     startActivity(EnvironmentDetailActivity.intent(this@EnvironmentScreenActivity, row.id))
                                 }
                             }
@@ -660,8 +693,12 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         return if (usage.incomplete) stringResource(R.string.storage_size_partial, formatted) else formatted
     }
     @Composable private fun EnvironmentRow(row: EnvironmentItem, service: IRuntimeService?, measurement: Semaphore, ready: Boolean,
-        click: () -> Unit) {
-        val size = environmentSize(row, service, measurement, ready)
+        knownSize: String?, onSize: (String) -> Unit, click: () -> Unit) {
+        // A row recreated after edit mode keeps the size it already showed instead of "calculating".
+        val calculating = stringResource(R.string.storage_size_calculating)
+        val measured = environmentSize(row, service, measurement, ready)
+        val size = if (measured == calculating) knownSize ?: measured else measured
+        SideEffect { if (measured != calculating) onSize(measured) }
         val runtimeTitle = environmentRuntimeTitle(row.environment)
         val colors = terminalSettingsListItemColors()
         ListItem(onClick = click, supportingContent = { Text(runtimeTitle) },
@@ -669,6 +706,8 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 Text(size, style = MaterialTheme.typography.labelLarge)
                 EnvironmentChevron()
             } }, verticalAlignment = Alignment.CenterVertically,
+            // Same padding as SettingsReorderList rows, so switching edit mode does not shift multi-line rows.
+            contentPadding = PaddingValues(horizontal = 16.dp),
             shapes = terminalListItemShapes(), modifier = Modifier.fillMaxWidth(), colors = colors) { Text(row.name ?: runtimeTitle) }
     }
     @Composable private fun EnvironmentInfoRow(label: Int, value: String) {

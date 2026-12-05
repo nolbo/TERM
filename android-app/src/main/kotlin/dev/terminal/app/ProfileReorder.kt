@@ -4,6 +4,9 @@ package dev.terminal.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.terminal.app.ui.ProfileIcon
@@ -72,6 +76,21 @@ internal fun SettingsEditBackHandler(editing: Boolean, onExit: () -> Unit) = Bac
 
 internal fun settingsEditIcon(editing: Boolean) =
     if (editing) R.drawable.ic_material_symbol_check_circle_24 else R.drawable.ic_toolbar_edit
+
+/** Content that appears or disappears with edit mode: it expands and fades instead of popping. */
+@Composable
+internal fun EditModeVisibility(visible: Boolean, content: @Composable () -> Unit) {
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    AnimatedVisibility(visible, enter = expandVertically(spatial) + fadeIn(effects),
+        exit = shrinkVertically(spatial) + fadeOut(effects)) { content() }
+}
+
+/**
+ * About how long the reorder list's spring-driven handle and padding changes take to settle.
+ * A screen that swaps the reorder list for plain rows when edit mode ends waits this long.
+ */
+internal const val EDIT_MODE_EXIT_MILLIS = 450L
 
 /** Stable composition and measured slots support multiline settings rows without losing a drag. */
 @Composable

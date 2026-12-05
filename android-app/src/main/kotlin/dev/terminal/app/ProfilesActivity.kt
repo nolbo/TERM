@@ -69,7 +69,7 @@ class ProfilesActivity : TerminalActivity() {
                     if (profiles.isEmpty()) Text(stringResource(R.string.profiles_empty))
                     if (profiles.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
                         SettingsSectionTitle(R.string.profile_list)
-                        if (!editing && (profiles.size > LIST_FILTER_THRESHOLD || query.isNotEmpty())) {
+                        EditModeVisibility(!editing && (profiles.size > LIST_FILTER_THRESHOLD || query.isNotEmpty())) {
                             ListFilterField(query, { query = it }, stringResource(R.string.profile_filter),
                                 Modifier.padding(bottom = 12.dp))
                         }
