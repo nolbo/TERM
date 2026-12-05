@@ -464,7 +464,7 @@ All icon surfaces share the same tint/fallback renderer; cached decoding is off 
 thread. Missing imported files fall back to the snapshot runtime's default icon.
 `Environment` is the persistent execution identity: where execution happens. It owns a stable UUID `EnvironmentId`, name, Native/Rootless/AVF runtime, exact distribution/guest, storage handle, runtime-specific metadata, creation time and a host-owned internal-storage export choice. Rootless distribution is an identity field; Debian, Ubuntu and Arch cannot become one environment. AVF metadata owns its persistent VM instance identity. Environment names do not identify paths, profiles or sessions.
 
-`SessionProfile` describes how to enter an environment (shell/arguments, cwd, environment variables, startup command, icon and palette). Its `environmentId` is authoritative. The old runtime selector and `storageId` remain transitional API fields and are normalized from the environment on read/save. Several profiles and sessions can share one environment's rootfs, packages, home, configuration and runtime owner. New profiles create independent environments by default; the profile duplication screen defaults to the source environment. Users can select a new independent environment or share an existing compatible one without copying data. Kitty child sessions inherit the source environment.
+`SessionProfile` describes how to enter an environment (shell/arguments, cwd, environment variables, startup command, optional SSH connection, icon and palette). Its `environmentId` is authoritative. The old runtime selector and `storageId` remain transitional API fields and are normalized from the environment on read/save. Several profiles and sessions can share one environment's rootfs, packages, home, configuration and runtime owner. New profiles create independent environments by default; the profile duplication screen defaults to the source environment. Users can select a new independent environment or share an existing compatible one without copying data. Kitty child sessions inherit the source environment.
 
 `SessionLaunchSpec` v2 defensively copies profile settings and includes the immutable Environment value. The service validates environment identity and its persistence handle without resolving through the current editable profile. Environment/Profile edits affect future launches; rename does not alter running launch snapshots. v1 snapshots remain readable, including old `legacy` storage references and pre-upgrade AVF cwd. Terminal checkpoints and renderer ownership are unchanged. UI process recreation reconnects to the service; Native/Rootless owner death still means session loss, while reachable AVF session owners can reconnect using persisted snapshots.
 
@@ -528,6 +528,14 @@ requests adapt to a built-in profile and resolve a spec too. Arguments use the
 existing argv envelope understood by Native, PRoot and the AVF guest daemon.
 Startup commands run once via the configured POSIX-compatible shell, then exec the
 configured shell and literal arguments; attachment never reruns startup commands.
+A profile may add an optional `SshConnection` (host, port, user, identity path, extra
+ssh arguments, pre-connect command and remote command). It is not an execution
+environment: the session still starts in the profile's environment, runs the startup
+and pre-connect commands in its shell (a failing pre-connect command exits before
+connecting), then execs that environment's `ssh` client. A remote command runs with
+`ssh -t` and continues in the remote login shell. The launch snapshot stores only
+these settings; no password, passphrase or key material is stored or forwarded by the
+app, and the ssh client keeps its own host-key verification.
 
 The service stores each created session's profile ID and launch snapshot separately
 from the profile store and publishes them with authoritative session snapshots.

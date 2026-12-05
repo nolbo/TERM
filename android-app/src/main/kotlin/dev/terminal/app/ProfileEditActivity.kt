@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.FloatingToolbarAction
 import dev.terminal.app.ui.SettingsPageScaffold
@@ -33,6 +34,7 @@ import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.runtimeTitleResource
 import dev.terminal.runtime.session.SessionProfile
 import dev.terminal.runtime.session.SessionRuntime
+import dev.terminal.runtime.session.SshConnection
 import org.json.JSONArray
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,6 +97,14 @@ class ProfileEditActivity : TerminalActivity() {
             var cwd by rememberSaveable { mutableStateOf(initial.workingDirectory) }
             var startup by rememberSaveable { mutableStateOf(initial.startupCommand) }
             var environment by rememberSaveable { mutableStateOf(initial.environment.entries.joinToString("\n") { "${it.key}=${it.value}" }) }
+            var sshEnabled by rememberSaveable { mutableStateOf(initial.ssh != null) }
+            var sshHost by rememberSaveable { mutableStateOf(initial.ssh?.host.orEmpty()) }
+            var sshPort by rememberSaveable { mutableStateOf(initial.ssh?.port?.toString().orEmpty()) }
+            var sshUser by rememberSaveable { mutableStateOf(initial.ssh?.user.orEmpty()) }
+            var sshIdentity by rememberSaveable { mutableStateOf(initial.ssh?.identityFile.orEmpty()) }
+            var sshOptions by rememberSaveable { mutableStateOf(initial.ssh?.options.orEmpty()) }
+            var sshLocalCommand by rememberSaveable { mutableStateOf(initial.ssh?.localCommand.orEmpty()) }
+            var sshRemoteCommand by rememberSaveable { mutableStateOf(initial.ssh?.remoteCommand.orEmpty()) }
             var error by remember { mutableStateOf<String?>(null) }
             var storageId by rememberSaveable { mutableStateOf(initial.storageId) }
             var storageChoice by rememberSaveable { mutableStateOf(when {
@@ -162,7 +172,10 @@ class ProfileEditActivity : TerminalActivity() {
                         runStorageOperation {
                             val profile = SessionProfile(id, name.trim(), SessionRuntime.valueOf(runtime), shell,
                                 parseProfileArguments(arguments), cwd, parseProfileEnvironment(environment), startup, storageId, icon, palette?.split(','),
-                                if (fresh) null else selectedEnvironmentId.takeIf(String::isNotEmpty)?.let(::EnvironmentId))
+                                if (fresh) null else selectedEnvironmentId.takeIf(String::isNotEmpty)?.let(::EnvironmentId),
+                                if (!sshEnabled) null else SshConnection(sshHost.trim(), sshPort.trim().takeIf(String::isNotEmpty)?.let {
+                                    requireNotNull(it.toIntOrNull()) { "SSH port must be between 1 and 65535" }
+                                }, sshUser.trim(), sshIdentity.trim(), sshOptions.trim(), sshLocalCommand, sshRemoteCommand))
                             withContext(Dispatchers.IO) {
                                 if (fresh) store.save(profile, Environment.create(profile.runtime,
                                     freshStorageName.ifBlank { EnvironmentRegistry.defaultEnvironmentName(name) }, freshStorageId, EnvironmentId(freshEnvironmentId),
@@ -295,6 +308,27 @@ class ProfileEditActivity : TerminalActivity() {
                             onChange = { freshInternalStorageAccess = it; dirty = true },
                             onOpenSettings = { openInternalStorageSettings(this@ProfileEditActivity) })
                     }
+                    ProfileSection(R.string.profile_ssh) {
+                        ProfileSwitch(R.string.profile_ssh_enabled, R.string.profile_ssh_enabled_support, sshEnabled) {
+                            sshEnabled = it; dirty = true
+                        }
+                        if (sshEnabled) {
+                            ProfileField(R.string.profile_ssh_host, sshHost, hint = R.string.profile_ssh_host_hint,
+                                valid = { it.isBlank() || sshHostValid(it) }) { sshHost = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_port, sshPort, hint = R.string.profile_ssh_port_hint,
+                                valid = ::sshPortValid) { sshPort = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_user, sshUser, hint = R.string.profile_ssh_user_hint,
+                                valid = { runCatching { SshConnection("localhost", user = it.trim()) }.isSuccess }) { sshUser = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_identity, sshIdentity, hint = R.string.profile_ssh_identity_hint,
+                                valid = { runCatching { SshConnection("localhost", identityFile = it.trim()) }.isSuccess }) { sshIdentity = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_options, sshOptions, hint = R.string.profile_ssh_options_hint,
+                                valid = { runCatching { SshConnection("localhost", options = it) }.isSuccess }) { sshOptions = it.trim(); dirty = true }
+                            ProfileField(R.string.profile_ssh_local_command, sshLocalCommand, false,
+                                R.string.profile_ssh_local_command_hint) { sshLocalCommand = it; dirty = true }
+                            ProfileField(R.string.profile_ssh_remote_command, sshRemoteCommand, false,
+                                R.string.profile_ssh_remote_command_hint) { sshRemoteCommand = it; dirty = true }
+                        }
+                    }
                     ProfileSection(R.string.profile_launch) {
                         ProfileField(R.string.profile_shell, shell) { shell = it; dirty = true }
                         ProfileField(R.string.profile_arguments, arguments, false, R.string.profile_arguments_hint) { arguments = it; dirty = true }
@@ -373,9 +407,22 @@ class ProfileEditActivity : TerminalActivity() {
 }
 
 @Composable private fun ProfileField(label: Int, value: String, singleLine: Boolean = true,
-    hint: Int? = null, confirmLabel: Int = R.string.save, change: (String) -> Unit) {
-    dev.terminal.app.ui.SettingsTextRow(label, value, singleLine, hint, confirmLabel = confirmLabel, onChange = change)
+    hint: Int? = null, confirmLabel: Int = R.string.save, valid: (String) -> Boolean = { true }, change: (String) -> Unit) {
+    dev.terminal.app.ui.SettingsTextRow(label, value, singleLine, hint, valid = valid, confirmLabel = confirmLabel, onChange = change)
 }
+
+@Composable private fun ProfileSwitch(title: Int, supporting: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+    ListItem(onClick = { onChange(!checked) }, supportingContent = { Text(stringResource(supporting)) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+        colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth().semantics {
+            role = Role.Switch
+            toggleableState = androidx.compose.ui.state.ToggleableState(checked)
+        }) { Text(stringResource(title)) }
+}
+
+internal fun sshHostValid(value: String): Boolean = runCatching { SshConnection(value.trim()) }.isSuccess
+internal fun sshPortValid(value: String): Boolean = value.isBlank() || value.trim().toIntOrNull() in 1..65535
 
 internal fun parseProfileArguments(value: String): List<String> {
     val array = JSONArray(value)

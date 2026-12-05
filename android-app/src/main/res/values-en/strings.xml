@@ -139,6 +139,23 @@
     <string name="profile_environment">Environment variables</string>
     <string name="profile_environment_hint">One KEY=value per line. Run the startup command once in the configured shell, then open the interactive shell.</string>
     <string name="profile_save">Save</string>
+    <string name="profile_ssh">SSH</string>
+    <string name="profile_ssh_enabled">Connect to an SSH server</string>
+    <string name="profile_ssh_enabled_support">New sessions connect using the ssh client of the selected environment and end when SSH exits.</string>
+    <string name="profile_ssh_host">Host or IP</string>
+    <string name="profile_ssh_host_hint">For example: example.com, 192.168.0.10, ::1</string>
+    <string name="profile_ssh_port">Port</string>
+    <string name="profile_ssh_port_hint">1–65535. Leave empty to use the ssh default (22 or ssh config).</string>
+    <string name="profile_ssh_user">User name</string>
+    <string name="profile_ssh_user_hint">Leave empty to use the ssh default.</string>
+    <string name="profile_ssh_identity">Private key file</string>
+    <string name="profile_ssh_identity_hint">Path of a private key inside the environment; ~/ means the session home. For example: ~/.ssh/id_ed25519. Key contents and passphrases are not stored.</string>
+    <string name="profile_ssh_options">Additional SSH options</string>
+    <string name="profile_ssh_options_hint">Arguments passed to ssh as-is, using shell syntax. For example: -o ServerAliveInterval=30 -J jump@bastion</string>
+    <string name="profile_ssh_local_command">Command before connecting</string>
+    <string name="profile_ssh_local_command_hint">Runs in the environment shell before connecting; SSH does not start if it fails. For example: eval \"$(ssh-agent -s)\"; ssh-add ~/.ssh/id_ed25519</string>
+    <string name="profile_ssh_remote_command">Command on the server</string>
+    <string name="profile_ssh_remote_command_hint">Runs on the server after connecting, then continues in the server login shell. For example: cd /srv/app; tmux new -A -s main</string>
     <string name="profile_discard">Discard unsaved changes?</string>
     <string name="session_task_notifications">Session task notifications</string>
     <string name="session_task_notifications_support">Show program bells and attention requests in the toolbar handle and as Android notifications.</string>

@@ -20,6 +20,8 @@ data class SessionProfile(
     val palette: List<String>? = null,
     /** Authoritative environment reference. runtime/storageId remain for v1 API compatibility. */
     val environmentId: EnvironmentId? = null,
+    /** Null opens the configured shell; otherwise the session connects to this SSH server from its environment. */
+    val ssh: SshConnection? = null,
 ) {
     val builtIn: Boolean get() = SessionRuntime.entries.any { id == builtInId(it) }
     fun resolve(): SessionLaunchSpec = SessionLaunchSpec(this)
@@ -45,6 +47,7 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
     val storageId = executionEnvironment?.storage?.id ?: profile.storageId
     val icon = profile.icon
     val palette: List<String>? = profile.palette?.let { Collections.unmodifiableList(ArrayList(it)) }
+    val ssh: SshConnection? = profile.ssh
     init {
         require(executionEnvironment == null || profile.environmentId == null || profile.environmentId == executionEnvironment.id) { "Environment reference mismatch" }
         require(palette == null || (palette.size == 19 && palette.all { it.matches(Regex("#[0-9a-fA-F]{6}")) })) { "Invalid profile palette" }
@@ -65,9 +68,15 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
         SessionCommand.encode(arguments())
         require(toJson().toString().toByteArray().size <= if (environmentId == null) LEGACY_MAX_BYTES else ENVIRONMENT_MAX_BYTES) { "Launch specification exceeds size limit" }
     }
-    /** Startup runs once, before exec of the configured interactive shell. Arguments stay literal. */
-    fun arguments(): List<String> = if (startupCommand.isBlank()) listOf(shell) + shellArguments else
-        listOf(shell, "-c", startupCommand + "\nexec \"\$@\"", shell, shell) + shellArguments
+    /**
+     * Startup runs once, before exec of the configured interactive shell. Arguments stay literal.
+     * An SSH profile instead runs startup and its pre-connect command in the shell, then execs ssh.
+     */
+    fun arguments(): List<String> = when {
+        ssh != null -> listOf(shell, "-c", (if (startupCommand.isBlank()) "" else startupCommand + "\n") + ssh.script(), shell)
+        startupCommand.isBlank() -> listOf(shell) + shellArguments
+        else -> listOf(shell, "-c", startupCommand + "\nexec \"\$@\"", shell, shell) + shellArguments
+    }
 
     fun toJson(): JSONObject = JSONObject().put("version", if (executionEnvironment == null) 1 else 2).put("profileId", profileId)
         .put("name", profileName).put("runtime", runtime.wireName).put("shell", shell)
@@ -76,11 +85,12 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
         .apply {
             tabTitle?.let { put("tabTitle", it) }
             palette?.let { put("palette", JSONArray(it)) }
+            ssh?.let { put("ssh", it.toJson()) }
             environmentId?.let { put("environmentId", it.value) }
             executionEnvironment?.let { put("executionEnvironment", it.toJson()) }
         }
 
-    fun toProfile() = SessionProfile(profileId, profileName, runtime, shell, shellArguments, workingDirectory, environment, startupCommand, storageId, icon, palette, environmentId)
+    fun toProfile() = SessionProfile(profileId, profileName, runtime, shell, shellArguments, workingDirectory, environment, startupCommand, storageId, icon, palette, environmentId, ssh)
 
     fun withTabTitle(title: String) = SessionLaunchSpec(toProfile(), executionEnvironment, title)
 
@@ -112,7 +122,8 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
                 json.optString("storageId", "legacy"), json.optString("icon", "auto"),
                 if (!json.has("palette") || json.isNull("palette")) null else json.getJSONArray("palette").let { colors ->
                     List(colors.length()) { index -> require(colors.get(index) is String); colors.getString(index) }
-                }, environmentId).let { SessionLaunchSpec(it, executionEnvironment,
+                }, environmentId,
+                if (!json.has("ssh") || json.isNull("ssh")) null else SshConnection.fromJson(json.getJSONObject("ssh"))).let { SessionLaunchSpec(it, executionEnvironment,
                     if (json.has("tabTitle")) json.getString("tabTitle") else null) }
         }
     }

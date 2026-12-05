@@ -46,7 +46,7 @@ internal fun ProfileReorderList(profiles: List<SessionProfile>, editing: Boolean
         itemId = { it.id }, itemName = { it.name },
         leadingIcon = { ProfileIcon(it.icon, it.runtime.wireName) },
         supportingContent = { profile ->
-            Text(stringResource(runtimeTitleResource(profile.runtime.wireName)) + " · " + profile.shell)
+            Text(stringResource(runtimeTitleResource(profile.runtime.wireName)) + " · " + (profile.ssh?.let { "SSH ${it.destination}" } ?: profile.shell))
         })
 }
 

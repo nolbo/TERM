@@ -364,6 +364,23 @@
     <string name="profile_environment">Environment variables</string>
     <string name="profile_environment_hint">줄마다 KEY=value 하나. 시작 명령은 설정한 셸에서 한 번 실행 후 대화형 셸로 전환합니다.</string>
     <string name="profile_save">저장</string>
+    <string name="profile_ssh">SSH</string>
+    <string name="profile_ssh_enabled">SSH 서버에 접속</string>
+    <string name="profile_ssh_enabled_support">새 세션이 선택한 실행환경의 ssh 클라이언트로 서버에 접속하며, SSH가 끝나면 세션도 종료됩니다.</string>
+    <string name="profile_ssh_host">호스트 또는 IP</string>
+    <string name="profile_ssh_host_hint">예: example.com, 192.168.0.10, ::1</string>
+    <string name="profile_ssh_port">포트</string>
+    <string name="profile_ssh_port_hint">1–65535. 비워 두면 ssh 기본값(22 또는 ssh 설정)을 사용합니다.</string>
+    <string name="profile_ssh_user">사용자 이름</string>
+    <string name="profile_ssh_user_hint">비워 두면 ssh 기본값을 사용합니다.</string>
+    <string name="profile_ssh_identity">개인 키 파일</string>
+    <string name="profile_ssh_identity_hint">실행환경 안의 개인 키 경로입니다. ~/는 세션의 홈 디렉터리를 뜻합니다. 예: ~/.ssh/id_ed25519. 키 내용과 암호는 저장하지 않습니다.</string>
+    <string name="profile_ssh_options">추가 SSH 옵션</string>
+    <string name="profile_ssh_options_hint">ssh에 그대로 전달할 인수로, 셸 문법으로 해석됩니다. 예: -o ServerAliveInterval=30 -J jump@bastion</string>
+    <string name="profile_ssh_local_command">접속 전 실행할 명령</string>
+    <string name="profile_ssh_local_command_hint">접속 전에 실행환경의 셸에서 실행하며, 실패하면 접속하지 않습니다. 예: eval \"$(ssh-agent -s)\"; ssh-add ~/.ssh/id_ed25519</string>
+    <string name="profile_ssh_remote_command">접속 후 서버에서 실행할 명령</string>
+    <string name="profile_ssh_remote_command_hint">접속한 서버에서 실행한 뒤 서버의 로그인 셸로 이어갑니다. 예: cd /srv/app; tmux new -A -s main</string>
     <string name="profile_discard">저장하지 않은 변경 사항을 버릴까요?</string>
     <string name="session_task_notifications">세션 작업 알림</string>
     <string name="session_task_notifications_support">프로그램의 벨·주의 요청을 툴바 핸들과 Android 알림으로 표시합니다.</string>
