@@ -18,7 +18,7 @@
     <string name="userspace_dns_limit">DNS 서버가 3개 추가되어 있습니다. 주소를 삭제하면 새 서버를 추가할 수 있습니다.</string>
     <string name="userspace_dns_remove_server">%1$s DNS 서버 삭제</string>
     <string name="userspace_dns_save_failed">DNS 정책을 저장하지 못했습니다. 다시 시도하세요.</string>
-    <string name="userspace_proot">기본 엔진</string>
+    <string name="userspace_proot">PRoot</string>
     <string name="userspace_architecture">아키텍처</string>
     <string name="userspace_acceleration">가속</string>
     <string name="userspace_available">사용 가능</string>
@@ -33,7 +33,7 @@
     <string name="userspace_faststat">빠른 파일 정보 조회</string>
     <string name="userspace_abi">Android CPU 형식</string>
     <string name="userspace_storage_links">저장소 링크 방식</string>
-    <string name="userspace_engine_v2">새 엔진(ue2)</string>
+    <string name="userspace_engine_v2">ue2</string>
     <string name="userspace_engine_v2_digest">확인값 %1$s</string>
     <string name="userspace_limitations_note">Userspace Linux는 실제 root 권한, Linux 네임스페이스, cgroup, 커널 마운트, 완전한 systemd 부팅을 지원하지 않습니다. 시스템 호출과 파일 변환에 성능 비용이 있으며 실제 Linux 커널이 필요한 기능에는 AVF가 필요할 수 있습니다.</string>
 </resources>

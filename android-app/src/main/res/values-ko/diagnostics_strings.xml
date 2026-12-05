@@ -46,7 +46,7 @@
     <string name="native_default_shell">기본 셸 경로</string>
     <string name="userspace_diagnostics_title">Userspace Linux 진단</string>
     <string name="userspace_diagnostics_description">앱에 포함된 Userspace Linux 엔진과 가속 구성을 확인합니다. 배포판 설치·관리는 실행환경에서 제공합니다.</string>
-    <string name="userspace_proot_version">기본 엔진 버전</string>
+    <string name="userspace_proot_version">PRoot 버전</string>
     <string name="userspace_storage_bind">디렉터리 연결 · 환경별 링크 자동 선택</string>
     <string name="avf_diagnostics_title">AVF Linux 진단</string>
     <string name="avf_diagnostics_description">현재 기기와 앱에서 AVF Linux 실행에 필요한 조건을 개별 검사합니다.</string>

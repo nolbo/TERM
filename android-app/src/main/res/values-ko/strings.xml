@@ -38,8 +38,8 @@
     <string name="runtime_native_title">Android Native</string>
     <string name="runtime_native_description">Android/Bionic 셸 · 추가 권한 없음</string>
     <string name="runtime_rootless_title">Userspace Linux</string>
-    <string name="runtime_rootless_ue2_title">Userspace Linux (새 엔진 ue2)</string>
-    <string name="runtime_rootless_proot_title">Userspace Linux (기본 엔진)</string>
+    <string name="runtime_rootless_ue2_title">Userspace Linux (ue2)</string>
+    <string name="runtime_rootless_proot_title">Userspace Linux (PRoot)</string>
     <string name="runtime_debian_title">Debian</string>
     <string name="runtime_ubuntu_title">Ubuntu 24.04 LTS</string>
     <string name="runtime_arch_title">Arch Linux ARM</string>

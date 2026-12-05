@@ -18,7 +18,7 @@
     <string name="userspace_dns_limit">3 DNS servers have been added. Delete an address to add another server.</string>
     <string name="userspace_dns_remove_server">Delete DNS server %1$s</string>
     <string name="userspace_dns_save_failed">Could not save the DNS policy. Try again.</string>
-    <string name="userspace_proot">Standard engine</string>
+    <string name="userspace_proot">PRoot</string>
     <string name="userspace_architecture">Architecture</string>
     <string name="userspace_acceleration">Acceleration</string>
     <string name="userspace_available">Available</string>
@@ -33,7 +33,7 @@
     <string name="userspace_faststat">Fast file status lookup</string>
     <string name="userspace_abi">Android CPU type</string>
     <string name="userspace_storage_links">Storage link method</string>
-    <string name="userspace_engine_v2">New engine (ue2)</string>
+    <string name="userspace_engine_v2">ue2</string>
     <string name="userspace_engine_v2_digest">Checksum %1$s</string>
     <string name="userspace_limitations_note">Userspace Linux lacks real root, Linux namespaces, cgroups, kernel mounts and full systemd boot. System call and file translation adds overhead; features that need a real Linux kernel may need AVF.</string>
 </resources>

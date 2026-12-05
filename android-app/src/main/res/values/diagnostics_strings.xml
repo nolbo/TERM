@@ -48,7 +48,7 @@
     <string name="native_default_shell">Default shell path</string>
     <string name="userspace_diagnostics_title">Userspace Linux diagnostics</string>
     <string name="userspace_diagnostics_description">Inspect the Userspace Linux engine bundled with the app and its acceleration settings. Distributions are managed in Execution Environments.</string>
-    <string name="userspace_proot_version">Standard engine version</string>
+    <string name="userspace_proot_version">PRoot version</string>
     <string name="userspace_storage_bind">Directory binding · links chosen per environment</string>
     <string name="avf_diagnostics_title">AVF Linux diagnostics</string>
     <string name="avf_diagnostics_description">Check each requirement for AVF Linux on this device and app.</string>
