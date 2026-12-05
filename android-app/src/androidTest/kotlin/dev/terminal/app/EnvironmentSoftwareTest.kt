@@ -327,6 +327,33 @@ class EnvironmentSoftwareTest {
         }
     }
 
+    @Test fun unlinkedAvfEnvironmentWithoutAnImageCanBeDeletedWithoutAvfPrivileges() {
+        val store = SessionProfiles(context)
+        val (empty, emptyProfile) = fixture(SessionRuntime.AVF)
+        val (partial, partialProfile) = fixture(SessionRuntime.AVF)
+        store.delete(emptyProfile.id)
+        store.delete(partialProfile.id)
+        val disk = file(partial, "home.img")
+        fun canDelete(service: IRuntimeService, environment: Environment) = JSONArray(service.environmentsJson).let { rows ->
+            (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("id") == environment.id.value }.getBoolean("canDelete")
+        }
+        withRuntime { service ->
+            try {
+                assertTrue("No image, disk or VM exists", canDelete(service, empty))
+                assertEquals("", service.deleteEnvironment(empty.id.value))
+                assertTrue(store.environments().none { it.id == empty.id })
+                if (!store.hasAvfPrivileges()) {
+                    assertFalse("Existing VM data still needs platform verification", canDelete(service, partial))
+                    assertTrue(service.deleteEnvironment(partial.id.value).isNotEmpty())
+                    assertTrue(disk.exists())
+                }
+            } finally {
+                if (store.environments().any { it.id == partial.id }) disk.parentFile!!.deleteRecursively()
+                if (store.environments().any { it.id == partial.id }) service.deleteEnvironment(partial.id.value)
+            }
+        }
+    }
+
     @Test fun avfRemovalIsBlockedDuringAnApprovedInstallWithoutTouchingEitherEnvironment() {
         val (environment, profile) = fixture(SessionRuntime.AVF)
         val (sibling, otherProfile) = fixture(SessionRuntime.AVF)

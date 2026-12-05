@@ -1542,7 +1542,8 @@ class VmRuntimeService : Service() {
             environment.toJson().put("environmentId", environment.id.value).put("sessionRuntime", environment.sessionRuntime.wireName)
                 .put("runtimeState", if (state == null) "UNKNOWN" else if (active.isNotEmpty()) "ACTIVE" else state.wireName)
                 .put("canDelete", linked.isEmpty() && active.isEmpty() && !busy &&
-                    (removableState || canVerifyPersistedAvfRemoval(environment, client)) && environment.storage.id != "legacy")
+                    (removableState || canVerifyPersistedAvfRemoval(environment, client) || hasNoAvfInstance(environment, client)) &&
+                    environment.storage.id != "legacy")
                 .put("bytes", usage?.bytes ?: JSONObject.NULL).put("incomplete", usage?.incomplete ?: false)
                 .put("migratedLegacy", dev.terminal.runtime.session.SessionStorage.isMigratedLegacy(filesDir, environment.sessionRuntime, environment.storage.id))
                 .put("profiles", JSONArray(linked.map { JSONObject().put("id", it.id).put("name", it.name) }))
@@ -1552,6 +1553,19 @@ class VmRuntimeService : Service() {
 
     private fun hasAvfPrivileges() = checkSelfPermission("android.permission.MANAGE_VIRTUAL_MACHINE") == android.content.pm.PackageManager.PERMISSION_GRANTED &&
         checkSelfPermission("android.permission.USE_CUSTOM_VIRTUAL_MACHINE") == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /**
+     * A VM instance and its disks are only created from an installed image inside the storage root.
+     * An AVF Environment whose root was never created (or was fully removed) has nothing to stop or
+     * verify, so deleting its record needs neither AVF privileges nor a runtime owner.
+     */
+    private fun hasNoAvfInstance(environment: Environment, client: UnifiedSessionRegistry?): Boolean =
+        environment.sessionRuntime == SessionRuntime.AVF && environment.storage.id != "legacy" &&
+            environmentBackends[environment.id] == null &&
+            client?.isRegistered(environment.sessionRuntime, environment.storage.id) != true &&
+            !dev.terminal.runtime.session.SessionStorage.isMigratedLegacy(filesDir, SessionRuntime.AVF, environment.storage.id) &&
+            !java.nio.file.Files.exists(dev.terminal.runtime.session.SessionStorage.root(filesDir, SessionRuntime.AVF,
+                environment.storage.id).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
 
     private fun canVerifyPersistedAvfRemoval(environment: Environment, client: UnifiedSessionRegistry?): Boolean =
         environment.sessionRuntime == SessionRuntime.AVF && environmentBackends[environment.id] == null &&
@@ -1721,7 +1735,7 @@ class VmRuntimeService : Service() {
                 check(!RuntimeSetupCoordinator(applicationContext).isInstallationActive(environment.storage.id)) { "이미지 설치 중에는 Debian을 제거할 수 없습니다." }
             }
             val state = environmentRuntimeState(environment, client)
-            check(canVerifyPersistedAvfRemoval(environment, client) ||
+            check(canVerifyPersistedAvfRemoval(environment, client) || hasNoAvfInstance(environment, client) ||
                 state != null && state !is RuntimeState.Preparing && state !is RuntimeState.Booting && state !is RuntimeState.Stopping) {
                 "Cannot verify environment runtime state"
             }
@@ -1733,7 +1747,12 @@ class VmRuntimeService : Service() {
                         if (oldWorkspace.exists()) dev.terminal.runtime.backup.EnvironmentWriterProbe(android.os.Process.myUid(), android.os.Process.myPid()).verify(listOf(oldWorkspace.toPath()))
                         dev.terminal.runtime.storage.LegacyWorkspaces.preserveBeforeDelete(filesDir, current.storageKey)
                         kotlinx.coroutines.runBlocking {
-                            if (current.runtime != dev.terminal.runtime.session.EnvironmentRuntime.NATIVE) {
+                            if (hasNoAvfInstance(current, client) &&
+                                !RuntimeSetupCoordinator(applicationContext).isInstallationActive(current.storage.id)) {
+                                // Re-checked under the registry lock: no image, disk or VM instance exists.
+                                release()
+                                clearEnvironmentStart(id)
+                            } else if (current.runtime != dev.terminal.runtime.session.EnvironmentRuntime.NATIVE) {
                                 removeEnvironmentSoftwareOwner(current, client,
                                     removeHome = current.runtime == dev.terminal.runtime.session.EnvironmentRuntime.ROOTLESS, release = release)
                             } else {
