@@ -5,7 +5,7 @@ use ue2_core::abi::*;
 use ue2_core::elf::EHDR_LEN;
 use ue2_core::errno::{E2BIG, EACCES, ELOOP, ENOEXEC};
 use ue2_core::shebang::{self, HEADER_LEN};
-use ue2_core::state::{Handoff, HANDOFF_HAS_INTERP, NO_LIMIT_OVERRIDE};
+use ue2_core::state::{Handoff, HANDOFF_HAS_INTERP, HANDOFF_NO_NEW_PRIVS, NO_LIMIT_OVERRIDE};
 use ue2_core::syscalls::nr;
 
 use crate::fs::{resolve_buffered, Loc};
@@ -99,7 +99,7 @@ pub fn abandon(tail: &Tail) {
     release(tail);
 }
 
-fn open_program(top: Option<usize>, work: &Work) -> Result<i32, i32> {
+fn open_program(top: Option<usize>, work: &Work) -> Result<(i32, Stat), i32> {
     let path = work.r1.host.as_ptr() as usize;
     let fd = match sys::open(work.r1.host.as_ptr(), O_CLOEXEC, 0) {
         // An emulated hard link: execute its data.
@@ -115,7 +115,25 @@ fn open_program(top: Option<usize>, work: &Work) -> Result<i32, i32> {
         sys::close(fd);
         return Err(EACCES);
     }
-    Ok(fd)
+    Ok((fd, stat))
+}
+
+/// The ids the program open on `fd` confers through its set-user-ID and
+/// set-group-ID bits, as the guest sees them.
+///
+/// Only a file of the session itself confers any: one reached through a
+/// bind belongs to the host, and a shared folder is treated as a file
+/// system mounted `nosuid`. Nothing real changes; the Android user stays.
+unsafe fn conferred_ids(work: &mut Work, fd: i32, stat: &Stat) -> (Option<u32>, Option<u32>) {
+    if stat.uid != state::session().real_uid {
+        return (None, None);
+    }
+    let shown = crate::meta::view(&mut work.meta, crate::meta::Source::Fd(fd), stat);
+    let ids = ue2_core::meta::set_ids(&shown);
+    if ids == (None, None) || crate::fs::in_share(fd as usize, b"\0".as_ptr() as usize) {
+        return (None, None);
+    }
+    ids
 }
 
 /// Checks the program whose resolved path is in `work.r1` and stages
@@ -135,9 +153,9 @@ pub unsafe fn prepare(top: Option<usize>, work: &mut Work, name: &[u8], argv: us
     let mut script_len = name.len().min(HEADER_LEN);
     script[..script_len].copy_from_slice(&name[..script_len]);
 
-    let (fd, image) = loop {
-        let fd = match open_program(top, work) {
-            Ok(fd) => fd,
+    let (fd, stat, image) = loop {
+        let (fd, stat) = match open_program(top, work) {
+            Ok(opened) => opened,
             Err(errno) => {
                 release(&tail);
                 return Err(errno);
@@ -174,7 +192,7 @@ pub unsafe fn prepare(top: Option<usize>, work: &mut Work, name: &[u8], argv: us
             return Err(ENOEXEC);
         }
         match inspect(fd, &mut work.bufs.buf) {
-            Ok(image) => break (fd, image),
+            Ok(image) => break (fd, stat, image),
             Err(errno) => {
                 sys::close(fd);
                 release(&tail);
@@ -183,9 +201,18 @@ pub unsafe fn prepare(top: Option<usize>, work: &mut Work, name: &[u8], argv: us
         }
     };
 
+    // The set-id bits that count are those of the program finally loaded:
+    // a script's are ignored, as by Linux.
+    let (set_uid, set_gid) = conferred_ids(work, fd, &stat);
     let staged = (|| -> Result<(), i32> {
-        let (creds, nofile) = state::with(|state| (state.creds, state.nofile));
+        let (mut creds, nofile, no_new_privs) = state::with(|state| (state.creds, state.nofile, state.no_new_privs));
+        if !no_new_privs {
+            creds.set_ids(set_uid, set_gid);
+        }
         work.handoff = Handoff::new(creds, sigmask);
+        if no_new_privs {
+            work.handoff.flags |= HANDOFF_NO_NEW_PRIVS;
+        }
         work.handoff.nofile = nofile.unwrap_or(NO_LIMIT_OVERRIDE);
         let sigsys_ignored = state::with(|state| state.sigsys.handler == crate::signal::SIG_IGN);
         work.handoff.ignored = crate::signal::ignored_faults() | if sigsys_ignored { sigbit(SIGSYS) } else { 0 };

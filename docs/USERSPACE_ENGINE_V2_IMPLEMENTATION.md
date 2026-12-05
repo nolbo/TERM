@@ -71,12 +71,12 @@ Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 
 | 진입 | 세션당 필터 1개, 고정 vestibule gate, SIGSYS 포괄 경로(T), 필터 직행(K) | 코드 연결(P 경로) |
 | 필터 | 번호 이진 탐색, 항상-직행 leaf는 번호만 읽음(커널 캐시 대상), FD 섬·mmap·clone·sendto 인자 조건 | 게스트 seccomp 해석 |
 | loader | static-PIE 자기 재배치, 커널 stack·auxv 재사용, ET_EXEC/ET_DYN + PT_INTERP, 커널식 comm | 실행 가능 stack, 16 KiB host에서 page를 공유하는 4 KiB 구간(거부) |
-| exec | commit 전 검증(권한·shebang 4단계·ELF·interpreter), 봉인 handoff, 실제 `execveat`, 실패 원자성 | `fexecve`/`AT_EMPTY_PATH` exec, 가상 setuid 파일 |
+| exec | commit 전 검증(권한·shebang 4단계·ELF·interpreter), 봉인 handoff, 실제 `execveat`, 실패 원자성 | `fexecve`/`AT_EMPTY_PATH` exec, 파일 capability |
 | 프로세스 | fork, vfork(child는 자기 engine stack에서 시작, 여러 스레드의 동시 vfork, child 전용 자격 증명·시그널 상태), 새 stack clone/clone3, 스레드 직행, `CLONE_CLEAR_SIGHAND` | |
 | 시그널 | guest handler wrapper(커널이 준 레지스터를 그대로 복원해 진입)와 shadow action(`SA_RESETHAND` 포함), trap 중 비동기 시그널 차단, 멈출 수 있는 호출만 guest 시그널을 받아 EINTR/재시작, SIGSYS 보호, exec 간 mask·무시 상태 | |
 | fault | guest 포인터는 fault-safe 루틴으로만 접근해 `EFAULT`, guest SIGSEGV handler 정상 동작 | |
 | 경로 | 기준 해석기(root 탈출 불가, bind, procfs link), 디렉터리 FD 캐시, 낙관적 NOFOLLOW, 세 종류 무효화, procfs link handle | symlink 결과 캐시, chroot(무동작만) |
-| 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시 | 기록된 소유권 기준 DAC 검사 |
+| 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시, set-user-ID·set-group-ID 프로그램의 exec(effective id 변경, `AT_SECURE`), 게스트 자체의 `no_new_privs` 플래그 | 기록된 소유권 기준 DAC 검사 |
 | 메타데이터(M3) | chown/chmod/비root 생성자/mode가 소유자를 막는 디렉터리/문자·블록 장치 `mknod`를 `user.ue2.m` xattr 기록으로 저장, stat·statx에 반영, 게스트 xattr 호출에서는 숨김 | 기록 없는 파일의 비root 소유, 실제 장치 접근 |
 | root 의미 | `CAP_DAC_OVERRIDE`/`CAP_FOWNER`가 있으면 권한 비트에 막힌 open·access·chmod·utime·보안 xattr를 root처럼 허용, 디렉터리는 소유자 rwx 유지 | |
 | hardlink | host가 거부하면(또는 강제 시) link store로 에뮬레이션, stub 판별 비용 0. 기존 이름이 공유 폴더·단일 파일 bind·rootfs와 디렉터리 bind 밖이거나 새 이름이 공유 폴더이면 에뮬레이션하지 않고 host 결과를 그대로 돌려준다(`fs::owned`) | 연결된 파일의 fd에서 `fstat` nlink(1로 보임) |
@@ -107,7 +107,9 @@ capability를 막아 커널로 재현할 수 없으므로 엔진 전용 군(`ide
 `SA_RESETHAND`, 시그널 폭주, alternate stack에서 trap 중 시그널 폭주와 레지스터 보존),
 `sockets`(긴 경로 포함), `memory`, `names`, `hardlinks`, `ownership`(chown/chmod 기록,
 비root 생성자, mode 0 디렉터리, 장치 노드, setuid 해제, xattr 숨김), `vestibule`,
-`budget`(호출당 host syscall 수).
+`budget`(호출당 host syscall 수). `identity`는 set-id 프로그램의 exec(일반 사용자가 root 소유
+set-user-ID 프로그램 실행, 다른 소유자·그룹, script의 비트 무시, 그룹 실행 권한 없는 set-group-ID,
+`no_new_privs` 뒤의 exec)도 본다.
 
 `tests/pty_session.py`는 PTY로 대화형 bash를 띄워 창 크기 변경과 SIGWINCH, Ctrl-C,
 Ctrl-Z/bg/jobs/kill, here-doc, tty 판별, 입력을 확인한다. 엔진과 커널(bubblewrap)의 결과가
@@ -254,6 +256,7 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I28 | 엔진은 위치 독립 실행 파일(static-PIE)로 유지하고 고정 주소 링크는 하지 않는다 | 고정 주소 링크는 엔진 코드의 ASLR을 없애고, 주소 충돌 보호와 APK 검사·적재 방식 변경을 요구한다. 같은 메모리 이득은 I29로 얻었다 |
 | I29 | 시스템 호출 표는 번호와 분류만 갖고 이름은 시험 전용 표에 둔다 | 재배치 447개 중 440개가 이름 포인터였고, 자기 재배치가 모든 프로세스에서 그 4쪽을 써서 사본을 만들었다. 표를 읽기 전용 데이터로 옮겨 재배치 130개, 재배치 데이터 2.9 KB(쓰기가 일어나는 `.data`와 같은 쪽)로 줄였다. 프로세스당 약 12 kB |
 | I30 | 필터는 `socket(AF_NETLINK, *, NETLINK_AUDIT)`만 `EPROTONOSUPPORT`로 답하고 나머지 `socket`은 그대로 커널로 보낸다 | 실기기(enforcing)에서 Android 정책이 앱의 audit netlink 소켓을 `EACCES`로 막고, shadow의 `groupadd`·`useradd`는 그 오류에 "Cannot open audit interface"로 중단한다. Ubuntu의 `libibverbs1` 설정(`groupadd rdma`)이 사용자 휴대폰에서 실패했다. 커널에 audit이 없을 때의 오류로 답하면 그대로 진행한다. redroid는 SELinux가 꺼져 있어 드러나지 않았다 |
+| I31 | **set-user-ID·set-group-ID 비트는 exec에서 가상 자격 증명에 적용하고, `PR_SET/GET_NO_NEW_PRIVS`는 게스트 자신의 플래그로 답한다.** 비트는 마지막에 적재되는 프로그램의 게스트 관점 소유자·mode에서 읽는다(script의 비트는 무시, set-group-ID는 그룹 실행 권한이 있을 때만). 세션 사용자의 파일만 대상이며 공유 폴더(`--share`)는 `nosuid`로 본다. 게스트가 `no_new_privs`를 켰으면 적용하지 않고 exec 뒤에도 유지한다. effective id가 real id와 달라지면 `AT_SECURE`를 1로 준다 | 일반 사용자의 `sudo`가 "The \"no new privileges\" flag is set"으로 실패했다(사용자 보고). 비트가 적용되지 않아 sudo의 effective uid가 0이 아니었고, sudo는 그 이유로 엔진이 필터를 설치하려고 켠 실제 플래그를 가리켰다. 실제 Android UID와 권한은 바뀌지 않는다. 다른 방법: 플래그만 0으로 답하기(sudo가 `nosuid` 오류로 바뀔 뿐 동작하지 않음) |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
@@ -276,6 +279,10 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 - **guest의 ptrace 디버거**는 trap마다 SIGSYS 정지를 본다(gdb는 `handle SIGSYS nostop noprint pass`).
 - **handler가 있는 시그널은 trap 동안 기다린다.** 창이 없는 엔진 호출(예: 아주 느린 원격
   파일시스템의 stat)은 그 시그널로 중단되지 않는다. 기본 동작 시그널도 같다.
+- **`/proc/<pid>/status`의 `NoNewPrivs`는 항상 1이다.** 세션 필터를 설치하려고 켠 실제 플래그다.
+  `prctl(PR_GET_NO_NEW_PRIVS)`는 게스트가 켠 값만 답한다.
+- **파일 capability(`security.capability`)는 exec에 적용하지 않는다.** set-id 비트만 적용한다. 세션
+  사용자 소유가 아닌 host 파일과 공유 폴더의 set-id 비트도 적용하지 않는다.
 - **게스트 seccomp, 실제 chroot, `sendmsg` 주소 변환**은 미구현이다.
 - **PRoot 형식(`EMULATED`/`LEGACY_EMULATED`) Environment는 열 수 없다.** 변환 도구가 필요하다.
 

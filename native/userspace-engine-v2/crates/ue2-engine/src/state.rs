@@ -110,10 +110,13 @@ pub struct Mutable {
     /// The descriptor limit the guest believes it set, when the real one
     /// had to stay high enough for the engine's descriptors.
     pub nofile: Option<[u64; 2]>,
+    /// The guest's "no new privileges" flag. The real one is always set,
+    /// because the session filter was installed without privilege.
+    pub no_new_privs: bool,
 }
 
 static MUTABLE: Global<Mutable> =
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None });
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, no_new_privs: false });
 static LOCK: AtomicBool = AtomicBool::new(false);
 
 /// The vfork children running in this memory right now, by thread id.
@@ -125,7 +128,7 @@ const MAX_VFORK_CHILDREN: usize = 64;
 static VFORK_COUNT: AtomicI32 = AtomicI32::new(0);
 static VFORK_TIDS: [AtomicI32; MAX_VFORK_CHILDREN] = [const { AtomicI32::new(0) }; MAX_VFORK_CHILDREN];
 static CHILD_MUTABLE: [Global<Mutable>; MAX_VFORK_CHILDREN] = [const {
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None })
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, no_new_privs: false })
 }; MAX_VFORK_CHILDREN];
 
 fn gettid() -> i32 {
@@ -178,7 +181,7 @@ pub fn leave_vfork_child(tid: i32) {
 
 impl Mutable {
     fn clone_state(&self) -> Self {
-        Self { creds: self.creds, sigsys: self.sigsys, nofile: self.nofile }
+        Self { creds: self.creds, sigsys: self.sigsys, nofile: self.nofile, no_new_privs: self.no_new_privs }
     }
 }
 

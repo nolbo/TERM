@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -59,6 +60,19 @@ static int slurp(const char *path, char *out, size_t size) {
 
 static int put(const char *path, const char *text);
 static int holds(const char *path, const char *text);
+
+/* Copies this program to `path` and gives the copy the mode `mode`. */
+static int install_self(const char *path, mode_t mode) {
+    char block[65536];
+    ssize_t got = 0;
+    int in = open(self, O_RDONLY), out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+    while (in >= 0 && out >= 0 && (got = read(in, block, sizeof block)) > 0) {
+        if (write(out, block, got) != got) got = -1;
+    }
+    if (in >= 0) close(in);
+    if (out >= 0) close(out);
+    return in < 0 || out < 0 || got < 0 ? -1 : chmod(path, mode);
+}
 
 static int wait_status(pid_t pid) {
     int status = -1;
@@ -264,6 +278,64 @@ static void identity(void) {
     status = wait_status(pid);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     CHECK(getuid() == 0);
+
+    /* A set-user-ID program runs with its owner's effective id whoever
+     * starts it, which is how sudo and su work for an ordinary user. */
+    CHECK(install_self("/tmp/setid", 04755) == 0);
+    CHECK(prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 0);
+    FAILS(prctl(PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0), EINVAL);
+    pid = fork();
+    if (pid == 0) {
+        if (setgid(1000) || setuid(1000)) _exit(41);
+        execl("/tmp/setid", "setid", "ids", "1000", "0", "1000", "1", "0", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* The bits of a script are ignored; those of its interpreter count. */
+    CHECK(put("/tmp/setid-script", "#!/t/suite same-ids\n") == 0 && chmod("/tmp/setid-script", 06755) == 0);
+    pid = fork();
+    if (pid == 0) {
+        if (setgid(1000) || setuid(1000)) _exit(41);
+        execl("/tmp/setid-script", "setid-script", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* Another owner and group, started by root; without group execute the
+     * set-group-ID bit confers nothing. */
+    CHECK(chown("/tmp/setid", 7, 42) == 0 && chmod("/tmp/setid", 06755) == 0);
+    pid = fork();
+    if (pid == 0) {
+        execl("/tmp/setid", "setid", "ids", "0", "7", "42", "1", "0", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(chmod("/tmp/setid", 02745) == 0);
+    pid = fork();
+    if (pid == 0) {
+        execl("/tmp/setid", "setid", "ids", "0", "0", "0", "0", "0", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* A process that gave up new privileges gets none, and stays so. */
+    CHECK(chown("/tmp/setid", 0, 0) == 0 && chmod("/tmp/setid", 04755) == 0);
+    pid = fork();
+    if (pid == 0) {
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) _exit(40);
+        if (setgid(1000) || setuid(1000)) _exit(41);
+        execl("/tmp/setid", "setid", "ids", "1000", "1000", "1000", "0", "1", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 0);
+    CHECK(unlink("/tmp/setid") == 0 && unlink("/tmp/setid-script") == 0);
 }
 
 /* --- guest: the engine's descriptors are out of reach -------------------- */
@@ -1104,6 +1176,16 @@ int main(int argc, char **argv) {
     setvbuf(stdout, 0, _IOLBF, 0);
     if (!strcmp(group, "exit")) return atoi(argv[2]);
     if (!strcmp(group, "whoami")) return !(getuid() == (uid_t)atoi(argv[2]) && geteuid() == (uid_t)atoi(argv[2]));
+    if (!strcmp(group, "ids")) {
+        /* real uid, effective uid, effective gid, AT_SECURE, no_new_privs */
+        if (getuid() != (uid_t)atoi(argv[2]) || geteuid() != (uid_t)atoi(argv[3]) || getegid() != (gid_t)atoi(argv[4])) return 1;
+        if (getauxval(AT_SECURE) != (unsigned long)atoi(argv[5])) return 2;
+        if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != atoi(argv[6])) return 3;
+        /* The saved id follows: a set-user-ID root program may become root. */
+        if (geteuid() == 0 && getuid() != 0 && (setuid(0) != 0 || getuid() != 0)) return 4;
+        return 0;
+    }
+    if (!strcmp(group, "same-ids")) return !(getuid() == geteuid() && getgid() == getegid() && !getauxval(AT_SECURE));
     if (!strcmp(group, "inherited")) return inherited();
     if (!strcmp(group, "nofile")) {
         struct rlimit limit;

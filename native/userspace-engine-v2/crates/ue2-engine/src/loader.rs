@@ -9,7 +9,7 @@
 use ue2_core::abi::*;
 use ue2_core::elf::{self, Image, EHDR_LEN, PF_R, PF_W, PF_X};
 use ue2_core::errno::{ENOEXEC, ENOMEM};
-use ue2_core::state::{HANDOFF_HAS_INTERP, NO_LIMIT_OVERRIDE};
+use ue2_core::state::{HANDOFF_HAS_INTERP, HANDOFF_NO_NEW_PRIVS, NO_LIMIT_OVERRIDE};
 use ue2_core::syscalls::nr;
 
 use crate::arch::ue2_enter_guest;
@@ -220,8 +220,11 @@ pub unsafe fn run(stack: &Stack) -> ! {
     }
     sys::park(HANDOFF_FD);
     let has_interp = handoff.flags & HANDOFF_HAS_INTERP != 0;
+    let no_new_privs = handoff.flags & HANDOFF_NO_NEW_PRIVS != 0;
     let sigmask = handoff.sigmask;
     let mut creds = handoff.creds;
+    // Set when the program's set-id bits gave it ids its caller lacks.
+    let secure = creds.secure();
     creds.exec();
     let nofile = (handoff.nofile != NO_LIMIT_OVERRIDE).then_some(handoff.nofile);
     let ignored = handoff.ignored;
@@ -235,6 +238,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     state::with(|state| {
         state.creds = creds;
         state.nofile = nofile;
+        state.no_new_privs = no_new_privs;
         if ignored & sigbit(SIGSYS) != 0 {
             state.sigsys.handler = signal::SIG_IGN;
         }
@@ -265,7 +269,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     stack.set_aux(AT_EUID, creds.euid as usize);
     stack.set_aux(AT_GID, creds.rgid as usize);
     stack.set_aux(AT_EGID, creds.egid as usize);
-    stack.set_aux(AT_SECURE, 0);
+    stack.set_aux(AT_SECURE, secure as usize);
     stack.set_aux(AT_EXECFN, exe.as_ptr() as usize);
 
     // The kernel named the process after the engine file; tools such as

@@ -118,6 +118,19 @@ pub fn recorded_mode(host_mode: u32, meta: &Meta) -> u32 {
     kind | (meta.mode & 0o7777)
 }
 
+/// The user and group ids a program file with the guest-visible `meta`
+/// confers on the process that executes it. Like Linux, the set-group-ID
+/// bit counts only on a group-executable file; without group execute it
+/// marks mandatory locking.
+pub fn set_ids(meta: &Meta) -> (Option<u32>, Option<u32>) {
+    if meta.mode & S_IFMT != S_IFREG {
+        return (None, None);
+    }
+    let uid = (meta.mode & S_ISUID != 0).then_some(meta.uid);
+    let gid = (meta.mode & (S_ISGID | S_IXGRP) == (S_ISGID | S_IXGRP)).then_some(meta.gid);
+    (uid, gid)
+}
+
 /// The mode after a change of owner: the set-user-ID bit, and the
 /// set-group-ID bit of a group-executable file, are cleared, as by Linux for
 /// every caller.
@@ -159,6 +172,18 @@ mod tests {
 
     fn meta(uid: u32, gid: u32, mode: u32) -> Meta {
         Meta { uid, gid, mode, rdev: 0 }
+    }
+
+    #[test]
+    fn set_id_bits_confer_the_owner_and_group() {
+        assert_eq!(set_ids(&meta(0, 0, S_IFREG | 0o4755)), (Some(0), None));
+        assert_eq!(set_ids(&meta(7, 42, S_IFREG | 0o6755)), (Some(7), Some(42)));
+        assert_eq!(set_ids(&meta(0, 42, S_IFREG | 0o2755)), (None, Some(42)));
+        // Without group execute the bit means mandatory locking.
+        assert_eq!(set_ids(&meta(0, 42, S_IFREG | 0o2745)), (None, None));
+        assert_eq!(set_ids(&meta(0, 0, S_IFREG | 0o755)), (None, None));
+        // On a directory the bits mean something else.
+        assert_eq!(set_ids(&meta(0, 42, S_IFDIR | 0o2775)), (None, None));
     }
 
     #[test]

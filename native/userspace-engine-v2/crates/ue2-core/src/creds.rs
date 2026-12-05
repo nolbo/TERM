@@ -304,8 +304,28 @@ impl Creds {
         Ok(())
     }
 
-    /// Capabilities after exec of an ordinary file (no set-id bits, no file
-    /// capabilities): root gets everything, anyone else nothing.
+    /// Takes on the ids a program file confers through its set-user-ID and
+    /// set-group-ID bits. Applied to the credentials an exec hands over,
+    /// before [`Creds::exec`] derives the saved ids and the capabilities.
+    pub fn set_ids(&mut self, uid: Option<u32>, gid: Option<u32>) {
+        if let Some(uid) = uid {
+            self.euid = uid;
+            self.fsuid = uid;
+        }
+        if let Some(gid) = gid {
+            self.egid = gid;
+            self.fsgid = gid;
+        }
+    }
+
+    /// Whether a program starting with these credentials runs in secure
+    /// execution mode (`AT_SECURE`): it was given ids its caller lacks.
+    pub fn secure(&self) -> bool {
+        self.euid != self.ruid || self.egid != self.rgid
+    }
+
+    /// Capabilities after exec of a file without file capabilities: root
+    /// gets everything, anyone else nothing.
     pub fn exec(&mut self) {
         let root = self.euid == 0 || self.ruid == 0;
         let permitted = if root { CAP_ALL } else { 0 };
@@ -390,6 +410,36 @@ mod tests {
         creds.setresuid(1000, 1000, 1000).unwrap();
         creds.exec();
         assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0, 0));
+    }
+
+    #[test]
+    fn a_set_id_program_runs_as_its_owner() {
+        // sudo: owned by root, started by an ordinary user.
+        let mut creds = Creds::root();
+        creds.setgid(1000).unwrap();
+        creds.setuid(1000).unwrap();
+        creds.exec();
+        creds.set_ids(Some(0), None);
+        assert!(creds.secure());
+        creds.exec();
+        assert_eq!((creds.ruid, creds.euid, creds.suid, creds.fsuid), (1000, 0, 0, 0));
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (CAP_ALL, CAP_ALL));
+        // It may then become root altogether, or the user again.
+        creds.setresuid(0, 0, 0).unwrap();
+        creds.setresuid(1000, 1000, 1000).unwrap();
+        assert_eq!(creds.effective.bits(), 0);
+
+        // Owned by another user and group, started by root.
+        let mut creds = Creds::root();
+        creds.set_ids(Some(7), Some(42));
+        creds.exec();
+        assert_eq!((creds.ruid, creds.euid, creds.suid, creds.fsuid), (0, 7, 7, 7));
+        assert_eq!((creds.rgid, creds.egid, creds.sgid, creds.fsgid), (0, 42, 42, 42));
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (CAP_ALL, 0));
+
+        let mut creds = Creds::root();
+        creds.set_ids(None, None);
+        assert!(!creds.secure());
     }
 
     #[test]

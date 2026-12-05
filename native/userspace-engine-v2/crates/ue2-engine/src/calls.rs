@@ -65,6 +65,8 @@ const PR_UE2_COUNTERS: usize = 0x5545_3200;
 const PR_GET_KEEPCAPS: usize = 7;
 const PR_SET_KEEPCAPS: usize = 8;
 const PR_CAPBSET_READ: usize = 23;
+const PR_SET_NO_NEW_PRIVS: usize = 38;
+const PR_GET_NO_NEW_PRIVS: usize = 39;
 const PR_CAPBSET_DROP: usize = 24;
 const PR_CAP_AMBIENT: usize = 47;
 const PR_CAP_AMBIENT_IS_SET: usize = 1;
@@ -1258,6 +1260,22 @@ unsafe fn simple(c: &mut Call) -> Res {
             },
             PR_SET_SECCOMP => Err(EINVAL),
             PR_GET_SECCOMP => Ok(0),
+            // The real flag is always set: the session filter could not
+            // be installed without it. The guest has its own, which is
+            // what decides whether set-id programs take effect for it.
+            PR_SET_NO_NEW_PRIVS => {
+                if a[1] != 1 || a[2] | a[3] | a[4] != 0 {
+                    return Err(EINVAL);
+                }
+                state::with(|state| state.no_new_privs = true);
+                Ok(0)
+            }
+            PR_GET_NO_NEW_PRIVS => {
+                if a[1] | a[2] | a[3] | a[4] != 0 {
+                    return Err(EINVAL);
+                }
+                Ok(state::with(|state| state.no_new_privs) as usize)
+            }
             PR_UE2_COUNTERS => {
                 let traps = signal::TRAPS.load(core::sync::atomic::Ordering::Relaxed);
                 let host = sys::HOST_CALLS.load(core::sync::atomic::Ordering::Relaxed);

@@ -116,6 +116,8 @@ const HANDOFF_MAGIC: u64 = u64::from_le_bytes(*b"UE2HAND\x01");
 
 /// The guest image has a program interpreter open on `INTERP_FD`.
 pub const HANDOFF_HAS_INTERP: u32 = 1;
+/// The guest set its "no new privileges" flag, which exec keeps.
+pub const HANDOFF_NO_NEW_PRIVS: u32 = 2;
 
 /// Marks an absent descriptor-limit override.
 pub const NO_LIMIT_OVERRIDE: [u64; 2] = [u64::MAX; 2];
