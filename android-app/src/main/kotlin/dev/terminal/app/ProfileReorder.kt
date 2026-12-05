@@ -74,6 +74,28 @@ internal fun SettingsEditFab(editing: Boolean, onEditingChange: (Boolean) -> Uni
 @Composable
 internal fun SettingsEditBackHandler(editing: Boolean, onExit: () -> Unit) = BackHandler(enabled = editing, onBack = onExit)
 
+/**
+ * Edit/Done for a list inside a page whose floating slot is taken (full-save editors): placed at the
+ * end of the list's section title, with the same icon and label as [SettingsEditFab].
+ */
+@Composable
+internal fun SettingsListEditButton(editing: Boolean, onEditingChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val label = stringResource(if (editing) R.string.toolbar_done else R.string.toolbar_edit)
+    TextButton(onClick = { onEditingChange(!editing) }, enabled = enabled, shapes = ButtonDefaults.shapes(),
+        modifier = Modifier.semantics { contentDescription = label }) {
+        AnimatedContent(editing, transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) },
+            label = "settingsListEditIcon") { edit ->
+            Icon(painterResource(settingsEditIcon(edit)), null, Modifier.size(ButtonDefaults.IconSize))
+        }
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        AnimatedContent(editing, transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) },
+            label = "settingsListEditLabel") { edit ->
+            Text(stringResource(if (edit) R.string.toolbar_done else R.string.toolbar_edit))
+        }
+    }
+}
+
 internal fun settingsEditIcon(editing: Boolean) =
     if (editing) R.drawable.ic_material_symbol_check_circle_24 else R.drawable.ic_toolbar_edit
 

@@ -188,18 +188,13 @@ internal fun SettingsEditorPage(title: String, description: String, error: Strin
     BackHandler(onBack = back)
     // Registered after the page handler: Back first leaves list edit mode.
     reorder?.let { dev.terminal.app.SettingsEditBackHandler(it.editing) { it.onEditingChange(false) } }
-    val toolbar = !newItem || reorder?.available == true
+    val toolbar = !newItem
     SettingsPageScaffold(title, back, floatingActionButtonPosition = FabPosition.Center,
         snackbarMessage = error, onSnackbarMessageShown = onErrorShown,
         floatingActionButton = {
             if (toolbar) HorizontalFloatingToolbar(expanded = true) {
-                if (!newItem) FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
+                FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
                     enabled = !saving && canSave, onClick = onSave)
-                reorder?.takeIf { it.available }?.let { edit ->
-                    FloatingToolbarAction(stringResource(if (edit.editing) R.string.toolbar_done else R.string.toolbar_edit),
-                        dev.terminal.app.settingsEditIcon(edit.editing), enabled = !saving,
-                        onClick = { edit.onEditingChange(!edit.editing) })
-                }
                 // Destructive actions come last, after a separator.
                 if (!newItem) onDelete?.let { remove ->
                     FloatingToolbarSeparator()
@@ -223,6 +218,9 @@ internal fun SettingsEditorPage(title: String, description: String, error: Strin
     if (discard) DiscardChangesDialog(onDiscard = { discard = false; onBack() }, onDismiss = { discard = false })
 }
 
-/** Optional list edit mode inside an editor page; toggled from the page toolbar. */
-internal class SettingsEditorReorder(val available: Boolean, val editing: Boolean, val onEditingChange: (Boolean) -> Unit,
+/**
+ * Optional list edit mode inside an editor page. The list toggles it with [dev.terminal.app.SettingsListEditButton]
+ * in its section title; the page lets Back leave edit mode first and shares the scroll for drag auto-scroll.
+ */
+internal class SettingsEditorReorder(val editing: Boolean, val onEditingChange: (Boolean) -> Unit,
     val scroll: ScrollState, val onViewport: (Rect) -> Unit)

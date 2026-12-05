@@ -378,7 +378,7 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
         canSave = validWorkspaceName(name), onBack = onBack,
         onSave = { onSave(Workspace(original.getString("id"), name.trim(), false, rows, icon)) },
         onDelete = if (newItem) null else { { deleting = true } }, onErrorShown = onErrorShown,
-        reorder = SettingsEditorReorder(available = rows.isNotEmpty(), editing = editing,
+        reorder = SettingsEditorReorder(editing = editing,
             onEditingChange = { editingLaunches = it }, scroll = scroll, onViewport = { viewport = it })) {
         ProfileSection(R.string.workspace_information) {
             SettingsTextRow(R.string.workspace_name, name, enabled = !saving, valid = ::validWorkspaceName,
@@ -397,7 +397,11 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
                 })
         }
         if (rows.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
-            SettingsSectionTitle(R.string.workspace_launch_list)
+            // The list's own Edit/Done, like other settings lists; the page toolbar keeps Save and Delete.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SettingsSectionTitle(R.string.workspace_launch_list, Modifier.weight(1f))
+                dev.terminal.app.SettingsListEditButton(editing, { editingLaunches = it }, enabled = !saving)
+            }
             val launchProfiles = rows.associate { launch -> launch.id to profiles.firstOrNull { it.id == launch.profileId } }
             val names = rows.associate { launch -> launch.id to workspaceLaunchName(launch, launchProfiles[launch.id]) }
             val missingProfile = stringResource(R.string.workspace_profile_missing)
