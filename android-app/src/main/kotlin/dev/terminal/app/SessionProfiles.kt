@@ -54,7 +54,7 @@ class SessionProfiles(context: Context) {
     fun environments(): List<Environment> = registry.transaction(builtIns()) { all() }
     fun resolve(profile: SessionProfile): SessionLaunchSpec = registry.transaction(builtIns()) { resolveLaunch(profile.resolve()) }
     fun save(profile: SessionProfile, newEnvironment: Environment): SessionProfile =
-        registry.transaction(builtIns()) { save(profile, newEnvironment) }
+        registry.transaction(builtIns()) { save(profile, newEnvironment) }.also { SshKeyCleanup.run(app) }
     fun save(profile: SessionProfile, newStorageName: String? = null) {
         registry.transaction(builtIns()) {
             val fresh = profile.environmentId == null && profile.storageId != "legacy" &&
@@ -62,8 +62,10 @@ class SessionProfiles(context: Context) {
             save(profile, if (fresh) Environment.create(profile.runtime,
                 newStorageName?.takeIf(String::isNotBlank) ?: EnvironmentRegistry.defaultEnvironmentName(profile.name), profile.storageId) else null)
         }
+        SshKeyCleanup.run(app)
     }
     fun delete(id: String) {
         registry.transaction(builtIns()) { deleteProfile(id, builtIns().any { it.id == id }) }
+        SshKeyCleanup.run(app)
     }
 }

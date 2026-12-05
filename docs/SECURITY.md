@@ -293,6 +293,19 @@ This prevents API-level credential disclosure, not malicious same-UID access.
 
 The non-exported log Activity only reads fixed app-private files; no intent-supplied path, runtime binding, privileged logcat access or guest command is accepted. Logging is enabled by default and can be disabled immediately across app processes without deleting history. Only metadata is recorded: timestamps, PID, stable identities, symbolic stages/status/exit codes and exception class names. Terminal input/output, commands, environment values, paths, URLs, exception messages and share tokens are excluded. Fields reject non-symbolic or oversized values, file reads and retention are bounded, and diagnostic I/O failures never interrupt runtime work. Disabled-period and pre-clear queued events are discarded. Copy places the filtered metadata on the Android clipboard only on explicit user action; deletion requires confirmation and does not stop VMs or sessions. Guest journals and console output are not collected.
 
+## Profile SSH keys
+
+A profile's SSH key picked from device storage is read once through the Android document
+picker (no persistent URI grant), validated as a text OpenSSH/PEM private key of at most
+4096 bytes, and copied to app-private `files/ssh-keys/` with owner-only permissions. Only
+the key's SHA-256 ID is stored in profiles, launch snapshots, workspaces and backups; the
+key itself is excluded from backups, logs and diagnostics. For each new SSH session the
+runtime service passes the content in the session-only `TERM_SSH_IDENTITY` variable; the
+launch shell writes an owner-only temporary file, unsets the variable and deletes the file
+when it exits. Processes of the same environment user can read the key while that session
+runs, as they could any key file in the environment. Unreferenced copies are deleted after
+profile save/delete. Passwords and passphrases are never stored; ssh keeps host-key checks.
+
 ## Native CLI resources and diagnostics
 
 The fixed Native CLI allowlist adds jq, curl, ssh, ssh-keygen, rg and vim; Git is

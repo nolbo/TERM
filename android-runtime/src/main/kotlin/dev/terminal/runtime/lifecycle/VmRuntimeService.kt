@@ -807,6 +807,11 @@ class VmRuntimeService : Service() {
                         key = { it.runtime to it.storageId },
                     ) { spec ->
                         val requestedRuntime = spec.runtime
+                        // Resolved before any runtime starts; the content never enters the stored launch snapshot.
+                        val sshIdentity = spec.ssh?.identityKey?.takeIf(String::isNotEmpty)?.let { id ->
+                            dev.terminal.runtime.session.SshKeyStore.inFilesDir(filesDir).read(id)
+                                ?: throw IllegalStateException("가져온 SSH 키를 찾을 수 없습니다. 프로필에서 키 파일을 다시 선택하세요")
+                        }
                         if (requestedRuntime == SessionRuntime.AVF) ConnectionDiagnostics.record("session.launch.request",
                             spec.environmentId?.value, details = mapOf("storage" to spec.storageId,
                                 "rows" to rows.toString(), "cols" to cols.toString()))
@@ -827,6 +832,7 @@ class VmRuntimeService : Service() {
                                 spec,
                                 runtimeEnvironment = buildMap {
                                     if ("TERM" !in spec.environment) put("TERM", preferences.getString(KEY_NATIVE_TERM, "xterm-256color").orEmpty())
+                                    sshIdentity?.let { put(dev.terminal.runtime.session.SshConnection.IDENTITY_ENV, it) }
                                     if (spec.runtime == SessionRuntime.NATIVE) put("TERM_SHARED_FOLDERS", JSONObject(sharedFolders.bindings(checkNotNull(spec.environmentId))
                                         .associate { binding -> binding.folder.name to binding.directory.path }).toString())
                                     if (preferences.getBoolean(KEY_KITTY_GRAPHICS, false) || grantKitty) {

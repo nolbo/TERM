@@ -13,16 +13,22 @@ class SshConnectionTest {
         "/bin/sh", listOf("-l"), startupCommand = startup, ssh = ssh)
 
     /** Runs the launch argv with a fake ssh that records its NUL-separated arguments. */
-    private fun run(spec: SessionLaunchSpec, home: File = temp.newFolder()): Pair<Int, List<String>> {
+    private fun run(spec: SessionLaunchSpec, home: File = temp.newFolder(),
+        env: Map<String, String> = emptyMap()): Pair<Int, List<String>> {
         val bin = temp.newFolder()
         val record = File(bin, "args")
         File(bin, "ssh").apply {
-            writeText("#!/bin/sh\nfor a in \"\$@\"; do printf '%s\\000' \"\$a\"; done > '${record.path}'\nprintf '%s' \"\$SSH_AUTH_SOCK\" > \"\$HOME/ssh-env\"\n")
+            writeText("#!/bin/sh\nfor a in \"\$@\"; do printf '%s\\000' \"\$a\"; done > '${record.path}'\nprintf '%s' \"\$SSH_AUTH_SOCK\" > \"\$HOME/ssh-env\"\n" +
+                "printf '%s' \"\${TERM_SSH_IDENTITY:-unset}\" > \"\$HOME/ssh-identity-env\"\n" +
+                "while [ \$# -gt 0 ]; do if [ \"\$1\" = -i ]; then cp \"\$2\" \"\$HOME/key-copy\"; " +
+                "ls -l \"\$2\" > \"\$HOME/key-mode\"; printf '%s' \"\$2\" > \"\$HOME/key-path\"; fi; shift; done\n")
             setExecutable(true)
         }
         val process = ProcessBuilder(spec.arguments()).redirectErrorStream(true).apply {
             environment()["PATH"] = bin.path + ":/usr/bin:/bin"
             environment()["HOME"] = home.path
+            environment()["TMPDIR"] = temp.root.path
+            environment().putAll(env)
         }.start()
         process.inputStream.readBytes()
         val status = process.waitFor()
@@ -88,5 +94,41 @@ class SshConnectionTest {
         assertTrue(runCatching { SshConnection("h", options = "-v\nreboot") }.isFailure)
         assertTrue(runCatching { SshConnection("h", remoteCommand = "a\u0000") }.isFailure)
         SshConnection("fe80::1%wlan0", 22, "user.name", options = "-v\t-4")
+    }
+
+    private val key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"
+
+    @Test fun importedKeyIsWrittenOwnerOnlyPassedToSshAndRemoved() {
+        val id = "a".repeat(64)
+        val ssh = SshConnection("host", user = "me", identityKey = id, identityKeyName = "id_ed25519")
+        assertEquals(ssh, SessionLaunchSpec.fromJson(profile(ssh).resolve().toJson().toString()).ssh)
+        assertFalse(profile(ssh).resolve().toJson().toString().contains("PRIVATE KEY"))
+        val home = temp.newFolder()
+        val (status, args) = run(profile(ssh, startup = "true").resolve(), home, mapOf(SshConnection.IDENTITY_ENV to key))
+        assertEquals(0, status)
+        val keyPath = File(home, "key-path").readText()
+        assertEquals(listOf("-l", "me", "-i", keyPath, "host"), args)
+        assertEquals(key + "\n", File(home, "key-copy").readText())
+        assertTrue(File(home, "key-mode").readText().startsWith("-rw-------"))
+        assertEquals("unset", File(home, "ssh-identity-env").readText())
+        assertFalse("temporary key must be deleted", File(keyPath).exists())
+        assertFalse(File(keyPath).parentFile!!.exists())
+    }
+
+    @Test fun importedKeyWithoutContentOrFailedPreCommandDoesNotConnectAndCleansUp() {
+        val ssh = SshConnection("host", identityKey = "b".repeat(64))
+        val (missing, none) = run(profile(ssh).resolve())
+        assertEquals(1, missing)
+        assertTrue(none.isEmpty())
+        val (failed, still) = run(profile(ssh.copy(localCommand = "exit 3")).resolve(), env = mapOf(SshConnection.IDENTITY_ENV to key))
+        assertEquals(3, failed)
+        assertTrue(still.isEmpty())
+        assertTrue(temp.root.listFiles()!!.none { it.name.startsWith("term-ssh.") })
+    }
+
+    @Test fun importedKeyAndPathAreExclusiveAndValidated() {
+        assertTrue(runCatching { SshConnection("h", identityFile = "~/k", identityKey = "c".repeat(64)) }.isFailure)
+        assertTrue(runCatching { SshConnection("h", identityKey = "../x") }.isFailure)
+        assertTrue(runCatching { SshConnection("h", identityKey = "c".repeat(64), identityKeyName = "a\nb") }.isFailure)
     }
 }

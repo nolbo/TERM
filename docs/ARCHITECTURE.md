@@ -533,9 +533,19 @@ ssh arguments, pre-connect command and remote command). It is not an execution
 environment: the session still starts in the profile's environment, runs the startup
 and pre-connect commands in its shell (a failing pre-connect command exits before
 connecting), then execs that environment's `ssh` client. A remote command runs with
-`ssh -t` and continues in the remote login shell. The launch snapshot stores only
-these settings; no password, passphrase or key material is stored or forwarded by the
-app, and the ssh client keeps its own host-key verification.
+`ssh -t` and continues in the remote login shell. The private key is either a path
+inside the environment or a key picked from device storage through the Android document
+picker. A picked key is validated (OpenSSH/PEM private key, at most 4096 bytes) and copied
+into app-private `files/ssh-keys/<sha256>.key` with owner-only permissions; the profile and
+launch snapshot hold only that ID and a display name. Because Userspace Linux and AVF cannot
+read app storage, the runtime service reads the key for each new session and passes it in
+the runtime-only `TERM_SSH_IDENTITY` session variable, which is never recorded in launch
+snapshots, workspaces or backups. The launch script writes it to an owner-only temporary
+file, unsets the variable, runs ssh (without exec, so a trap can delete the file when the
+shell exits) and fails before any runtime starts if the stored copy is missing. Keys that no
+saved profile, workspace or pending launch references are deleted after a profile save or
+delete; imports younger than one hour survive for unsaved editor drafts. Passwords and key
+passphrases are never stored, and the ssh client keeps its own host-key verification.
 
 The service stores each created session's profile ID and launch snapshot separately
 from the profile store and publishes them with authoritative session snapshots.

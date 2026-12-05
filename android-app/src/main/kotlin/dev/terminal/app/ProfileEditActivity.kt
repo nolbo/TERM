@@ -35,6 +35,7 @@ import dev.terminal.app.ui.runtimeTitleResource
 import dev.terminal.runtime.session.SessionProfile
 import dev.terminal.runtime.session.SessionRuntime
 import dev.terminal.runtime.session.SshConnection
+import dev.terminal.runtime.session.SshKeyStore
 import org.json.JSONArray
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -102,6 +103,15 @@ class ProfileEditActivity : TerminalActivity() {
             var sshPort by rememberSaveable { mutableStateOf(initial.ssh?.port?.toString().orEmpty()) }
             var sshUser by rememberSaveable { mutableStateOf(initial.ssh?.user.orEmpty()) }
             var sshIdentity by rememberSaveable { mutableStateOf(initial.ssh?.identityFile.orEmpty()) }
+            var sshKeySource by rememberSaveable { mutableStateOf(when {
+                initial.ssh?.identityKey?.isNotEmpty() == true -> SSH_KEY_DEVICE
+                initial.ssh?.identityFile?.isNotBlank() == true -> SSH_KEY_PATH
+                else -> SSH_KEY_NONE
+            }) }
+            var sshIdentityKey by rememberSaveable { mutableStateOf(initial.ssh?.identityKey.orEmpty()) }
+            var sshIdentityKeyName by rememberSaveable { mutableStateOf(initial.ssh?.identityKeyName.orEmpty()) }
+            var sshKeyError by rememberSaveable { mutableStateOf<String?>(null) }
+            var importingKey by remember { mutableStateOf(false) }
             var sshOptions by rememberSaveable { mutableStateOf(initial.ssh?.options.orEmpty()) }
             var sshLocalCommand by rememberSaveable { mutableStateOf(initial.ssh?.localCommand.orEmpty()) }
             var sshRemoteCommand by rememberSaveable { mutableStateOf(initial.ssh?.remoteCommand.orEmpty()) }
@@ -129,6 +139,24 @@ class ProfileEditActivity : TerminalActivity() {
             var dirty by rememberSaveable { mutableStateOf(false) }
             var discard by rememberSaveable { mutableStateOf(false) }
             var deleting by rememberSaveable { mutableStateOf(false) }
+            val keyPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                importingKey = true
+                sshKeyError = null
+                scope.launch {
+                    try {
+                        runStorageOperation { withContext(Dispatchers.IO) { importSshKey(this@ProfileEditActivity, uri) } }
+                            .onSuccess { (keyId, keyName) ->
+                                sshIdentityKey = keyId
+                                sshIdentityKeyName = keyName
+                                dirty = true
+                            }.onFailure { sshKeyError = it.message ?: getString(R.string.profile_ssh_key_import_failed) }
+                    } finally {
+                        importingKey = false
+                    }
+                }
+            }
             val editing = source != null && initial.id == source.id
             val back = { if (dirty) discard = true else finish() }
             fun updateAutomaticName(environmentName: String? = null) {
@@ -173,9 +201,15 @@ class ProfileEditActivity : TerminalActivity() {
                             val profile = SessionProfile(id, name.trim(), SessionRuntime.valueOf(runtime), shell,
                                 parseProfileArguments(arguments), cwd, parseProfileEnvironment(environment), startup, storageId, icon, palette?.split(','),
                                 if (fresh) null else selectedEnvironmentId.takeIf(String::isNotEmpty)?.let(::EnvironmentId),
-                                if (!sshEnabled) null else SshConnection(sshHost.trim(), sshPort.trim().takeIf(String::isNotEmpty)?.let {
-                                    requireNotNull(it.toIntOrNull()) { "SSH port must be between 1 and 65535" }
-                                }, sshUser.trim(), sshIdentity.trim(), sshOptions.trim(), sshLocalCommand, sshRemoteCommand))
+                                if (!sshEnabled) null else {
+                                    require(sshKeySource != SSH_KEY_DEVICE || sshIdentityKey.isNotEmpty()) { getString(R.string.profile_ssh_key_required) }
+                                    SshConnection(sshHost.trim(), sshPort.trim().takeIf(String::isNotEmpty)?.let {
+                                        requireNotNull(it.toIntOrNull()) { "SSH port must be between 1 and 65535" }
+                                    }, sshUser.trim(), if (sshKeySource == SSH_KEY_PATH) sshIdentity.trim() else "",
+                                        sshOptions.trim(), sshLocalCommand, sshRemoteCommand,
+                                        if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKey else "",
+                                        if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKeyName else "")
+                                })
                             withContext(Dispatchers.IO) {
                                 if (fresh) store.save(profile, Environment.create(profile.runtime,
                                     freshStorageName.ifBlank { EnvironmentRegistry.defaultEnvironmentName(name) }, freshStorageId, EnvironmentId(freshEnvironmentId),
@@ -319,8 +353,28 @@ class ProfileEditActivity : TerminalActivity() {
                                 valid = ::sshPortValid) { sshPort = it.trim(); dirty = true }
                             ProfileField(R.string.profile_ssh_user, sshUser, hint = R.string.profile_ssh_user_hint,
                                 valid = { runCatching { SshConnection("localhost", user = it.trim()) }.isSuccess }) { sshUser = it.trim(); dirty = true }
-                            ProfileField(R.string.profile_ssh_identity, sshIdentity, hint = R.string.profile_ssh_identity_hint,
-                                valid = { runCatching { SshConnection("localhost", identityFile = it.trim()) }.isSuccess }) { sshIdentity = it.trim(); dirty = true }
+                            SettingsChoiceRow(stringResource(R.string.profile_ssh_key), null, listOf(
+                                SettingsChoice(stringResource(R.string.profile_ssh_key_none), SSH_KEY_NONE),
+                                SettingsChoice(stringResource(R.string.profile_ssh_key_device), SSH_KEY_DEVICE),
+                                SettingsChoice(stringResource(R.string.profile_ssh_key_path), SSH_KEY_PATH),
+                            ), sshKeySource, confirmLabel = R.string.confirm) {
+                                if (it != sshKeySource) { sshKeySource = it; sshKeyError = null; dirty = true }
+                            }
+                            when (sshKeySource) {
+                                SSH_KEY_DEVICE -> ListItem(onClick = { keyPicker.launch(arrayOf("*/*")) }, enabled = !importingKey && !saving,
+                                    supportingContent = { Text(when {
+                                        importingKey -> stringResource(R.string.profile_ssh_key_importing)
+                                        sshKeyError != null -> requireNotNull(sshKeyError)
+                                        sshIdentityKey.isEmpty() -> stringResource(R.string.profile_ssh_key_device_hint)
+                                        else -> sshIdentityKeyName.ifBlank { stringResource(R.string.profile_ssh_key_imported) }
+                                    }, color = if (sshKeyError != null) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
+                                    verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+                                    colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(if (sshIdentityKey.isEmpty()) R.string.profile_ssh_key_choose else R.string.profile_ssh_key_change))
+                                }
+                                SSH_KEY_PATH -> ProfileField(R.string.profile_ssh_identity, sshIdentity, hint = R.string.profile_ssh_identity_hint,
+                                    valid = { runCatching { SshConnection("localhost", identityFile = it.trim()) }.isSuccess }) { sshIdentity = it.trim(); dirty = true }
+                            }
                             ProfileField(R.string.profile_ssh_options, sshOptions, hint = R.string.profile_ssh_options_hint,
                                 valid = { runCatching { SshConnection("localhost", options = it) }.isSuccess }) { sshOptions = it.trim(); dirty = true }
                             ProfileField(R.string.profile_ssh_local_command, sshLocalCommand, false,
@@ -367,7 +421,12 @@ class ProfileEditActivity : TerminalActivity() {
         }
     }
 
-    companion object { const val EXTRA_CONFIRM_IMAGE_INSTALL = "confirm_avf_image_install" }
+    companion object {
+        const val EXTRA_CONFIRM_IMAGE_INSTALL = "confirm_avf_image_install"
+        private const val SSH_KEY_NONE = "none"
+        private const val SSH_KEY_DEVICE = "device"
+        private const val SSH_KEY_PATH = "path"
+    }
 }
 
 @Composable private fun ProfileActions(
@@ -419,6 +478,30 @@ class ProfileEditActivity : TerminalActivity() {
             role = Role.Switch
             toggleableState = androidx.compose.ui.state.ToggleableState(checked)
         }) { Text(stringResource(title)) }
+}
+
+/** Copies a picked private key into the app-private store; returns its ID and display name. */
+internal fun importSshKey(context: android.content.Context, uri: android.net.Uri): Pair<String, String> {
+    val resolver = context.contentResolver
+    val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }.orEmpty().filterNot(Char::isISOControl).take(128)
+    val bytes = requireNotNull(resolver.openInputStream(uri)) { context.getString(R.string.profile_ssh_key_import_failed) }.use { input ->
+        val output = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(1024)
+        while (output.size() <= SshKeyStore.MAX_BYTES) {
+            val read = input.read(chunk)
+            if (read < 0) break
+            output.write(chunk, 0, read)
+        }
+        val buffer = output.toByteArray()
+        require(buffer.size <= SshKeyStore.MAX_BYTES) { context.getString(R.string.profile_ssh_key_too_large, SshKeyStore.MAX_BYTES) }
+        buffer
+    }
+    val text = runCatching { SshKeyStore.normalize(bytes) }.getOrElse {
+        throw IllegalArgumentException(context.getString(R.string.profile_ssh_key_invalid))
+    }
+    return SshKeyStore.inFilesDir(context.filesDir).import(text.toByteArray()) to name
 }
 
 internal fun sshHostValid(value: String): Boolean = runCatching { SshConnection(value.trim()) }.isSuccess

@@ -148,7 +148,20 @@
     <string name="profile_ssh_port_hint">1–65535. Leave empty to use the ssh default (22 or ssh config).</string>
     <string name="profile_ssh_user">User name</string>
     <string name="profile_ssh_user_hint">Leave empty to use the ssh default.</string>
-    <string name="profile_ssh_identity">Private key file</string>
+    <string name="profile_ssh_identity">Key file path in the environment</string>
+    <string name="profile_ssh_key">Private key</string>
+    <string name="profile_ssh_key_none">None</string>
+    <string name="profile_ssh_key_device">Choose from device storage</string>
+    <string name="profile_ssh_key_path">File path in the environment</string>
+    <string name="profile_ssh_key_choose">Choose key file</string>
+    <string name="profile_ssh_key_change">Change key file</string>
+    <string name="profile_ssh_key_device_hint">Pick a private key with the Android file picker; the app keeps a private copy. Works in every environment and is not included in backups.</string>
+    <string name="profile_ssh_key_imported">Imported key</string>
+    <string name="profile_ssh_key_importing">Importing key file…</string>
+    <string name="profile_ssh_key_required">Choose an SSH key file from device storage</string>
+    <string name="profile_ssh_key_import_failed">Cannot read the key file</string>
+    <string name="profile_ssh_key_too_large">The key file must be at most %1$d bytes</string>
+    <string name="profile_ssh_key_invalid">Not an OpenSSH or PEM private key file</string>
     <string name="profile_ssh_identity_hint">Path of a private key inside the environment; ~/ means the session home. For example: ~/.ssh/id_ed25519. Key contents and passphrases are not stored.</string>
     <string name="profile_ssh_options">Additional SSH options</string>
     <string name="profile_ssh_options_hint">Arguments passed to ssh as-is, using shell syntax. For example: -o ServerAliveInterval=30 -J jump@bastion</string>
