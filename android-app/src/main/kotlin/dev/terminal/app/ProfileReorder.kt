@@ -31,24 +31,17 @@ import dev.terminal.app.ui.ProfileIcon
 import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.runtimeTitleResource
 import dev.terminal.runtime.session.SessionProfile
-import dev.terminal.runtime.session.SessionRuntime
 import kotlin.math.roundToInt
 
 @Composable
 internal fun ProfileReorderList(profiles: List<SessionProfile>, editing: Boolean,
-    installedImages: Map<String, Boolean>, scroll: ScrollState, viewport: () -> Rect?,
+    scroll: ScrollState, viewport: () -> Rect?,
     onReorder: (List<String>) -> Unit, onEdit: (SessionProfile) -> Unit) {
     SettingsReorderList(profiles, editing, scroll, viewport, onReorder, onEdit,
         itemId = { it.id }, itemName = { it.name },
         leadingIcon = { ProfileIcon(it.icon, it.runtime.wireName) },
         supportingContent = { profile ->
-            val detail = stringResource(runtimeTitleResource(profile.runtime.wireName)) + " · " + profile.shell
-            Text(detail + if (profile.runtime == SessionRuntime.AVF) "\n" + stringResource(R.string.avf_profile_image_status,
-                stringResource(when (installedImages[profile.storageId]) {
-                    true -> R.string.avf_image_installed
-                    false -> R.string.avf_image_not_installed
-                    null -> R.string.avf_image_checking
-                })) else "")
+            Text(stringResource(runtimeTitleResource(profile.runtime.wireName)) + " · " + profile.shell)
         })
 }
 

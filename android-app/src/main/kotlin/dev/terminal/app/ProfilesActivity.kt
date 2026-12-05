@@ -27,35 +27,18 @@ import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
 import dev.terminal.runtime.session.SessionProfile
-import dev.terminal.runtime.session.SessionRuntime
-import dev.terminal.runtime.image.AvfImageInstallSnapshot
-import dev.terminal.runtime.image.AvfImageInstallMonitor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 class ProfilesActivity : TerminalActivity() {
     private var revision by mutableStateOf(0)
-    private var imageInstallations by mutableStateOf(emptyList<AvfImageInstallSnapshot>())
     override fun onResume() { super.onResume(); revision++ }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AvfImageInstallMonitor(this).observe(this) { imageInstallations = it }
         val store = SessionProfiles(this)
         compose {
             var profiles by remember(revision) { mutableStateOf(store.all()) }
             var editing by rememberSaveable { mutableStateOf(false) }
             val scroll = rememberScrollState()
             var viewport by remember { mutableStateOf<Rect?>(null) }
-            var installedImages by remember { mutableStateOf(emptyMap<String, Boolean>()) }
-            LaunchedEffect(profiles, revision, imageInstallations) {
-                installedImages = withContext(Dispatchers.IO) {
-                    val distributions = store.environments().associate { it.storage.id to it.distribution?.avfDistribution }
-                    profiles.filter { it.runtime == SessionRuntime.AVF }.map { it.storageId }.distinct()
-                        .associateWith { storageId -> dev.terminal.image.AvfImageVerifier.hasInstalledImage(
-                            dev.terminal.runtime.session.SessionStorage.root(filesDir, SessionRuntime.AVF, storageId).toPath(),
-                            distributions[storageId]) }
-                }
-            }
             val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
             val editLabel = stringResource(if (editing) R.string.toolbar_done else R.string.toolbar_edit)
             SettingsPageScaffold(stringResource(R.string.profiles), { finish() }, floatingActionButton = {
@@ -86,7 +69,7 @@ class ProfilesActivity : TerminalActivity() {
                     if (profiles.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.profile_list), Modifier.padding(start = 16.dp, bottom = 8.dp),
                             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        ProfileReorderList(profiles, editing, installedImages, scroll, { viewport }, onReorder = { ids ->
+                        ProfileReorderList(profiles, editing, scroll, { viewport }, onReorder = { ids ->
                             store.reorder(ids)
                             profiles = store.all()
                         }, onEdit = ::edit)

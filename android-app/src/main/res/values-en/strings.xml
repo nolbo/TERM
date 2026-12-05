@@ -232,7 +232,6 @@
     <string name="avf_image_installed">Installed</string>
     <string name="avf_image_not_installed">Not installed</string>
     <string name="avf_image_checking">Checking installation status</string>
-    <string name="avf_profile_image_status">Distribution image · %1$s</string>
     <string name="avf_image_install">Install image</string>
     <string name="avf_image_save_first">Save the execution environment before installing the image.</string>
     <string name="avf_image_install_confirm_title">Install the AVF Linux image?</string>
