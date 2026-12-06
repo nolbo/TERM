@@ -69,12 +69,14 @@ unsafe fn store(scratch: &mut Scratch, source: Source, stat: &Stat, value: &[u8]
 }
 
 /// The capabilities the guest sees on a file of the session: none unless
-/// the marker is there and the file was not written since they were set.
+/// the marker is there and, for a regular file, it was not written since
+/// they were set. A directory is never written, and its time changes with
+/// its entries.
 unsafe fn current(scratch: &mut Scratch, source: Source, stat: &Stat) -> Option<Record> {
     if !marked(stat.mode) {
         return None;
     }
-    load(scratch, source).filter(|record| record.applies_to(fingerprint(stat)))
+    load(scratch, source).filter(|record| stat.mode & S_IFMT != S_IFREG || record.applies_to(fingerprint(stat)))
 }
 
 /// `getxattr`, `setxattr` or `removexattr` of `security.capability`, with
@@ -155,7 +157,7 @@ pub unsafe fn for_exec(scratch: &mut Scratch, fd: i32, stat: &Stat) -> Option<Fi
 /// old one cannot revive it.
 pub unsafe fn before_times(scratch: &mut Scratch, source: Source, follow: bool) -> Option<Record> {
     let stat = meta::stat_of(source, follow).ok()?;
-    if !marked(stat.mode) || !owned(source, &stat) {
+    if stat.mode & S_IFMT != S_IFREG || !marked(stat.mode) || !owned(source, &stat) {
         return None;
     }
     let record = load(scratch, source)?;

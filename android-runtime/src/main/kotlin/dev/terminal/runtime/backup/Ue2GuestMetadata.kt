@@ -89,21 +89,78 @@ internal data class Ue2GuestMeta(val uid: Long, val gid: Long, val mode: Int, va
     }
 }
 
-/** Reads ue2's record attribute. Callers never pass a symbolic link (they cannot carry one). */
-internal fun interface Ue2Xattrs {
-    /** The value of [Ue2GuestMeta.NAME] on [path]; null when it has none. Any other failure throws. */
-    fun read(path: Path): ByteArray?
+/** Reads and writes ue2's attributes. Callers never pass a symbolic link (they cannot carry one). */
+internal interface Ue2Xattrs {
+    /** The value of [name] on [path]; null when it has none. Any other failure throws. */
+    fun read(path: Path, name: String = Ue2GuestMeta.NAME): ByteArray?
+
+    /** Sets [name] on [path] to [value]. */
+    fun write(path: Path, name: String, value: ByteArray)
 
     companion object {
-        /** `getxattr(2)` through Android's libcore; ENODATA is the only answer that means "no record". */
-        val ANDROID = Ue2Xattrs { path ->
-            try {
-                android.system.Os.getxattr(path.toString(), Ue2GuestMeta.NAME)
+        /** `getxattr(2)`/`setxattr(2)` through Android's libcore; ENODATA is the only "absent" answer. */
+        val ANDROID = object : Ue2Xattrs {
+            override fun read(path: Path, name: String): ByteArray? = try {
+                android.system.Os.getxattr(path.toString(), name)
             } catch (failure: android.system.ErrnoException) {
                 if (failure.errno == android.system.OsConstants.ENODATA) null
                 else throw IOException(runtimeText(R.string.l10n_rt_ue2_record_unreadable, path.fileName, failure.message.orEmpty()), failure)
             }
+
+            override fun write(path: Path, name: String, value: ByteArray) {
+                try {
+                    android.system.Os.setxattr(path.toString(), name, value, 0)
+                } catch (failure: android.system.ErrnoException) {
+                    throw IOException(runtimeText(R.string.l10n_rt_ue2_record_unreadable, path.fileName, failure.message.orEmpty()), failure)
+                }
+            }
         }
+    }
+}
+
+/**
+ * The guest's file capabilities (`security.capability`), which ue2 keeps in `user.ue2.c` with the
+ * modification time and size the file had when they were set (`ue2_core::caps::Record`). A regular
+ * file written since has none, as Linux drops them on a write; a directory keeps them.
+ */
+internal object Ue2Capabilities {
+    const val NAME = "user.ue2.c"
+    private val MAGIC = "UE2C".toByteArray(Charsets.US_ASCII)
+    private const val HEADER = 24
+    private const val REVISION_MASK = -0x1000000 // 0xff000000
+    private const val REVISION_2 = 0x02000000
+    private const val REVISION_3 = 0x03000000
+
+    /** A value as `setxattr` stores it: revision 2 (20 bytes) or revision 3 (24 bytes). */
+    fun isValidValue(value: ByteArray): Boolean {
+        if (value.size != 20 && value.size != 24) return false
+        val revision = ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN).int and REVISION_MASK
+        return (value.size == 20 && revision == REVISION_2) || (value.size == 24 && revision == REVISION_3)
+    }
+
+    private fun fingerprint(attributes: BasicFileAttributes): Pair<Long, Long> {
+        val nanos = attributes.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS)
+        return Math.floorDiv(nanos, 1_000_000_000L) to Math.floorMod(nanos, 1_000_000_000L)
+    }
+
+    /** The value a record holds for a file with [attributes], or null when none applies. */
+    fun decode(record: ByteArray?, attributes: BasicFileAttributes): ByteArray? {
+        if (record == null || record.size <= HEADER || !record.copyOfRange(0, 4).contentEquals(MAGIC)) return null
+        val buffer = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN)
+        val nanos = buffer.getInt(4).toLong() and 0xffffffffL
+        val seconds = buffer.getLong(8)
+        val size = buffer.getLong(16)
+        val value = record.copyOfRange(HEADER, record.size)
+        if (!isValidValue(value)) return null
+        if (attributes.isRegularFile && (seconds to nanos != fingerprint(attributes) || size != attributes.size())) return null
+        return value
+    }
+
+    /** The record for [value] on a file with [attributes]. */
+    fun encode(value: ByteArray, attributes: BasicFileAttributes): ByteArray {
+        val (seconds, nanos) = fingerprint(attributes)
+        return ByteBuffer.allocate(HEADER + value.size).order(ByteOrder.LITTLE_ENDIAN).put(MAGIC).putInt(nanos.toInt())
+            .putLong(seconds).putLong(attributes.size()).put(value).array()
     }
 }
 
@@ -115,10 +172,15 @@ internal fun interface Ue2Xattrs {
  */
 class Ue2GuestView internal constructor(val store: Path?, private val realUid: Long, private val realGid: Long,
     private val xattrs: Ue2Xattrs) {
-    /** [content] holds the data; [identity] groups the names of one file (object or inode). */
-    internal data class Entry(val content: Path, val identity: Any, val attributes: BasicFileAttributes, val meta: Ue2GuestMeta,
-        val hostKind: Int) {
+    /**
+     * [content] holds the data; [identity] groups the names of one file (object or inode);
+     * [capabilities] is the guest's `security.capability` value, if any.
+     */
+    internal class Entry(val content: Path, val identity: Any, val attributes: BasicFileAttributes, val meta: Ue2GuestMeta,
+        val hostKind: Int, val capabilities: ByteArray? = null) {
         val needsRecord: Boolean get() = meta.needsRecord(hostKind)
+        /** Whether a restore must apply something to it: a record or capabilities. */
+        val needsRestore: Boolean get() = needsRecord || capabilities != null
     }
 
     internal fun entry(path: Path, attributes: BasicFileAttributes): Entry {
@@ -129,10 +191,23 @@ class Ue2GuestView internal constructor(val store: Path?, private val realUid: L
                 Files.readAttributes(data, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
             } catch (_: IOException) { null }
             requireUser(dataAttributes?.isRegularFile == true, R.string.l10n_rt_ue2_link_data_missing, path.fileName)
-            return Entry(data, "ue2-object:${stub.objectNumber}", dataAttributes!!, view(data), Ue2GuestMeta.S_IFREG)
+            return Entry(data, "ue2-object:${stub.objectNumber}", dataAttributes!!, view(data), Ue2GuestMeta.S_IFREG,
+                capabilities(data, dataAttributes))
         }
         val kind = if (attributes.isDirectory) Ue2GuestMeta.S_IFDIR else Ue2GuestMeta.S_IFREG
-        return Entry(path, attributes.fileKey() ?: path, attributes, view(path), kind)
+        return Entry(path, attributes.fileKey() ?: path, attributes, view(path), kind, capabilities(path, attributes))
+    }
+
+    /**
+     * The guest's capabilities on a file of the Environment, as the engine's `caps::current`:
+     * only with the marker, which every file with capabilities carries, and owner read.
+     */
+    internal fun capabilities(path: Path, attributes: BasicFileAttributes): ByteArray? {
+        val unix = Files.readAttributes(path, "unix:mode,uid", NOFOLLOW_LINKS)
+        val mode = unix["mode"] as Int
+        val uid = (unix["uid"] as Int).toLong() and Ue2GuestMeta.ID_MASK
+        if (uid != realUid || !Ue2GuestMeta.marked(mode) || mode and OWNER_READ == 0) return null
+        return Ue2Capabilities.decode(xattrs.read(path, Ue2Capabilities.NAME), attributes)
     }
 
     internal fun view(path: Path): Ue2GuestMeta {
@@ -168,7 +243,17 @@ internal class Ue2RestorePlan {
     val directories = mutableListOf<Pair<Path, Long>>()
     /** Device nodes, which ue2 creates during the command, and their archived times. */
     val deviceTimes = linkedMapOf<String, Long>()
-    val isEmpty: Boolean get() = links.isEmpty() && records.isEmpty()
+    /** File capabilities, applied once every time is final (see [Ue2Capabilities]). */
+    val capabilities = linkedMapOf<String, ByteArray>()
+    /** Nothing for the engine command to do. */
+    val commandIsEmpty: Boolean get() = links.isEmpty() && records.isEmpty()
+    val isEmpty: Boolean get() = commandIsEmpty && capabilities.isEmpty()
+
+    fun capabilities(name: String, value: ByteArray) {
+        require(Ue2Capabilities.isValidValue(value) && records[name]?.isDevice != true) { "Invalid ue2 capabilities: $name" }
+        guestPath(name)
+        capabilities[name] = value
+    }
 
     /** The host mode Kotlin gives a directory record; 0700 when ue2 still has to apply [guest]. */
     fun directory(name: String, permissions: Int, guest: Ue2GuestMeta?): Int {
@@ -317,7 +402,7 @@ class Ue2RestoreSupport internal constructor(
             Files.setAttribute(rootfs, "unix:mode", rootfsMode)
         }
         checkCancellation()
-        if (!plan.isEmpty) {
+        if (!plan.commandIsEmpty) {
             val list = rootfs.resolve(Ue2RestorePlan.LIST)
             try {
                 Files.newBufferedWriter(list, Charsets.UTF_8, CREATE_NEW, WRITE).use(plan::writeList)
@@ -344,9 +429,35 @@ class Ue2RestoreSupport internal constructor(
         plan.deviceTimes.forEach { (name, time) -> setTime(root, root.resolve(name), time, directory = false) }
         // The marker, the list and new names changed directory times; ue2 never stubs a directory.
         plan.directories.asReversed().forEach { (directory, time) -> setTime(root, directory, time, directory = true) }
+        // Last, as a record names the file's time and size: give each file its capabilities and the
+        // marker that tells the engine to look for them, keeping the guest view it has.
+        val view = Ue2GuestView(store.takeIf { linkStore }, realUid, realGid, xattrs)
+        plan.capabilities.forEach { (name, value) ->
+            checkCancellation()
+            val path = root.resolve(name)
+            val attributes = untrusted(root, path)?.takeIf { it.isDirectory || it.isRegularFile }
+                ?: userError(R.string.l10n_rt_ue2_meta_not_restored, Ue2RestorePlan.guestPath(name))
+            val entry = view.entry(path, attributes)
+            val mode = Files.getAttribute(entry.content, "unix:mode", NOFOLLOW_LINKS) as Int
+            if (!Ue2GuestMeta.marked(mode)) {
+                // The marked host mode first: it gives the owner the write access a user attribute
+                // needs, and a marked file without a record still shows the same default view.
+                val owner = if (entry.hostKind == Ue2GuestMeta.S_IFDIR) OWNER_DIRECTORY else OWNER_READ_WRITE
+                Files.setAttribute(entry.content, "unix:mode", entry.meta.permissions or owner or Ue2GuestMeta.MARK)
+                xattrs.write(entry.content, Ue2GuestMeta.NAME, entry.meta.encode())
+            }
+            val now = Files.readAttributes(entry.content, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            xattrs.write(entry.content, Ue2Capabilities.NAME, Ue2Capabilities.encode(value, now))
+            val restored = view.entry(path, untrusted(root, path)!!)
+            if (!(restored.capabilities contentEquals value && restored.meta == entry.meta))
+                userError(R.string.l10n_rt_ue2_meta_not_restored, Ue2RestorePlan.guestPath(name))
+        }
     }
 
     private companion object {
+        const val OWNER_DIRECTORY = 448 // 0700
+        const val OWNER_READ_WRITE = 384 // 0600
+
         /**
          * The attributes of [path] below [root], read without following it, or null when it is
          * missing. Fails when any directory on the way is not a real directory (a symbolic link).

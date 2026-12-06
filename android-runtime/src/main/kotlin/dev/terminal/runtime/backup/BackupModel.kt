@@ -31,7 +31,7 @@ data class BackupManifest(
         require(storageFormat in FORMATS)
         require((source.runtime == EnvironmentRuntime.NATIVE) == (storageFormat == "native-data-1"))
         // A ue2 Environment's archive carries the guest view; only it uses that format.
-        require((engine == RootlessEngine.UE2) == (storageFormat == UE2_GUEST_VIEW)) { "Backup storage format does not match its engine" }
+        require((engine == RootlessEngine.UE2) == (storageFormat in UE2_FORMATS)) { "Backup storage format does not match its engine" }
         requireUser(engine == null || workspace == BackupWorkspace.NONE, UE2_WORKSPACE_REFUSED)
         require(bytes in 0..BackupLimits.MAX_BYTES && entries in 1..BackupLimits.MAX_ENTRIES && createdAt >= 0)
         require(profiles.size <= 256 && profiles.all {
@@ -63,7 +63,10 @@ data class BackupManifest(
     companion object {
         /** The guest view of a ue2 Environment (version 2). Readers before it reject version 2 first. */
         const val UE2_GUEST_VIEW = "ue2-guest-view-1"
-        val FORMATS = setOf("native-data-1", "native-hardlinks-1", "emulated-hardlinks-1", "legacy-emulated-hardlinks", UE2_GUEST_VIEW)
+        /** The guest view with file capabilities, which apps before it would silently drop. */
+        const val UE2_GUEST_VIEW_CAPABILITIES = "ue2-guest-view-2"
+        val UE2_FORMATS = setOf(UE2_GUEST_VIEW, UE2_GUEST_VIEW_CAPABILITIES)
+        val FORMATS = setOf("native-data-1", "native-hardlinks-1", "emulated-hardlinks-1", "legacy-emulated-hardlinks") + UE2_FORMATS
         fun fromJson(json: JSONObject): BackupManifest {
             if (json.getString("format") != "TERM" || json.getInt("version") !in 1..2 || json.getString("compression") != "gzip")
                 throw UnsupportedBackupFormatException("Unsupported TERM backup format/version")

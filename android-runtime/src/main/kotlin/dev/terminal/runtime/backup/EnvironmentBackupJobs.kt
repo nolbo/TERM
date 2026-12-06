@@ -183,8 +183,12 @@ internal class EnvironmentBackupJobs(
                 "workspace" to if (legacy) File(files, "workspace").toPath() else root.resolve("workspace")),
                 buildSet { add("home"); if (kind == BackupKind.FULL) add("rootfs"); if (workspace != BackupWorkspace.NONE) add("workspace") },
                 environment.runtime == EnvironmentRuntime.ROOTLESS, ue2 = view)
+            val inventory = archive.inventory(source)
             val format = if (environment.runtime == EnvironmentRuntime.NATIVE) "native-data-1"
-            else if (ue2) BackupManifest.UE2_GUEST_VIEW else {
+            else if (ue2) {
+                // Archives without capabilities stay readable by apps that do not know them.
+                if (inventory.ue2Capabilities > 0) BackupManifest.UE2_GUEST_VIEW_CAPABILITIES else BackupManifest.UE2_GUEST_VIEW
+            } else {
                 val restored = if (Files.notExists(root.resolve("rootfs"), NOFOLLOW_LINKS)) RootlessStorageFormat.restoredDataFormat(root) else null
                 when (restored ?: RootlessStorageFormat.resolveForLaunch(root.resolve("rootfs"))) {
                     RootlessStorageFormat.LaunchFormat.NATIVE -> "native-hardlinks-1"
@@ -194,7 +198,6 @@ internal class EnvironmentBackupJobs(
                     RootlessStorageFormat.LaunchFormat.UE2_LINK_STORE -> throw RuntimeUserArgumentException(R.string.l10n_rt_ue2_link_store_proot_backup)
                 }
             }
-            val inventory = archive.inventory(source)
             // Refused before the document is written: a Data restore has no rootfs to apply these in.
             requireUser(!ue2 || kind == BackupKind.FULL || inventory.ue2Commands == 0, UE2_DATA_NEEDS_FULL)
             // The host UI resolves dynamic built-in defaults (including the Native shell choice).

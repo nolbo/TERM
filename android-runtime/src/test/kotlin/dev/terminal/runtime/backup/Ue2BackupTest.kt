@@ -40,7 +40,21 @@ class Ue2BackupTest {
     // Records follow the inode, as the extended attribute does.
     private val xattrs = hashMapOf<Any, ByteArray>()
     private fun key(path: Path): Any = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS).fileKey()
-    private val reader = Ue2Xattrs { path -> xattrs[key(path)] }
+    private val capabilityRecords = hashMapOf<Any, ByteArray>()
+    private val reader = object : Ue2Xattrs {
+        override fun read(path: Path, name: String): ByteArray? = when (name) {
+            Ue2GuestMeta.NAME -> xattrs[key(path)]
+            Ue2Capabilities.NAME -> capabilityRecords[key(path)]
+            else -> null
+        }
+        override fun write(path: Path, name: String, value: ByteArray) {
+            when (name) {
+                Ue2GuestMeta.NAME -> xattrs[key(path)] = value
+                Ue2Capabilities.NAME -> capabilityRecords[key(path)] = value
+                else -> fail("unexpected attribute $name")
+            }
+        }
+    }
     private val uid by lazy { (Files.getAttribute(temporary.root.toPath(), "unix:uid") as Int).toLong() }
     private val gid by lazy { (Files.getAttribute(temporary.root.toPath(), "unix:gid") as Int).toLong() }
 
@@ -234,8 +248,9 @@ class Ue2BackupTest {
 
     private fun manifest(f: Fixture, full: Boolean = true): BackupManifest {
         val inventory = TermBackupArchive().inventory(source(f, full))
+        val format = if (inventory.ue2Capabilities > 0) BackupManifest.UE2_GUEST_VIEW_CAPABILITIES else BackupManifest.UE2_GUEST_VIEW
         return BackupManifest(if (full) BackupKind.FULL else BackupKind.DATA, f.environment, "arm64-v8a", "0.15.0-test",
-            BackupManifest.UE2_GUEST_VIEW, BackupWorkspace.NONE, emptyList(), inventory.bytes, inventory.entries)
+            format, BackupWorkspace.NONE, emptyList(), inventory.bytes, inventory.entries)
     }
 
     private fun backup(f: Fixture, full: Boolean = true, password: String = ""): ByteArray = ByteArrayOutputStream().also {
@@ -343,7 +358,10 @@ class Ue2BackupTest {
         val malformed = write(root, "malformed", "x").also { Files.setAttribute(it, "unix:mode", 896 or 420); xattrs[key(it)] = ByteArray(24) }
         assertEquals(meta(0, 0, reg(932)), view.view(malformed))
         // Any failure other than "no record" stops the backup instead of dropping metadata.
-        val failing = Ue2GuestView(null, uid, gid) { throw IOException("EACCES") }
+        val failing = Ue2GuestView(null, uid, gid, object : Ue2Xattrs {
+            override fun read(path: Path, name: String): ByteArray? = throw IOException("EACCES")
+            override fun write(path: Path, name: String, value: ByteArray) = throw IOException("EACCES")
+        })
         assertTrue(runCatching { failing.view(owned) }.exceptionOrNull() is IOException)
         assertEquals("unmarked files never read the attribute", meta(0, 0, reg(420)), failing.view(plain))
         // Without owner read the engine's getxattr fails with EACCES and it shows the default view.
@@ -443,6 +461,62 @@ class Ue2BackupTest {
         Files.writeString(root.resolve("home/.profile"), "restored only")
         assertEquals("export TEST=1\n", Files.readString(f.home.resolve(".profile")))
         assertEquals(2, f.registry.transaction { all() }.size)
+    }
+
+    /** A `security.capability` value: revision 2, the effective flag and [permitted]. */
+    private fun capabilityValue(permitted: Int): ByteArray = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(0x02000001).putInt(permitted).putInt(0).putInt(0).putInt(0).array()
+
+    /** What the engine's `caps::store` leaves: the marker with a record, then the capabilities. */
+    private fun setCapabilities(path: Path, value: ByteArray) {
+        val view = Ue2GuestView(null, uid, gid, reader)
+        val meta = view.view(path)
+        if (!Ue2GuestMeta.marked(Files.getAttribute(path, "unix:mode") as Int)) {
+            xattrs[key(path)] = meta.encode()
+            Files.setAttribute(path, "unix:mode", meta.permissions or 384 or Ue2GuestMeta.MARK)
+        }
+        capabilityRecords[key(path)] = Ue2Capabilities.encode(value, Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS))
+    }
+
+    @Test fun capabilitiesSurviveBackupAndRestoreAndNeedTheNewFormat() {
+        val f = fixture(linkStore = false)
+        val ping = write(f.rootfs, "usr/bin/ping", "ping").also { Files.setAttribute(it, "unix:mode", 365) } // 0555
+        val raw = capabilityValue(1 shl 13)
+        setCapabilities(ping, raw)
+        val tool = write(f.rootfs, "usr/local/bin/tool", "tool").also { store(it, meta(1000, 1000, reg(488))) } // 1000:1000 0750
+        val setuid = capabilityValue(1 shl 7)
+        setCapabilities(tool, setuid)
+        // Written after its capabilities were set: Linux has dropped them.
+        val written = write(f.rootfs, "usr/bin/written", "before")
+        setCapabilities(written, raw)
+        Files.writeString(written, "after, longer")
+        val view = Ue2GuestView(null, uid, gid, reader)
+        assertArrayEquals(raw, view.capabilities(ping, Files.readAttributes(ping, BasicFileAttributes::class.java, NOFOLLOW_LINKS)))
+        assertNull(view.capabilities(written, Files.readAttributes(written, BasicFileAttributes::class.java, NOFOLLOW_LINKS)))
+        val inventory = TermBackupArchive().inventory(source(f))
+        assertEquals(2, inventory.ue2Capabilities)
+        val (before, _) = guestView(f.root, f.store)
+        val bytes = backup(f)
+        assertEquals(BackupManifest.UE2_GUEST_VIEW_CAPABILITIES, TermBackupArchive().inspect(ByteArrayInputStream(bytes), CharArray(0)).storageFormat)
+        // The older format cannot carry them: writing it is refused rather than dropping them.
+        val older = manifest(f).copy(storageFormat = BackupManifest.UE2_GUEST_VIEW)
+        assertTrue(runCatching { TermBackupArchive().write(ByteArrayOutputStream(), CharArray(0), older, source(f)) }
+            .exceptionOrNull() is EnvironmentChangedDuringBackupException)
+        for (keepsHardLinks in listOf(true, false)) {
+            val restored = restore(f, bytes, support(FakeEngine(), keepsHardLinks))
+            val root = f.registry.storage.root(restored.storageKey).toPath()
+            val store = root.resolve(Ue2LinkStore.DIRECTORY).takeIf { !keepsHardLinks }
+            val after = Ue2GuestView(store, uid, gid, reader)
+            fun capabilities(name: String): ByteArray? {
+                val path = root.resolve(name)
+                return after.entry(path, Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)).capabilities
+            }
+            assertArrayEquals(raw, capabilities("rootfs/usr/bin/ping"))
+            assertArrayEquals(setuid, capabilities("rootfs/usr/local/bin/tool"))
+            assertNull(capabilities("rootfs/usr/bin/written"))
+            // The guest view is otherwise unchanged, and times are the archived ones.
+            assertEquals(before, guestView(root, store).first)
+        }
     }
 
     @Test fun dataBackupsKeepOnlyHomesWithoutGuestMetadataAndRestoreUninstalled() {

@@ -37,13 +37,18 @@ class TermBackupArchive(
             requireUser(ue2 == null || rootless && "workspace" !in included, UE2_WORKSPACE_REFUSED)
         }
     }
-    /** [ue2Commands]: entries a ue2 restore must give guest metadata, plus extra hard-link names. */
-    data class Inventory(val bytes: Long, val entries: Int, val ue2Commands: Int = 0)
+    /**
+     * [ue2Commands]: entries a ue2 restore must give guest metadata or capabilities, plus extra
+     * hard-link names; [ue2Capabilities]: entries with file capabilities, which need the
+     * [BackupManifest.UE2_GUEST_VIEW_CAPABILITIES] format.
+     */
+    data class Inventory(val bytes: Long, val entries: Int, val ue2Commands: Int = 0, val ue2Capabilities: Int = 0)
 
     fun inventory(source: Source): Inventory {
         var bytes = 0L
         var entries = 0
         var commands = 0
+        var capabilities = 0
         val inodes = hashMapOf<Any, String>()
         walk(source) { path, name, attrs ->
             require(++entries <= BackupLimits.MAX_ENTRIES) { "Too many backup entries" }
@@ -51,10 +56,11 @@ class TermBackupArchive(
             val existing = if (attrs.isRegularFile) inodes.putIfAbsent(guest?.identity ?: identity(path, attrs), name) else null
             if (attrs.isRegularFile && existing == null) bytes = Math.addExact(bytes, (guest?.attributes ?: attrs).size())
             if (guest != null) commands += checkUe2(source, name, guest, existing)
+            if (guest?.capabilities != null && existing == null) capabilities++
             require(bytes <= BackupLimits.MAX_BYTES) { "Backup exceeds the size limit" }
             progress(BackupProgress("SCANNING", bytes, entries = entries))
         }
-        return Inventory(bytes, entries, commands)
+        return Inventory(bytes, entries, commands, capabilities)
     }
 
     /**
@@ -63,7 +69,7 @@ class TermBackupArchive(
      */
     private fun checkUe2(source: Source, name: String, guest: Ue2GuestView.Entry, linkedTo: String?): Int {
         if (guest.meta.isDevice) require(guest.attributes.size() == 0L) { "A ue2 device node unexpectedly holds data: $name" }
-        val record = guest.needsRecord && linkedTo == null
+        val record = guest.needsRestore && linkedTo == null
         if (!record && linkedTo == null) return 0
         // A Data restore has no rootfs to run the engine in.
         requireUser("rootfs" in source.included, UE2_DATA_NEEDS_FULL)
@@ -115,6 +121,14 @@ class TermBackupArchive(
                         val meta = guest.meta
                         data.writeByte(GUEST); data.writeInt(meta.uid.toInt()); data.writeInt(meta.gid.toInt())
                         data.writeInt(meta.mode); data.writeLong(if (meta.isDevice) meta.rdev else 0L)
+                    }
+                    val capabilities = guest.capabilities
+                    if (type != HARDLINK && capabilities != null) {
+                        // Only the capabilities format can carry them; one that appeared after the
+                        // inventory chose the older format is a change during the backup.
+                        if (manifest.storageFormat != BackupManifest.UE2_GUEST_VIEW_CAPABILITIES)
+                            throw EnvironmentChangedDuringBackupException("Environment changed during backup")
+                        data.writeByte(CAPABILITIES); data.writeShort(capabilities.size); data.write(capabilities)
                     }
                 }
                 data.writeByte(type); writeText(data, name)
@@ -201,12 +215,24 @@ class TermBackupArchive(
                 val budget = MetadataBudget(metadataLimit)
                 val plan = if (manifest.engine == RootlessEngine.UE2) Ue2RestorePlan() else null
                 var guest: Ue2GuestMeta? = null
+                var capabilities: ByteArray? = null
                 var completed = 0L
                 var count = 0
                 while (true) {
                     checkCancellation()
                     val type = data.readUnsignedByte()
-                    if (type == END) { require(guest == null) { "Dangling ue2 metadata record" }; break }
+                    if (type == END) { require(guest == null && capabilities == null) { "Dangling ue2 metadata record" }; break }
+                    if (type == CAPABILITIES) {
+                        // Only in the capabilities format, at most one before the directory/file it describes.
+                        require(plan != null && capabilities == null && manifest.storageFormat == BackupManifest.UE2_GUEST_VIEW_CAPABILITIES) {
+                            "Invalid or excessive backup entries"
+                        }
+                        budget.entry("")
+                        val length = data.readUnsignedShort()
+                        require(length == 20 || length == 24) { "Invalid ue2 capabilities record" }
+                        capabilities = ByteArray(length).also(data::readFully)
+                        continue
+                    }
                     if (type == GUEST) {
                         // Only in ue2 archives, and at most one before the directory/file it describes.
                         require(plan != null && guest == null) { "Invalid or excessive backup entries" }
@@ -217,7 +243,10 @@ class TermBackupArchive(
                     }
                     require(type in DIRECTORY..HARDLINK && ++count <= manifest.entries) { "Invalid or excessive backup entries" }
                     val described = guest.also { guest = null }
-                    require(described == null || type == DIRECTORY || type == FILE) { "ue2 metadata must precede a directory or file" }
+                    val describedCapabilities = capabilities.also { capabilities = null }
+                    require((described == null && describedCapabilities == null) || type == DIRECTORY || type == FILE) {
+                        "ue2 metadata must precede a directory or file"
+                    }
                     val name = readText(data)
                     budget.entry(name)
                     val target = target(root, name, manifest)
@@ -279,6 +308,8 @@ class TermBackupArchive(
                             links += Link(target, source, type == HARDLINK, mode, time)
                         }
                     }
+                    // After the entry's guest record, which says whether it is a device node.
+                    describedCapabilities?.let { plan?.capabilities(name, it) }
                     progress(BackupProgress("EXTRACTING", completed, manifest.bytes, count))
                 }
                 // A Data restore has no rootfs in which the engine could apply anything.
@@ -514,6 +545,8 @@ class TermBackupArchive(
         private const val HARDLINK = 4
         /** ue2 archives only: uid, gid, full st_mode and rdev of the following directory/file record. */
         private const val GUEST = 5
+        /** ue2 file capabilities: a length, then the `security.capability` value. */
+        private const val CAPABILITIES = 6
         private const val OWNER_READ = 256 // 0400
         /** Free space is re-read after this much restored data even when the estimate still fits. */
         private const val SPACE_CHECK_BYTES = 256L * 1024 * 1024
