@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <limits.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -74,6 +75,55 @@ static int status_no_new_privs(const char *path) {
     if (slurp(path, text, sizeof text) <= 0 || !(line = strstr(text, "NoNewPrivs:"))) return -1;
     return atoi(line + strlen("NoNewPrivs:"));
 }
+
+enum { CAP_CHOWN = 0, CAP_KILL = 5 };
+
+/* The text after "<field>:\t" on a status line, without the newline. */
+static int status_line(const char *path, const char *field, char *out, size_t size) {
+    char text[8192], key[32], *line;
+    snprintf(key, sizeof key, "\n%s:\t", field);
+    if (slurp(path, text, sizeof text) <= 0 || !(line = strstr(text, key))) return 0;
+    line += strlen(key);
+    size_t len = strcspn(line, "\n");
+    if (len >= size) return 0;
+    memcpy(out, line, len);
+    out[len] = 0;
+    return 1;
+}
+
+static int status_is(const char *path, const char *field, const char *wanted) {
+    char value[256];
+    return status_line(path, field, value, sizeof value) && !strcmp(value, wanted);
+}
+
+static volatile int thread_flag = -1, thread_go, thread_done;
+static void *flag_thread(void *unused) {
+    (void)unused;
+    while (!thread_go) usleep(1000);
+    thread_flag = prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0);
+    while (!thread_done) usleep(1000);
+    return 0;
+}
+static void *report_flag(void *unused) {
+    (void)unused;
+    thread_flag = prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0);
+    return 0;
+}
+static void *spawn_from_thread(void *unused) {
+    pthread_t inner;
+    (void)unused;
+    pthread_create(&inner, 0, report_flag, 0);
+    pthread_join(inner, 0);
+    return 0;
+}
+static int thread_tid;
+static void *tid_thread(void *unused) {
+    (void)unused;
+    thread_tid = (int)syscall(SYS_gettid);
+    while (!thread_done) usleep(1000);
+    return 0;
+}
+static void on_usr1(int signal) { (void)signal; }
 
 /* Copies this program to `path` and gives the copy the mode `mode`. */
 static int install_self(const char *path, mode_t mode) {
@@ -400,6 +450,161 @@ static void identity(void) {
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     close(ready[0]); close(ready[1]); close(hold[0]); close(hold[1]);
     CHECK(status_no_new_privs("/proc/self/status") == 0);
+
+    /* Status files show the guest's identity, capabilities and signal
+     * dispositions, for this process and for another. */
+    CHECK(status_is("/proc/self/status", "Uid", "0\t0\t0\t0") && status_is("/proc/self/status", "Gid", "0\t0\t0\t0"));
+    CHECK(status_is("/proc/self/status", "CapEff", "000001ffffffffff") && status_is("/proc/self/status", "CapBnd", "000001ffffffffff"));
+    CHECK(status_is("/proc/self/status", "CapAmb", "0000000000000000") && status_is("/proc/self/status", "CapInh", "0000000000000000"));
+    char mask[32];
+    CHECK(status_line("/proc/self/status", "SigCgt", mask, sizeof mask) && !(strtoull(mask, 0, 16) & (1ull << (SIGSYS - 1) | 1ull << (SIGSEGV - 1))));
+    CHECK(pipe(ready) == 0 && pipe(hold) == 0);
+    holder = fork();
+    if (holder == 0) {
+        gid_t groups[] = {27, 1000};
+        char byte;
+        signal(SIGUSR1, on_usr1);
+        signal(SIGUSR2, SIG_IGN);
+        if (setgroups(2, groups) || setresgid(100, 100, 100) || setresuid(1000, 1000, 1000)) _exit(40);
+        if (!status_is("/proc/self/status", "Uid", "1000\t1000\t1000\t1000") || !status_is("/proc/self/status", "Gid", "100\t100\t100\t100")) _exit(41);
+        if (!status_is("/proc/self/status", "Groups", "27 1000 ") || !status_is("/proc/self/status", "CapPrm", "0000000000000000")) _exit(42);
+        if (write(ready[1], "r", 1) != 1 || read(hold[0], &byte, 1) != 1) _exit(43);
+        _exit(0);
+    }
+    CHECK(read(ready[0], &byte, 1) == 1);
+    snprintf(path, sizeof path, "/proc/%d/status", holder);
+    CHECK(status_is(path, "Uid", "1000\t1000\t1000\t1000") && status_is(path, "Groups", "27 1000 "));
+    CHECK(status_is(path, "CapEff", "0000000000000000") && status_is(path, "CapBnd", "000001ffffffffff"));
+    CHECK(status_line(path, "SigCgt", mask, sizeof mask) && (strtoull(mask, 0, 16) & 1ull << (SIGUSR1 - 1)) && !(strtoull(mask, 0, 16) & 1ull << (SIGSYS - 1)));
+    CHECK(status_line(path, "SigIgn", mask, sizeof mask) && (strtoull(mask, 0, 16) & 1ull << (SIGUSR2 - 1)));
+    {
+        struct { unsigned version; int pid; } header = {0x20080522, holder};
+        struct { unsigned effective, permitted, inheritable; } data[2] = {{1, 1, 1}, {1, 1, 1}};
+        CHECK(syscall(SYS_capget, &header, data) == 0 && data[0].effective == 0 && data[0].permitted == 0 && data[1].effective == 0);
+        header.pid = getpid();
+        CHECK(syscall(SYS_capget, &header, data) == 0 && data[0].effective == ~0u);
+    }
+    CHECK(write(hold[1], "g", 1) == 1);
+    status = wait_status(holder);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(ready[0]); close(ready[1]); close(hold[0]); close(hold[1]);
+
+    /* Ambient capabilities survive exec of a plain program for a user. */
+    pid = fork();
+    if (pid == 0) {
+        struct { unsigned version; int pid; } header = {0x20080522, 0};
+        struct { unsigned effective, permitted, inheritable; } data[2] = {{1u << 13, 1u << 13, 1u << 13}, {0, 0, 0}};
+        if (prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) || setresuid(1000, 1000, 1000)) _exit(40);
+        if (syscall(SYS_capset, &header, data)) _exit(41);
+        if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 13, 0, 0) || prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, 13, 0, 0) != 1) _exit(42);
+        if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 12, 0, 0) != -1 || errno != EPERM) _exit(43);
+        if (!status_is("/proc/self/status", "CapAmb", "0000000000002000")) _exit(44);
+        execl(self, self, "caps", "1000", "2000", "0", (char *)0);
+        _exit(45);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    /* The bounding set: root drops from it, and exec no longer grants it. */
+    pid = fork();
+    if (pid == 0) {
+        if (prctl(PR_CAPBSET_DROP, CAP_CHOWN, 0, 0, 0) || prctl(PR_CAPBSET_READ, CAP_CHOWN, 0, 0, 0) != 0) _exit(40);
+        if (prctl(PR_CAPBSET_READ, CAP_KILL, 0, 0, 0) != 1 || !status_is("/proc/self/status", "CapBnd", "000001fffffffffe")) _exit(41);
+        execl(self, self, "caps", "0", "fffffffe", "0", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    pid = fork();
+    if (pid == 0) _exit(setuid(1000) || prctl(PR_CAPBSET_DROP, CAP_CHOWN, 0, 0, 0) != -1 || errno != EPERM);
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* "No new privileges" belongs to a thread: set with another thread
+     * running, it is not that thread's, and new threads take their
+     * creator's. */
+    pid = fork();
+    if (pid == 0) {
+        pthread_t other, inner, later;
+        char task[96];
+        thread_flag = -1; thread_go = 0; thread_done = 0;
+        if (pthread_create(&other, 0, flag_thread, 0)) _exit(40);
+        usleep(20000);
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) _exit(41);
+        thread_go = 1;
+        while (thread_flag < 0) usleep(1000);
+        if (thread_flag != 0) _exit(42);
+        thread_flag = -1;
+        pthread_create(&inner, 0, report_flag, 0);
+        pthread_join(inner, 0);
+        if (thread_flag != 1) _exit(43);
+        /* A thread made by the thread without the flag has none. */
+        thread_done = 1;
+        pthread_join(other, 0);
+        thread_done = 0;
+        thread_flag = -1;
+        if (pthread_create(&later, 0, tid_thread, 0)) _exit(44);
+        while (!thread_tid) usleep(1000);
+        snprintf(task, sizeof task, "/proc/self/task/%d/status", thread_tid);
+        if (status_no_new_privs(task) != 1 || status_no_new_privs("/proc/self/status") != 1) _exit(45);
+        thread_done = 1;
+        pthread_join(later, 0);
+        _exit(0);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    pid = fork();
+    if (pid == 0) {
+        pthread_t other, spawner;
+        thread_flag = -1; thread_go = 0; thread_done = 0;
+        if (pthread_create(&other, 0, flag_thread, 0)) _exit(40);
+        usleep(20000);
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) _exit(41);
+        thread_flag = -1;
+        /* spawn_from_thread runs in a thread made by this one (flag set),
+         * and the thread it makes inherits the flag. */
+        pthread_create(&spawner, 0, spawn_from_thread, 0);
+        pthread_join(spawner, 0);
+        if (thread_flag != 1) _exit(42);
+        thread_go = 1;
+        thread_flag = -1;
+        while (thread_flag < 0) usleep(1000);
+        if (thread_flag != 0) _exit(43);
+        thread_done = 1;
+        pthread_join(other, 0);
+        _exit(0);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    /* More processes with the flag than the old table held at once. */
+    enum { MANY = 520 };
+    static pid_t many[MANY];
+    CHECK(pipe(ready) == 0 && pipe(hold) == 0);
+    int started = 0;
+    for (; started < MANY; started++) {
+        many[started] = fork();
+        if (many[started] < 0) break;
+        if (many[started] == 0) {
+            char b;
+            close(hold[1]);
+            if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || write(ready[1], "r", 1) != 1) _exit(1);
+            _exit(read(hold[0], &b, 1) != 0);
+        }
+    }
+    CHECK(started == MANY);
+    for (int i = 0; i < started; i++) CHECK(read(ready[0], &byte, 1) == 1);
+    snprintf(path, sizeof path, "/proc/%d/status", many[0]);
+    CHECK(status_no_new_privs(path) == 1);
+    snprintf(path, sizeof path, "/proc/%d/status", many[started - 1]);
+    CHECK(status_no_new_privs(path) == 1);
+    close(hold[1]);
+    int many_ok = 1;
+    for (int i = 0; i < started; i++) {
+        status = wait_status(many[i]);
+        many_ok &= WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    }
+    CHECK(many_ok);
+    close(ready[0]); close(ready[1]); close(hold[0]);
 
     /* The ambient set is empty, and asking past the last capability is
      * an error that tools stop at. */

@@ -1,21 +1,24 @@
 //! `/proc/<pid>/status` in the guest's terms.
 //!
-//! The session filter could only be installed with the kernel's "no new
-//! privileges" flag, so every session process really has it, and its
-//! status file says `NoNewPrivs: 1`. The guest has a flag of its own
-//! (`PR_SET_NO_NEW_PRIVS`). When the two differ, opening a status file
-//! gives the guest a read-only snapshot of the kernel's text with the
-//! guest's flag in it: a memfd named after the file, which the engine
-//! answers for wherever the kernel would name the file (its procfs link,
-//! `fstat`). Reads go to the kernel unseen, so the snapshot is taken at
-//! open, as every reader that opens the file for each look sees it.
+//! The kernel's status file of a session process shows the Android user,
+//! no capabilities, the engine's signal handlers and the "no new
+//! privileges" flag the session filter needed. The guest has identities,
+//! capabilities, handlers and a flag of its own. Opening the status file
+//! of a session process therefore gives the guest a read-only snapshot of
+//! the kernel's text with those lines in guest terms: from the caller's
+//! own state, or from the session's process table for another process. The
+//! snapshot is a memfd named after the file, which the engine answers for
+//! wherever the kernel would name the file (its procfs link, `fstat`).
+//! Reads go to the kernel unseen, so the snapshot is taken at open, as
+//! every reader that opens the file for each look sees it.
 
 use ue2_core::abi::*;
 use ue2_core::path::PathBuf;
-use ue2_core::procfs;
+use ue2_core::procfs::{self, StatusView};
 use ue2_core::syscalls::nr;
 
 use crate::fs::push_decimal;
+use crate::shared::ProcessView;
 use crate::state;
 use crate::sys::{self, sys, Res, Stat, Statx, STATX_NLINK};
 
@@ -38,7 +41,7 @@ pub fn snapshot_link(target: &[u8]) -> Option<&[u8]> {
 
 /// Whether process `pid` runs under this session's engine: its program
 /// is the engine file.
-fn in_session(pid: i32) -> bool {
+pub fn in_session(pid: i32) -> bool {
     let mut path = PathBuf::new();
     if path.set(b"/proc/").and_then(|_| push_decimal(&mut path, pid as u64)).and_then(|_| path.push(b"/exe")).is_err() {
         return false;
@@ -49,14 +52,26 @@ fn in_session(pid: i32) -> bool {
         && (theirs.dev, theirs.ino) == (ours.dev, ours.ino)
 }
 
-/// The guest's flag for the process a status text describes, or `None`
+/// The guest's view of the process a status text describes, or `None`
 /// when the process is not the session's and the kernel's text stands.
-fn guest_flag(text: &[u8]) -> Option<bool> {
-    let tgid = procfs::status_number(text, b"Tgid")?;
+fn process_of(tgid: i32) -> Option<ProcessView> {
     if tgid == sys::getpid() {
-        return Some(state::with(|state| state.no_new_privs));
+        return Some(state::with(|state| ProcessView::of(state)));
     }
-    in_session(tgid).then(|| crate::shared::has_no_new_privs(tgid))
+    if in_session(tgid) {
+        crate::shared::process(tgid)
+    } else {
+        None
+    }
+}
+
+/// The number of threads of this process.
+pub fn thread_count() -> Option<i32> {
+    let fd = sys::open(b"/proc/self/status\0".as_ptr(), O_CLOEXEC, 0).ok()? as i32;
+    let mut text = [0u8; STATUS_MAX];
+    let got = sys!(nr::READ, fd, text.as_mut_ptr(), text.len());
+    sys::close(fd);
+    procfs::status_number(&text[..got.ok()?], b"Threads")
 }
 
 /// `open` of the host file `host` with the guest's `flags`, by a thread
@@ -82,18 +97,28 @@ pub fn open_status(host: &PathBuf, flags: u64, sigmask: u64) -> Option<Res> {
     if len == text.len() {
         return None;
     }
-    let text = &mut text[..len];
-    let wanted = guest_flag(text)?;
-    if procfs::status_number(text, b"NoNewPrivs") == Some(wanted as i32) || !procfs::set_no_new_privs(text, wanted) {
+    let text = &text[..len];
+    let thread = procfs::status_number(text, b"Pid")?;
+    let process = process_of(procfs::status_number(text, b"Tgid")?)?;
+    let [wrapped, ignored, caught] = process.signals;
+    let view = StatusView {
+        uids: process.uids,
+        gids: process.gids,
+        groups: process.groups(),
+        caps: process.caps,
+        sig_ign: (procfs::status_mask(text, b"SigIgn")? & !wrapped) | ignored,
+        sig_cgt: (procfs::status_mask(text, b"SigCgt")? & !wrapped) | caught,
+        no_new_privs: process.no_new_privs(thread),
+        // The text was made while the engine ran with its own mask; a
+        // thread reading its own status sees the guest's.
+        sig_blk: (thread == state::gettid()).then_some(sigmask),
+    };
+    let mut shown = [0u8; STATUS_MAX + 512];
+    let shown_len = procfs::rewrite_status(text, &view, &mut shown)?;
+    if &shown[..shown_len] == text {
         return None;
     }
-    // The text was made while the engine ran with its own mask; a thread
-    // reading its own status sees the guest's, as when it reads the file.
-    let tid = sys!(nr::GETTID).unwrap_or(0) as i32;
-    if procfs::status_number(text, b"Pid") == Some(tid) {
-        procfs::set_mask(text, b"SigBlk", sigmask);
-    }
-    Some(snapshot(host, text, flags))
+    Some(snapshot(host, &shown[..shown_len], flags))
 }
 
 /// A read-only memfd holding `text`, named after `host`, on the lowest

@@ -209,7 +209,8 @@ pub unsafe fn prepare(top: Option<usize>, work: &mut Work, name: &[u8], argv: us
     // a script's are ignored, as by Linux.
     let program = conferred(work, fd, &stat);
     let staged = (|| -> Result<(), i32> {
-        let (mut creds, nofile, no_new_privs) = state::with(|state| (state.creds, state.nofile, state.no_new_privs));
+        let tid = state::gettid();
+        let (mut creds, nofile, no_new_privs) = state::with(|state| (state.creds, state.nofile, state.no_new_privs(tid)));
         let secure = creds.exec(&program, no_new_privs);
         work.handoff = Handoff::new(creds, sigmask);
         if no_new_privs {

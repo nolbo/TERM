@@ -31,8 +31,6 @@ pub enum Class {
 pub enum Cond {
     /// `mmap`: anonymous, not `MAP_FIXED`, not executable.
     MmapPlainAnonymous,
-    /// `clone`: creates a thread of the calling process.
-    CloneThread,
     /// `sendto`: no destination address.
     SendtoConnected,
     /// `socket`: anything but the kernel audit interface, which the filter
@@ -296,7 +294,7 @@ syscall_table! {
     217 ADD_KEY A;
     218 REQUEST_KEY A;
     219 KEYCTL A;
-    220 CLONE Class::Cond(Cond::CloneThread);
+    220 CLONE E;
     221 EXECVE E;
     222 MMAP Class::Cond(Cond::MmapPlainAnonymous);
     223 FADVISE64 A;
@@ -434,14 +432,6 @@ pub fn decide(number: u32, args: &[u64; 6]) -> Action {
                 Action::Trap
             }
         }
-        Class::Cond(Cond::CloneThread) => {
-            let both = CLONE_VM | CLONE_THREAD;
-            if args[0] as u32 as u64 & both == both {
-                Action::Allow
-            } else {
-                Action::Trap
-            }
-        }
         Class::Cond(Cond::SendtoConnected) => {
             if args[4] == 0 {
                 Action::Allow
@@ -529,7 +519,8 @@ mod tests {
         assert_eq!(decide(nr::MMAP, &[0, 4096, 3, anon | MAP_FIXED, 0, 0]), Action::Trap);
         assert_eq!(decide(nr::MMAP, &[0, 4096, 7, anon, 0, 0]), Action::Trap);
         assert_eq!(decide(nr::MMAP, &[0, 4096, 1, MAP_PRIVATE, 3, 0]), Action::Trap);
-        assert_eq!(decide(nr::CLONE, &[CLONE_VM | CLONE_THREAD | 0x800, 0, 0, 0, 0, 0]), Action::Allow);
+        // Threads too: a new thread inherits its creator's "no new privileges".
+        assert_eq!(decide(nr::CLONE, &[CLONE_VM | CLONE_THREAD | 0x800, 0, 0, 0, 0, 0]), Action::Trap);
         assert_eq!(decide(nr::CLONE, &[17, 0, 0, 0, 0, 0]), Action::Trap);
         assert_eq!(decide(nr::SENDTO, &[3, 0, 0, 0, 0, 0]), Action::Allow);
         assert_eq!(decide(nr::SENDTO, &[3, 0, 0, 0, 0x1000, 16]), Action::Trap);

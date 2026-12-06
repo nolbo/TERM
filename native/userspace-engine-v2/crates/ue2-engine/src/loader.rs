@@ -237,14 +237,12 @@ pub unsafe fn run(stack: &Stack) -> ! {
     state::with(|state| {
         state.creds = creds;
         state.nofile = nofile;
-        state.no_new_privs = no_new_privs;
+        state.only_thread(no_new_privs);
         if ignored & sigbit(SIGSYS) != 0 {
             state.sigsys.handler = signal::SIG_IGN;
         }
     });
-    if no_new_privs {
-        crate::shared::note_no_new_privs();
-    }
+    crate::shared::claim_slot();
 
     if sys::dup3(NEXT_EXE_FD, EXE_FD).is_err() {
         fatal(&[Arg::S(b"the program descriptor was not handed over")]);

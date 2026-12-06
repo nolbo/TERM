@@ -37,7 +37,6 @@ const JEQ: u16 = 0x15;
 const JGT: u16 = 0x25;
 const JGE: u16 = 0x35;
 const JSET: u16 = 0x45;
-const AND: u16 = 0x54;
 const RET: u16 = 0x06;
 
 // Offsets inside `struct seccomp_data` on a little-endian machine.
@@ -146,15 +145,6 @@ impl Program {
                 self.ld(arg_lo(3));
                 self.push(JSET, 1, 0, MAP_FIXED as u32);
                 self.push(JSET, 1, 0, MAP_ANONYMOUS as u32);
-                self.ret(RET_TRAP);
-                self.ret(RET_ALLOW);
-            }
-            Class::Cond(Cond::CloneThread) => {
-                let both = (CLONE_VM | CLONE_THREAD) as u32;
-                self.admit_engine();
-                self.ld(arg_lo(0));
-                self.push(AND, 0, 0, both);
-                self.push(JEQ, 1, 0, both);
                 self.ret(RET_TRAP);
                 self.ret(RET_ALLOW);
             }
@@ -282,7 +272,6 @@ mod tests {
                     looked_further |= at >= 8;
                     acc = u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
                 }
-                AND => acc &= insn.k,
                 RET => return (insn.k, looked_further),
                 JA => pc += insn.k as usize,
                 JEQ | JGT | JGE | JSET => {

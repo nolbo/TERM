@@ -470,7 +470,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
     // A session started without new privileges keeps that for its guest;
     // the flag the filter needs below is the engine's own.
     if sys!(nr::PRCTL, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == Ok(1) {
-        state::with(|state| state.no_new_privs = true);
+        state::with(|state| state.only_thread(true));
     }
     // From here on only the gate may issue system calls.
     install_filter();

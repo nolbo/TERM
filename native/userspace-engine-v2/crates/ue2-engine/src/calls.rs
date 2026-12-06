@@ -833,16 +833,37 @@ unsafe fn capabilities(c: &mut Call) -> Res {
         }
     };
     let pid = user::read::<i32>(c.a[0] + 4)?;
-    if pid != 0 && pid != sys::getpid() {
-        // Another process: only the kernel knows, and only for reading.
-        return if c.nr == nr::CAPGET { c.forward() } else { Err(EPERM) };
+    // A thread of this process shares its sets; another session process
+    // shows its record; anything else only the kernel knows.
+    let mut own = pid == 0 || pid == sys::getpid();
+    let mut other = None;
+    if !own {
+        if c.nr == nr::CAPSET {
+            return Err(EPERM);
+        }
+        let mut task = ue2_core::path::PathBuf::new();
+        task.set(b"/proc/self/task/")?;
+        fs::push_decimal(&mut task, pid as u32 as u64)?;
+        let mut stat = Stat::default();
+        own = sys!(nr::NEWFSTATAT, AT_FDCWD, task.as_ptr(), &mut stat as *mut Stat, 0).is_ok();
+        if !own {
+            other = if crate::procview::in_session(pid) { shared::process(pid) } else { None };
+            if other.is_none() {
+                return c.forward();
+            }
+        }
     }
     if c.a[1] == 0 {
         return if c.nr == nr::CAPGET { Ok(0) } else { Err(EFAULT) };
     }
     if c.nr == nr::CAPGET {
-        let creds = state::with(|state| state.creds);
-        let sets = [creds.effective.bits(), creds.permitted.bits(), creds.inheritable.bits()];
+        let sets = match other {
+            Some(process) => [process.caps[2], process.caps[1], process.caps[0]],
+            None => {
+                let creds = state::with(|state| state.creds);
+                [creds.effective.bits(), creds.permitted.bits(), creds.inheritable.bits()]
+            }
+        };
         for word in 0..words {
             let shift = 32 * word;
             let data = [(sets[0] >> shift) as u32, (sets[1] >> shift) as u32, (sets[2] >> shift) as u32];
@@ -857,7 +878,9 @@ unsafe fn capabilities(c: &mut Call) -> Res {
             *set |= (value as u64) << (32 * word);
         }
     }
-    state::with(|state| state.creds.capset(sets[0], sets[1], sets[2])).map(|_| 0)
+    state::with(|state| state.creds.capset(sets[0], sets[1], sets[2]))?;
+    shared::publish();
+    Ok(0)
 }
 
 unsafe fn sigaction(c: &mut Call) -> Res {
@@ -878,6 +901,9 @@ unsafe fn sigaction(c: &mut Call) -> Res {
     } else {
         signal::guest_sigaction(signal, new)?
     };
+    if new.is_some() {
+        shared::publish();
+    }
     if c.a[2] != 0 {
         user::write(c.a[2], old)?;
     }
@@ -963,6 +989,9 @@ unsafe fn mmap(c: &mut Call) -> Res {
     c.forward()
 }
 
+/// Stack the engine leaves untouched below a clone child's stack pointer.
+const CHILD_STACK_GAP: usize = 512;
+
 /// Layout of `struct clone_args` up to the fields the engine reads.
 const CLONE_ARGS_STACK: usize = 40;
 const CLONE_ARGS_STACK_SIZE: usize = 48;
@@ -1004,15 +1033,22 @@ unsafe fn clone(c: &mut Call) -> Outcome {
     let own_stack = stack_top != 0 && stack_top != c.uc.sp();
 
     let vfork = shares_memory && flags & CLONE_VFORK != 0;
+    let thread = shares_memory && !vfork;
+    let tid = state::gettid();
+    let no_new_privs = state::with(|state| state.no_new_privs(tid));
     let child_flags = if clears_handlers { signal::CHILD_REINSTALL } else { 0 }
         | if vfork { signal::CHILD_VFORK } else { 0 }
-        | if shares_memory { 0 } else { signal::CHILD_FORK };
+        | if shares_memory { 0 } else { signal::CHILD_FORK }
+        | if thread && own_stack { signal::CHILD_THREAD } else { 0 }
+        | if no_new_privs { signal::CHILD_NO_NEW_PRIVS } else { 0 };
 
     if own_stack {
         // The child starts on its own stack, where no engine frame exists.
         // It resumes the guest from a frame prepared there in advance.
-        let thread = shares_memory && !vfork;
-        let frame = match signal::build_child_frame(c.uc, stack_top, stack_top, thread, child_flags) {
+        // Some runtimes leave data just below the new stack pointer for
+        // the child to read (Go's clone keeps four words there), so the
+        // frame keeps clear of it.
+        let frame = match signal::build_child_frame(c.uc, stack_top.wrapping_sub(CHILD_STACK_GAP), stack_top, thread, child_flags) {
             Ok(frame) => frame,
             Err(errno) => return done(Err(errno)),
         };
@@ -1074,10 +1110,10 @@ unsafe fn clone(c: &mut Call) -> Outcome {
         fs::cwd_changed();
         return done(result);
     }
-    fork(c, a, clears_handlers)
+    fork(c, a, clears_handlers, no_new_privs)
 }
 
-unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool) -> Outcome {
+unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool, no_new_privs: bool) -> Outcome {
     // See `signal::lock_for_fork`. Both sides come back through here.
     signal::lock_for_fork();
     let result = sys::call(c.nr, a);
@@ -1085,9 +1121,9 @@ unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool) -> Outcome {
     match result {
         Ok(0) => {
             pool::only_holder_is(Some(c.top));
-            if state::with(|state| state.no_new_privs) {
-                shared::note_no_new_privs();
-            }
+            // The child is one thread, with its creator's flag.
+            state::with(|state| state.only_thread(no_new_privs));
+            shared::claim_slot();
             if clears_handlers {
                 signal::install(signal::ignored_faults());
             }
@@ -1271,7 +1307,13 @@ unsafe fn simple(c: &mut Call) -> Res {
 
         nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::SETUID
         | nr::SETGID | nr::SETREUID | nr::SETREGID | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID
-        | nr::SETFSGID | nr::GETGROUPS | nr::SETGROUPS => identity(c),
+        | nr::SETFSGID | nr::GETGROUPS | nr::SETGROUPS => {
+            let result = identity(c);
+            if !matches!(c.nr, nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID | nr::GETRESUID | nr::GETRESGID | nr::GETGROUPS) {
+                shared::publish();
+            }
+            result
+        }
         nr::CAPGET | nr::CAPSET => capabilities(c),
 
         nr::RT_SIGACTION => sigaction(c),
@@ -1297,34 +1339,39 @@ unsafe fn simple(c: &mut Call) -> Res {
                 state::with(|state| state.creds.keepcaps = a[1] as u32);
                 Ok(0)
             }
-            // The bounding set is not modelled: every capability is in it,
-            // and dropping one is accepted.
             PR_CAPBSET_READ => {
-                if a[1] as u32 > CAP_LAST_CAP {
+                if a[1] > CAP_LAST_CAP as usize {
                     Err(EINVAL)
                 } else {
-                    Ok(1)
+                    Ok(state::with(|state| state.creds.bounding.bits() >> a[1] & 1) as usize)
                 }
             }
             PR_CAPBSET_DROP => {
-                if a[1] as u32 > CAP_LAST_CAP {
-                    Err(EINVAL)
-                } else {
-                    Ok(0)
-                }
+                state::with(|state| state.creds.drop_bounding(a[1].min(u32::MAX as usize) as u32))?;
+                shared::publish();
+                Ok(0)
             }
-            // The ambient set is not modelled: it is always empty, so
-            // raising a capability into it is refused. The arguments are
-            // checked as by the kernel; tools probe the valid capability
-            // numbers by asking until it says EINVAL.
-            PR_CAP_AMBIENT => match a[1] {
-                PR_CAP_AMBIENT_CLEAR_ALL if a[2] | a[3] | a[4] == 0 => Ok(0),
-                PR_CAP_AMBIENT_CLEAR_ALL => Err(EINVAL),
-                _ if a[2] > CAP_LAST_CAP as usize || a[3] | a[4] != 0 => Err(EINVAL),
-                PR_CAP_AMBIENT_IS_SET | PR_CAP_AMBIENT_LOWER => Ok(0),
-                PR_CAP_AMBIENT_RAISE => Err(EPERM),
-                _ => Err(EINVAL),
-            },
+            // The arguments are checked as by the kernel; tools probe the
+            // valid capability numbers by asking until it says EINVAL.
+            PR_CAP_AMBIENT => {
+                let result = match a[1] {
+                    PR_CAP_AMBIENT_CLEAR_ALL if a[2] | a[3] | a[4] == 0 => {
+                        state::with(|state| state.creds.ambient = ue2_core::creds::CapSet::new(0));
+                        Ok(0)
+                    }
+                    PR_CAP_AMBIENT_CLEAR_ALL => Err(EINVAL),
+                    _ if a[2] > CAP_LAST_CAP as usize || a[3] | a[4] != 0 => Err(EINVAL),
+                    PR_CAP_AMBIENT_IS_SET => return Ok(state::with(|state| state.creds.ambient.bits() >> a[2] & 1) as usize),
+                    PR_CAP_AMBIENT_RAISE | PR_CAP_AMBIENT_LOWER => {
+                        state::with(|state| state.creds.set_ambient(a[2] as u32, a[1] == PR_CAP_AMBIENT_RAISE)).map(|_| 0)
+                    }
+                    _ => Err(EINVAL),
+                };
+                if result.is_ok() {
+                    shared::publish();
+                }
+                result
+            }
             PR_SET_SECCOMP => Err(EINVAL),
             PR_GET_SECCOMP => Ok(0),
             // The real flag is always set: the session filter could not
@@ -1334,15 +1381,20 @@ unsafe fn simple(c: &mut Call) -> Res {
                 if a[1] != 1 || a[2] | a[3] | a[4] != 0 {
                     return Err(EINVAL);
                 }
-                state::with(|state| state.no_new_privs = true);
-                shared::note_no_new_privs();
+                // Linux keeps the flag per thread; whether the caller is the
+                // only thread decides whether every later one has it too.
+                let tid = state::gettid();
+                let alone = crate::procview::thread_count() == Some(1);
+                state::with(|state| state.set_no_new_privs(tid, alone));
+                shared::publish();
                 Ok(0)
             }
             PR_GET_NO_NEW_PRIVS => {
                 if a[1] | a[2] | a[3] | a[4] != 0 {
                     return Err(EINVAL);
                 }
-                Ok(state::with(|state| state.no_new_privs) as usize)
+                let tid = state::gettid();
+                Ok(state::with(|state| state.no_new_privs(tid)) as usize)
             }
             PR_UE2_COUNTERS => {
                 let traps = signal::TRAPS.load(core::sync::atomic::Ordering::Relaxed);

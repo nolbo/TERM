@@ -110,13 +110,65 @@ pub struct Mutable {
     /// The descriptor limit the guest believes it set, when the real one
     /// had to stay high enough for the engine's descriptors.
     pub nofile: Option<[u64; 2]>,
-    /// The guest's "no new privileges" flag. The real one is always set,
-    /// because the session filter was installed without privilege.
-    pub no_new_privs: bool,
+    /// The guest's "no new privileges" flag, which Linux keeps per thread:
+    /// set for every thread, or for the threads listed. The real flag is
+    /// always set, because the session filter was installed without
+    /// privilege.
+    pub nnp_all: bool,
+    pub nnp_threads: [i32; NNP_THREADS],
+    /// This process's record in the session's process table, if it has one.
+    pub slot: usize,
+}
+
+/// Threads that can have "no new privileges" while others do not; past
+/// that every thread gets it.
+pub const NNP_THREADS: usize = 16;
+pub const NO_SLOT: usize = usize::MAX;
+
+impl Mutable {
+    /// Whether thread `tid` of this process gave up new privileges.
+    pub fn no_new_privs(&self, tid: i32) -> bool {
+        self.nnp_all || self.nnp_threads.contains(&tid)
+    }
+
+    /// `PR_SET_NO_NEW_PRIVS` by thread `tid`; `alone` when it is the only
+    /// thread of the process.
+    pub fn set_no_new_privs(&mut self, tid: i32, alone: bool) {
+        if alone {
+            self.only_thread(true);
+        } else if !self.no_new_privs(tid) {
+            match self.nnp_threads.iter_mut().find(|slot| **slot == 0) {
+                Some(slot) => *slot = tid,
+                None => self.only_thread(true),
+            }
+        }
+    }
+
+    /// A new thread `tid`, which has the flag when its creator had it.
+    /// A slot left by an earlier thread with the same id is reused.
+    pub fn thread_started(&mut self, tid: i32, inherits: bool) -> bool {
+        if self.nnp_all {
+            return false;
+        }
+        let before = self.nnp_threads;
+        for slot in self.nnp_threads.iter_mut().filter(|slot| **slot == tid) {
+            *slot = 0;
+        }
+        if inherits {
+            self.set_no_new_privs(tid, false);
+        }
+        before != self.nnp_threads || self.nnp_all
+    }
+
+    /// The process has one thread, with the flag `set`: after fork and exec.
+    pub fn only_thread(&mut self, set: bool) {
+        self.nnp_all = set;
+        self.nnp_threads = [0; NNP_THREADS];
+    }
 }
 
 static MUTABLE: Global<Mutable> =
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, no_new_privs: false });
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, nnp_all: false, nnp_threads: [0; NNP_THREADS], slot: NO_SLOT });
 static LOCK: AtomicBool = AtomicBool::new(false);
 
 /// The vfork children running in this memory right now, by thread id.
@@ -128,10 +180,10 @@ const MAX_VFORK_CHILDREN: usize = 64;
 static VFORK_COUNT: AtomicI32 = AtomicI32::new(0);
 static VFORK_TIDS: [AtomicI32; MAX_VFORK_CHILDREN] = [const { AtomicI32::new(0) }; MAX_VFORK_CHILDREN];
 static CHILD_MUTABLE: [Global<Mutable>; MAX_VFORK_CHILDREN] = [const {
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, no_new_privs: false })
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, nnp_all: false, nnp_threads: [0; NNP_THREADS], slot: NO_SLOT })
 }; MAX_VFORK_CHILDREN];
 
-fn gettid() -> i32 {
+pub fn gettid() -> i32 {
     crate::sys::raw(ue2_core::syscalls::nr::GETTID, [0; 6]) as i32
 }
 
@@ -181,7 +233,7 @@ pub fn leave_vfork_child(tid: i32) {
 
 impl Mutable {
     fn clone_state(&self) -> Self {
-        Self { creds: self.creds, sigsys: self.sigsys, nofile: self.nofile, no_new_privs: self.no_new_privs }
+        Self { creds: self.creds, sigsys: self.sigsys, nofile: self.nofile, nnp_all: self.nnp_all, nnp_threads: self.nnp_threads, slot: self.slot }
     }
 }
 

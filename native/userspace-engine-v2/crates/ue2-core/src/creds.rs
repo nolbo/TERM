@@ -20,6 +20,7 @@ pub const CAP_FOWNER: u32 = 3;
 pub const CAP_FSETID: u32 = 4;
 pub const CAP_SETGID: u32 = 6;
 pub const CAP_SETUID: u32 = 7;
+pub const CAP_SETPCAP: u32 = 8;
 pub const CAP_LINUX_IMMUTABLE: u32 = 9;
 pub const CAP_MKNOD: u32 = 27;
 pub const CAP_SYS_ADMIN: u32 = 21;
@@ -78,6 +79,11 @@ pub struct Creds {
     pub permitted: CapSet,
     pub effective: CapSet,
     pub inheritable: CapSet,
+    /// The bounding set: what exec may ever grant.
+    pub bounding: CapSet,
+    /// The ambient set: what exec keeps for a program without file
+    /// capabilities. Always within permitted and inheritable.
+    pub ambient: CapSet,
     /// `PR_SET_KEEPCAPS`; cleared by exec.
     pub keepcaps: u32,
 }
@@ -99,6 +105,8 @@ impl Creds {
             permitted: CapSet::new(CAP_ALL),
             effective: CapSet::new(CAP_ALL),
             inheritable: CapSet::new(0),
+            bounding: CapSet::new(CAP_ALL),
+            ambient: CapSet::new(0),
             keepcaps: 0,
         }
     }
@@ -114,9 +122,12 @@ impl Creds {
         let mut permitted = self.permitted.bits();
         let mut effective = self.effective.bits();
         let had_root = ruid == 0 || euid == 0 || suid == 0;
-        if had_root && self.ruid != 0 && self.euid != 0 && self.suid != 0 && self.keepcaps == 0 {
-            permitted = 0;
-            effective = 0;
+        if had_root && self.ruid != 0 && self.euid != 0 && self.suid != 0 {
+            if self.keepcaps == 0 {
+                permitted = 0;
+                effective = 0;
+            }
+            self.ambient = CapSet::new(0);
         }
         if euid == 0 && self.euid != 0 {
             effective = 0;
@@ -290,19 +301,52 @@ impl Creds {
     /// `capset` on the calling thread: sets may only shrink, except that
     /// the inheritable set may take any permitted capability.
     pub fn capset(&mut self, effective: u64, permitted: u64, inheritable: u64) -> Result<(), i32> {
+        // Bits past the last capability are dropped, as by the kernel.
+        let (effective, permitted, inheritable) = (effective & CAP_ALL, permitted & CAP_ALL, inheritable & CAP_ALL);
         let old_permitted = self.permitted.bits();
-        if (effective | permitted | inheritable) & !CAP_ALL != 0 {
+        let old_inheritable = self.inheritable.bits();
+        if inheritable & !(old_inheritable | old_permitted) != 0 && !self.capable(CAP_SETPCAP) {
+            return Err(EPERM);
+        }
+        if inheritable & !(old_inheritable | self.bounding.bits()) != 0 {
             return Err(EPERM);
         }
         if permitted & !old_permitted != 0 || effective & !permitted != 0 {
             return Err(EPERM);
         }
-        if inheritable & !(self.inheritable.bits() | old_permitted) != 0 {
-            return Err(EPERM);
-        }
         self.effective = CapSet::new(effective);
         self.permitted = CapSet::new(permitted);
         self.inheritable = CapSet::new(inheritable);
+        self.ambient = CapSet::new(self.ambient.bits() & permitted & inheritable);
+        Ok(())
+    }
+
+    /// `PR_CAPBSET_DROP`.
+    pub fn drop_bounding(&mut self, capability: u32) -> Result<(), i32> {
+        if !self.capable(CAP_SETPCAP) {
+            return Err(EPERM);
+        }
+        if capability > CAP_LAST_CAP {
+            return Err(EINVAL);
+        }
+        self.bounding = CapSet::new(self.bounding.bits() & !cap(capability));
+        Ok(())
+    }
+
+    /// `PR_CAP_AMBIENT_RAISE` and `PR_CAP_AMBIENT_LOWER`.
+    pub fn set_ambient(&mut self, capability: u32, raise: bool) -> Result<(), i32> {
+        if capability > CAP_LAST_CAP {
+            return Err(EINVAL);
+        }
+        let bit = cap(capability);
+        if raise {
+            if self.permitted.bits() & self.inheritable.bits() & bit == 0 {
+                return Err(EPERM);
+            }
+            self.ambient = CapSet::new(self.ambient.bits() | bit);
+        } else {
+            self.ambient = CapSet::new(self.ambient.bits() & !bit);
+        }
         Ok(())
     }
 
@@ -311,8 +355,7 @@ impl Creds {
     }
 
     /// Credentials after an exec of `program`, by the rules of execve(2)
-    /// and capabilities(7). The bounding set holds every capability and
-    /// the ambient set is empty: neither is modelled. Returns whether the
+    /// and capabilities(7). Returns whether the
     /// program runs in secure execution mode (`AT_SECURE`).
     pub fn exec(&mut self, program: &Program, no_new_privs: bool) -> bool {
         let old = *self;
@@ -325,7 +368,7 @@ impl Creds {
                 self.egid = gid;
             }
         }
-        let bounding = CAP_ALL;
+        let bounding = old.bounding.bits();
         let has_file_caps = program.caps.is_some();
         let (mut permitted, mut effective) = match program.caps {
             Some(caps) => ((caps.permitted & bounding) | (caps.inheritable & old.inheritable.bits()), caps.effective),
@@ -354,10 +397,14 @@ impl Creds {
         self.fsuid = self.euid;
         self.sgid = self.egid;
         self.fsgid = self.egid;
+        // File capabilities or a change of ids cancel the ambient set.
+        let ambient = if has_file_caps || id_changed { 0 } else { old.ambient.bits() };
+        permitted |= ambient;
         self.permitted = CapSet::new(permitted);
-        self.effective = CapSet::new(if effective { permitted } else { 0 });
+        self.effective = CapSet::new(if effective { permitted } else { ambient });
+        self.ambient = CapSet::new(ambient);
         self.keepcaps = 0;
-        id_changed || self.euid != old.ruid || self.egid != old.rgid || (self.ruid != 0 && (effective || permitted != 0))
+        id_changed || self.euid != old.ruid || self.egid != old.rgid || (self.ruid != 0 && (effective || permitted & !ambient != 0))
     }
 }
 
@@ -517,6 +564,52 @@ mod tests {
         let mut creds = user(1000);
         assert!(creds.exec(&both, true));
         assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0, 0));
+    }
+
+    #[test]
+    fn bounding_and_ambient_sets_follow_the_kernel_rules() {
+        // A user keeps an ambient capability across exec of plain programs.
+        let mut creds = Creds::root();
+        creds.capset(CAP_ALL, CAP_ALL, cap(CAP_SETUID)).unwrap();
+        creds.keepcaps = 1;
+        creds.setresuid(1000, 1000, 1000).unwrap();
+        assert_eq!(creds.permitted.bits(), CAP_ALL);
+        creds.capset(cap(CAP_SETUID), cap(CAP_SETUID), cap(CAP_SETUID)).unwrap();
+        creds.set_ambient(CAP_SETUID, true).unwrap();
+        assert_eq!(creds.set_ambient(CAP_CHOWN, true), Err(EPERM));
+        assert_eq!(creds.set_ambient(CAP_LAST_CAP + 1, true), Err(EINVAL));
+        assert!(!creds.exec(&PLAIN, false));
+        assert_eq!((creds.permitted.bits(), creds.effective.bits(), creds.ambient.bits()), (cap(CAP_SETUID), cap(CAP_SETUID), cap(CAP_SETUID)));
+        // Dropping it from inheritable drops it from ambient.
+        creds.capset(cap(CAP_SETUID), cap(CAP_SETUID), 0).unwrap();
+        assert_eq!(creds.ambient.bits(), 0);
+        // File capabilities cancel it.
+        let mut creds = user(1000);
+        creds.inheritable = CapSet::new(cap(CAP_SETUID));
+        creds.permitted = CapSet::new(cap(CAP_SETUID));
+        creds.set_ambient(CAP_SETUID, true).unwrap();
+        let file = Program { caps: Some(FileCaps { permitted: cap(CAP_CHOWN), inheritable: 0, effective: true }), ..PLAIN };
+        creds.exec(&file, false);
+        assert_eq!((creds.permitted.bits(), creds.ambient.bits()), (cap(CAP_CHOWN), 0));
+        // Giving up root clears ambient even with keepcaps.
+        let mut creds = Creds::root();
+        creds.capset(CAP_ALL, CAP_ALL, cap(CAP_SETUID)).unwrap();
+        creds.set_ambient(CAP_SETUID, true).unwrap();
+        creds.keepcaps = 1;
+        creds.setresuid(7, 7, 7).unwrap();
+        assert_eq!(creds.ambient.bits(), 0);
+
+        // The bounding set limits exec and inheritable, and needs CAP_SETPCAP to shrink.
+        let mut creds = Creds::root();
+        creds.drop_bounding(CAP_CHOWN).unwrap();
+        assert!(creds.exec(&PLAIN, false) == false && !creds.capable(CAP_CHOWN));
+        assert_eq!(creds.capset(creds.effective.bits(), creds.permitted.bits(), cap(CAP_CHOWN)), Err(EPERM));
+        let mut creds = user(1000);
+        assert_eq!(creds.drop_bounding(CAP_CHOWN), Err(EPERM));
+        // Bits past the last capability are ignored by capset.
+        let mut creds = Creds::root();
+        assert_eq!(creds.capset(CAP_ALL | 1 << 50, CAP_ALL | 1 << 50, 0), Ok(()));
+        assert_eq!(creds.permitted.bits(), CAP_ALL);
     }
 
     #[test]

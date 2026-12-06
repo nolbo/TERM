@@ -389,6 +389,32 @@ pub const CHILD_VFORK: usize = 2;
 /// The child is a new process with a copy of the parent's memory, made
 /// under `lock_for_fork`.
 pub const CHILD_FORK: usize = 4;
+/// The child is a new thread of the parent's process.
+pub const CHILD_THREAD: usize = 8;
+/// The thread that made the child gave up new privileges, which the
+/// child inherits.
+pub const CHILD_NO_NEW_PRIVS: usize = 16;
+
+/// The guest's dispositions where the kernel's differ, for status files:
+/// the signals whose kernel action is the engine's (those wrapped, and
+/// SIGSYS, whose guest action is `sigsys`), and which of them the guest
+/// ignores and which it catches.
+pub fn guest_dispositions(sigsys: usize) -> [u64; 3] {
+    let (mut wrapped, mut ignored, mut caught) = (sigbit(SIGSYS), 0, 0);
+    let mut put = |signal: u32, handler: usize| match handler {
+        SIG_DFL => {}
+        SIG_IGN => ignored |= sigbit(signal),
+        _ => caught |= sigbit(signal),
+    };
+    put(SIGSYS, sigsys);
+    for signal in 1..=NSIG as u32 {
+        if SHADOW.wrapped[signal as usize].load(Ordering::Acquire) {
+            wrapped |= sigbit(signal);
+            put(signal, SHADOW.handler[signal as usize].load(Ordering::Acquire));
+        }
+    }
+    [wrapped, ignored, caught]
+}
 
 /// Writes, below `frame_top`, a signal frame from which `rt_sigreturn`
 /// resumes the guest in a clone child: same registers and signal mask as
@@ -433,19 +459,26 @@ pub unsafe fn build_child_frame(uc: Uc, frame_top: usize, resume_sp: usize, thre
 /// the child's new stack, just below that frame.
 pub unsafe extern "C" fn child_hook(frame: usize) {
     let flags = *(frame as *const usize);
+    let no_new_privs = flags & CHILD_NO_NEW_PRIVS != 0;
     if flags & CHILD_FORK != 0 {
         unlock_after_fork();
         // It runs on no engine stack, and no other thread exists in it.
         pool::only_holder_is(None);
+        state::with(|state| state.only_thread(no_new_privs));
+        crate::shared::claim_slot();
     }
-    if flags & CHILD_VFORK != 0 {
-        state::enter_vfork_child();
+    if flags & CHILD_VFORK != 0 && state::enter_vfork_child() {
+        state::with(|state| state.only_thread(no_new_privs));
+        crate::shared::claim_slot();
+    }
+    if flags & CHILD_THREAD != 0 {
+        let tid = state::gettid();
+        if state::with(|state| state.thread_started(tid, no_new_privs)) {
+            crate::shared::publish();
+        }
     }
     if flags & CHILD_REINSTALL != 0 {
         install(ignored_faults());
-    }
-    if state::with(|state| state.no_new_privs) {
-        crate::shared::note_no_new_privs();
     }
 }
 

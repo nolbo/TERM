@@ -90,62 +90,118 @@ pub fn status_number(text: &[u8], field: &[u8]) -> Option<i32> {
     })
 }
 
-/// Sets the `NoNewPrivs` line of a status text to `value`, in place.
-/// Returns false when the text has no such line.
-pub fn set_no_new_privs(text: &mut [u8], value: bool) -> bool {
-    const FIELD: &[u8] = b"NoNewPrivs:";
-    let mut at = 0;
-    while at < text.len() {
-        let end = text[at..].iter().position(|byte| *byte == b'\n').map_or(text.len(), |len| at + len);
-        if text[at..end].starts_with(FIELD) {
-            if let Some(digit) = text[at + FIELD.len()..end].iter().position(|byte| byte.is_ascii_digit()) {
-                text[at + FIELD.len() + digit] = if value { b'1' } else { b'0' };
-                return true;
-            }
-            return false;
+/// The hexadecimal mask on the line `<field>:` of a status text.
+pub fn status_mask(text: &[u8], field: &[u8]) -> Option<u64> {
+    text.split(|byte| *byte == b'\n').find_map(|line| {
+        let value = line.strip_prefix(field)?.strip_prefix(b":")?;
+        let digits: &[u8] = value.trim_ascii();
+        if digits.is_empty() || digits.len() > 16 || !digits.iter().all(u8::is_ascii_hexdigit) {
+            return None;
         }
-        at = end + 1;
-    }
-    false
+        Some(digits.iter().fold(0u64, |acc, digit| acc << 4 | (*digit as char).to_digit(16).unwrap_or(0) as u64))
+    })
 }
 
-/// Sets the hexadecimal mask on the line `<field>:` of a status text,
-/// keeping its width. Returns false when there is no such line.
-pub fn set_mask(text: &mut [u8], field: &[u8], value: u64) -> bool {
-    let mut at = 0;
-    while at < text.len() {
-        let end = text[at..].iter().position(|byte| *byte == b'\n').map_or(text.len(), |len| at + len);
-        let line = &text[at..end];
-        if line.len() > field.len() && line.starts_with(field) && line[field.len()] == b':' {
-            let digits = &line[field.len() + 1..];
-            let Some(start) = digits.iter().position(|byte| byte.is_ascii_hexdigit()) else { return false };
-            let width = digits[start..].iter().take_while(|byte| byte.is_ascii_hexdigit()).count();
-            if width < 16 {
-                return false;
-            }
-            let from = at + field.len() + 1 + start;
-            for (index, slot) in text[from..from + width].iter_mut().enumerate() {
-                let shift = 4 * (width - 1 - index);
-                let nibble = if shift < 64 { (value >> shift) & 0xf } else { 0 };
-                *slot = b"0123456789abcdef"[nibble as usize];
-            }
-            return true;
-        }
-        at = end + 1;
-    }
-    false
+/// What a status file shows of a process's identity and signal state,
+/// in the guest's terms.
+pub struct StatusView<'a> {
+    /// Real, effective, saved and file-system user ids.
+    pub uids: [u32; 4],
+    pub gids: [u32; 4],
+    pub groups: &'a [u32],
+    /// Inheritable, permitted, effective, bounding and ambient sets.
+    pub caps: [u64; 5],
+    pub sig_ign: u64,
+    pub sig_cgt: u64,
+    pub no_new_privs: bool,
+    /// The blocked mask, when the text was not made in the thread's own
+    /// guest context.
+    pub sig_blk: Option<u64>,
 }
 
-/// The start time, in clock ticks after boot, in the text of
-/// `/proc/<pid>/stat` (its 22nd field). With the process id it names one
-/// process for good, where an id alone is reused.
-pub fn start_time_in_stat(stat: &[u8]) -> Option<u64> {
-    let close = stat.iter().rposition(|byte| *byte == b')')?;
-    let field = stat[close + 1..].split(|byte| *byte == b' ').filter(|field| !field.is_empty()).nth(19)?;
-    if field.is_empty() || field.len() > 19 || !field.iter().all(u8::is_ascii_digit) {
-        return None;
+struct Out<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl Out<'_> {
+    fn put(&mut self, bytes: &[u8]) -> Option<()> {
+        let end = self.len.checked_add(bytes.len())?;
+        self.buf.get_mut(self.len..end)?.copy_from_slice(bytes);
+        self.len = end;
+        Some(())
     }
-    Some(field.iter().fold(0u64, |value, digit| value * 10 + (digit - b'0') as u64))
+    fn decimal(&mut self, mut value: u64) -> Option<()> {
+        let mut digits = [0u8; 20];
+        let mut at = digits.len();
+        loop {
+            at -= 1;
+            digits[at] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        self.put(&digits[at..])
+    }
+    fn hex(&mut self, value: u64) -> Option<()> {
+        let mut digits = [0u8; 16];
+        for (index, slot) in digits.iter_mut().enumerate() {
+            *slot = b"0123456789abcdef"[((value >> (4 * (15 - index))) & 0xf) as usize];
+        }
+        self.put(&digits)
+    }
+    fn ids(&mut self, ids: [u32; 4]) -> Option<()> {
+        for (index, id) in ids.iter().enumerate() {
+            if index > 0 {
+                self.put(b"\t")?;
+            }
+            self.decimal(*id as u64)?;
+        }
+        Some(())
+    }
+}
+
+/// Copies a status text to `out` with the lines `view` describes put in
+/// the kernel's format. Returns the new length, or `None` when it does
+/// not fit.
+pub fn rewrite_status(text: &[u8], view: &StatusView, out: &mut [u8]) -> Option<usize> {
+    let mut out = Out { buf: out, len: 0 };
+    for line in text.split_inclusive(|byte| *byte == b'\n') {
+        let body = line.strip_suffix(b"\n").unwrap_or(line);
+        let field = body.iter().position(|byte| *byte == b':').map_or(&b""[..], |at| &body[..at]);
+        let written = match field {
+            b"Uid" => out.put(b"Uid:\t").and_then(|_| out.ids(view.uids)),
+            b"Gid" => out.put(b"Gid:\t").and_then(|_| out.ids(view.gids)),
+            b"Groups" => out.put(b"Groups:\t").and_then(|_| {
+                for (index, group) in view.groups.iter().enumerate() {
+                    if index > 0 {
+                        out.put(b" ")?;
+                    }
+                    out.decimal(*group as u64)?;
+                }
+                // The kernel ends the line with a space.
+                out.put(b" ")
+            }),
+            b"CapInh" | b"CapPrm" | b"CapEff" | b"CapBnd" | b"CapAmb" => {
+                let index = [&b"CapInh"[..], b"CapPrm", b"CapEff", b"CapBnd", b"CapAmb"].iter().position(|name| *name == field)?;
+                out.put(field).and_then(|_| out.put(b":\t")).and_then(|_| out.hex(view.caps[index]))
+            }
+            b"SigIgn" => out.put(b"SigIgn:\t").and_then(|_| out.hex(view.sig_ign)),
+            b"SigCgt" => out.put(b"SigCgt:\t").and_then(|_| out.hex(view.sig_cgt)),
+            b"SigBlk" if view.sig_blk.is_some() => out.put(b"SigBlk:\t").and_then(|_| out.hex(view.sig_blk.unwrap_or(0))),
+            b"NoNewPrivs" => out.put(b"NoNewPrivs:\t").and_then(|_| out.decimal(view.no_new_privs as u64)),
+            _ => {
+                out.put(line)?;
+                continue;
+            }
+        };
+        written?;
+        if line.ends_with(b"\n") {
+            out.put(b"\n")?;
+        }
+    }
+    Some(out.len)
 }
 
 #[cfg(test)]
@@ -160,25 +216,38 @@ mod tests {
         for bad in ["/proc/self/status", "/proc/12/stat", "/proc/12/task/status", "/proc/12/task/x/status", "/proc/12/status/x", "/procx/12/status", "/proc/status"] {
             assert!(!is_status(bad.as_bytes()), "{bad}");
         }
-        let mut text = b"Name:\tsh\nTgid:\t4711\nPid:\t4712\nNoNewPrivs:\t1\nSeccomp:\t2\n".to_vec();
-        assert_eq!(status_number(&text, b"Tgid"), Some(4711));
-        assert_eq!(status_number(&text, b"Pid"), Some(4712));
-        assert_eq!(status_number(&text, b"PPid"), None);
-        assert!(set_no_new_privs(&mut text, false));
-        assert!(text.windows(14).any(|w| w == b"NoNewPrivs:\t0\n"));
-        assert!(!set_no_new_privs(&mut b"Name:\tsh\n".to_vec(), false));
-        let mut masks = b"SigPnd:\t0000000000000000\nSigBlk:\tfffffffffffbfabf\n".to_vec();
-        assert!(set_mask(&mut masks, b"SigBlk", 0x10002));
-        assert_eq!(&masks[..], &b"SigPnd:\t0000000000000000\nSigBlk:\t0000000000010002\n"[..]);
-        assert!(!set_mask(&mut masks, b"SigCgt", 1));
+        let text = b"Name:\tsh\nTgid:\t4711\nPid:\t4712\nSigIgn:\t0000000000001000\nNoNewPrivs:\t1\n";
+        assert_eq!(status_number(text, b"Tgid"), Some(4711));
+        assert_eq!(status_number(text, b"Pid"), Some(4712));
+        assert_eq!(status_number(text, b"PPid"), None);
+        assert_eq!(status_mask(text, b"SigIgn"), Some(0x1000));
+        assert_eq!(status_mask(text, b"SigCgt"), None);
     }
 
     #[test]
-    fn finds_the_start_time_in_a_stat_line() {
-        let line = b"42 (a b) c) S 1 42 42 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 1000 10";
-        assert_eq!(start_time_in_stat(line), Some(98765));
-        assert_eq!(start_time_in_stat(b"42 (sh) S 1"), None);
+    fn status_lines_are_rewritten_in_the_kernel_format() {
+        let text = b"Name:\tsh\nUid:\t1004\t1004\t1004\t1004\nGid:\t1004\t1004\t1004\t1004\nGroups:\t27 1004 \nSigBlk:\t0000000000000001\nSigIgn:\t0000000000001000\nSigCgt:\t0000000000004002\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n";
+        let view = StatusView {
+            uids: [1000, 0, 0, 0],
+            gids: [100, 100, 100, 100],
+            groups: &[],
+            caps: [0, 0x1ffffffffff, 0x1ffffffffff, 0x1fffffffffe, 0],
+            sig_ign: 0x8,
+            sig_cgt: 0x10002,
+            no_new_privs: false,
+            sig_blk: None,
+        };
+        let mut out = [0u8; 1024];
+        let len = rewrite_status(text, &view, &mut out).unwrap();
+        let expected = b"Name:\tsh\nUid:\t1000\t0\t0\t0\nGid:\t100\t100\t100\t100\nGroups:\t \nSigBlk:\t0000000000000001\nSigIgn:\t0000000000000008\nSigCgt:\t0000000000010002\nCapInh:\t0000000000000000\nCapPrm:\t000001ffffffffff\nCapEff:\t000001ffffffffff\nCapBnd:\t000001fffffffffe\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t2\n";
+        assert_eq!(std::str::from_utf8(&out[..len]).unwrap(), std::str::from_utf8(expected).unwrap());
+        let view = StatusView { groups: &[0, 27], sig_blk: Some(0x10000), ..view };
+        let len = rewrite_status(text, &view, &mut out).unwrap();
+        let text_out = std::str::from_utf8(&out[..len]).unwrap();
+        assert!(text_out.contains("Groups:\t0 27 \n") && text_out.contains("SigBlk:\t0000000000010000\n"));
+        assert_eq!(rewrite_status(text, &view, &mut out[..40]), None);
     }
+
 
     #[test]
     fn finds_the_parent_in_a_stat_line() {
