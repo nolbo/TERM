@@ -133,12 +133,14 @@ fn snapshot(host: &PathBuf, text: &[u8], flags: u64) -> Res {
     }
 }
 
+/// Whether a file with these attributes may be a snapshot: a cheap test
+/// that every `fstat` makes, so it touches no buffer.
+fn may_be_snapshot(dev: u64, nlink: u32, mode: u32) -> bool {
+    nlink == 0 && mode & S_IFMT == S_IFREG && dev != 0 && dev == crate::shared::snapshot_dev()
+}
+
 /// The host path of the snapshot open on `fd`, if it is one.
-fn snapshot_of(fd: i32, dev: u64, nlink: u32, mode: u32, out: &mut PathBuf) -> bool {
-    let known = crate::shared::snapshot_dev();
-    if known == 0 || dev != known || nlink != 0 || mode & S_IFMT != S_IFREG {
-        return false;
-    }
+fn snapshot_of(fd: i32, out: &mut PathBuf) -> bool {
     let mut link = PathBuf::new();
     let mut target = [0u8; ue2_core::path::PATH_MAX];
     if link.set(b"/proc/self/fd/").and_then(|_| push_decimal(&mut link, fd as u32 as u64)).is_err() {
@@ -151,8 +153,11 @@ fn snapshot_of(fd: i32, dev: u64, nlink: u32, mode: u32, out: &mut PathBuf) -> b
 /// After `fstat` (or `fstatat` of an empty path) on `fd`: a snapshot shows
 /// the status file it stands for.
 pub fn fix_stat(fd: i32, stat: &mut Stat) {
+    if !may_be_snapshot(stat.dev, stat.nlink, stat.mode) {
+        return;
+    }
     let mut path = PathBuf::new();
-    if snapshot_of(fd, stat.dev, stat.nlink, stat.mode, &mut path) {
+    if snapshot_of(fd, &mut path) {
         let mut real = Stat::default();
         if sys!(nr::NEWFSTATAT, AT_FDCWD, path.as_ptr(), &mut real as *mut Stat, 0).is_ok() {
             *stat = real;
@@ -167,8 +172,11 @@ pub fn fix_statx(fd: i32, flags: usize, mask: usize, statx: &mut Statx) {
     let (major, minor) = (statx.u32(STATX_DEV_MAJOR), statx.u32(STATX_DEV_MINOR));
     // The encoding `struct stat` carries (the kernel's new_encode_dev).
     let dev = ((minor & 0xff) | major.wrapping_shl(8) | (minor & !0xff).wrapping_shl(12)) as u64;
+    if !may_be_snapshot(dev, statx.u32(STATX_NLINK), statx.u16(crate::sys::STATX_MODE) as u32) {
+        return;
+    }
     let mut path = PathBuf::new();
-    if snapshot_of(fd, dev, statx.u32(STATX_NLINK), statx.u16(crate::sys::STATX_MODE) as u32, &mut path) {
+    if snapshot_of(fd, &mut path) {
         let mut real = Statx::default();
         let flags = flags & !(AT_EMPTY_PATH as usize);
         if sys!(nr::STATX, AT_FDCWD, path.as_ptr(), flags, mask, &mut real as *mut Statx).is_ok() {
