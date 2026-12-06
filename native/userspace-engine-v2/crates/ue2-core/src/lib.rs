@@ -10,6 +10,7 @@ pub mod abi;
 pub mod bpf;
 pub mod caps;
 pub mod creds;
+pub mod dac;
 pub mod dircache;
 pub mod elf;
 pub mod errno;

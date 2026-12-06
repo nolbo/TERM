@@ -100,7 +100,7 @@ pub fn abandon(tail: &Tail) {
     release(tail);
 }
 
-fn open_program(top: Option<usize>, work: &Work) -> Result<(i32, Stat), i32> {
+unsafe fn open_program(top: Option<usize>, work: &mut Work) -> Result<(i32, Stat), i32> {
     let path = work.r1.host.as_ptr() as usize;
     let fd = match sys::open(work.r1.host.as_ptr(), O_CLOEXEC, 0) {
         // An emulated hard link: execute its data.
@@ -111,7 +111,18 @@ fn open_program(top: Option<usize>, work: &Work) -> Result<(i32, Stat), i32> {
         result => result?,
     } as i32;
     let mut stat = Stat::default();
-    let usable = sys::fstat(fd, &mut stat).is_ok() && stat.mode & S_IFMT == S_IFREG && stat.mode & 0o111 != 0;
+    // Execute permission as the guest sees the file: its class's bit, or
+    // for root any execute bit.
+    let usable = sys::fstat(fd, &mut stat).is_ok() && stat.mode & S_IFMT == S_IFREG && {
+        let source = crate::meta::Source::Fd(fd);
+        if crate::meta::in_share(source) {
+            // Host semantics: any execute bit.
+            stat.mode & 0o111 != 0
+        } else {
+            let shown = crate::meta::view(&mut work.meta, source, &stat);
+            crate::dac::may_exec(&crate::dac::creds(), &shown)
+        }
+    };
     if !usable {
         sys::close(fd);
         return Err(EACCES);

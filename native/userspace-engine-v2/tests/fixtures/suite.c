@@ -1181,6 +1181,79 @@ static int owned(const char *path, uid_t uid, gid_t gid, mode_t mode) {
     return 1;
 }
 
+/* An ordinary user is held to the permission bits the guest sees, not to
+ * those of the Android user that owns every file. */
+static void permissions(void) {
+    struct stat st;
+    CHECK(mkdir("/tmp/dac", 0755) == 0 && chmod("/tmp/dac", 0755) == 0);
+    CHECK(put("/tmp/dac/secret", "s") == 0 && chmod("/tmp/dac/secret", 0600) == 0);
+    CHECK(put("/tmp/dac/public", "p") == 0 && chmod("/tmp/dac/public", 0644) == 0);
+    CHECK(put("/tmp/dac/group", "g") == 0 && chown("/tmp/dac/group", 0, 1000) == 0 && chmod("/tmp/dac/group", 0640) == 0);
+    CHECK(put("/tmp/dac/open", "o") == 0 && chmod("/tmp/dac/open", 0666) == 0);
+    CHECK(mkdir("/tmp/dac/closed", 0700) == 0 && chmod("/tmp/dac/closed", 0700) == 0);
+    CHECK(put("/tmp/dac/closed/inside", "i") == 0 && chmod("/tmp/dac/closed/inside", 0644) == 0);
+    CHECK(install_self("/tmp/dac/prog", 0700) == 0 && install_self("/tmp/dac/anyprog", 0755) == 0);
+    CHECK(mkdir("/tmp/dac/sticky", 01777) == 0 && chmod("/tmp/dac/sticky", 01777) == 0 && put("/tmp/dac/sticky/roots", "r") == 0);
+    /* Root looks into the closed directory first, so the engine knows it. */
+    CHECK(stat("/tmp/dac/closed/inside", &st) == 0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        char text[16];
+        int bad = 0;
+        struct timespec times[2] = {{1, 0}, {1, 0}};
+        if (setgid(1000) || setuid(1000)) _exit(90);
+        bad += open("/tmp/dac/secret", O_RDONLY) != -1 || errno != EACCES;
+        bad += (slurp("/tmp/dac/public", text, sizeof text) != 1) << 1;
+        bad += (open("/tmp/dac/public", O_WRONLY) != -1 || errno != EACCES) << 2;
+        bad += (slurp("/tmp/dac/group", text, sizeof text) != 1) << 3;
+        bad += (put("/tmp/dac/open", "x") != 0) << 4;
+        bad += (open("/tmp/dac/new", O_CREAT | O_WRONLY, 0644) != -1 || errno != EACCES) << 5;
+        bad += (mkdir("/tmp/dac/d", 0755) != -1 || errno != EACCES) << 6;
+        bad += (unlink("/tmp/dac/public") != -1 || errno != EACCES) << 7;
+        bad += (stat("/tmp/dac/closed/inside", &st) != -1 || errno != EACCES) << 8;
+        bad += (chdir("/tmp/dac/closed") != -1 || errno != EACCES) << 9;
+        bad += (access("/tmp/dac/secret", R_OK) != -1 || errno != EACCES || access("/tmp/dac/secret", F_OK) != 0) << 10;
+        bad += (access("/tmp/dac/public", R_OK) != 0 || access("/tmp/dac/public", W_OK) != -1) << 11;
+        bad += (put("/tmp/dac/sticky/mine", "m") != 0 || unlink("/tmp/dac/sticky/mine") != 0) << 12;
+        bad += (unlink("/tmp/dac/sticky/roots") != -1 || errno != EPERM) << 13;
+        bad += (utimensat(AT_FDCWD, "/tmp/dac/public", 0, 0) != -1 || errno != EACCES) << 14;
+        bad += (utimensat(AT_FDCWD, "/tmp/dac/open", 0, 0) != 0) << 15;
+        bad += (utimensat(AT_FDCWD, "/tmp/dac/open", times, 0) != -1 || errno != EPERM) << 16;
+        bad += (setxattr("/tmp/dac/public", "user.t", "v", 1, 0) != -1 || errno != EACCES) << 17;
+        bad += (getxattr("/tmp/dac/secret", "user.t", text, sizeof text) != -1 || errno != EACCES) << 18;
+        bad += (truncate("/tmp/dac/public", 0) != -1 || errno != EACCES) << 19;
+        bad += (rename("/tmp/dac/public", "/tmp/dac/sticky/p") != -1 || errno != EACCES) << 20;
+        if (bad) _exit(bad & 0x3f ? bad & 0x3f : 64 + __builtin_ctz(bad));
+        /* Executing takes the class's execute bit. */
+        execl("/tmp/dac/prog", "prog", "exit", "91", (char *)0);
+        if (errno != EACCES) _exit(92);
+        execl("/tmp/dac/anyprog", "anyprog", "exit", "0", (char *)0);
+        _exit(93);
+    }
+    int status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) printf("  permissions child status %d\n", WEXITSTATUS(status));
+    /* access(2) asks with the real ids, unless AT_EACCESS. */
+    pid = fork();
+    if (pid == 0) {
+        if (setresuid(1000, 0, 0)) _exit(90);
+        int bad = access("/tmp/dac/secret", R_OK) != -1 || errno != EACCES;
+        bad += (faccessat(AT_FDCWD, "/tmp/dac/secret", R_OK, AT_EACCESS) != 0) << 1;
+        bad += (slurp("/tmp/dac/secret", (char[8]){0}, 8) != 1) << 2;
+        _exit(bad);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(unlink("/tmp/dac/sticky/roots") == 0 && rmdir("/tmp/dac/sticky") == 0);
+    CHECK(unlink("/tmp/dac/closed/inside") == 0 && rmdir("/tmp/dac/closed") == 0);
+    for (const char *name = "secret\0public\0group\0open\0prog\0anyprog\0"; *name; name += strlen(name) + 1) {
+        char path[64];
+        snprintf(path, sizeof path, "/tmp/dac/%s", name);
+        CHECK(unlink(path) == 0);
+    }
+    CHECK(rmdir("/tmp/dac") == 0);
+}
+
 static void ownership(void) {
     struct stat st;
     char list[256];
@@ -1267,6 +1340,7 @@ static void ownership(void) {
     CHECK(unlink("home/mine") == 0 && rmdir("home/d") == 0 && rmdir("home") == 0);
 
     CHECK(unlink("g") == 0 && chdir("/") == 0 && rmdir("/tmp/own") == 0);
+    permissions();
 }
 
 /* What `signals` expects an exec'd child to observe. */

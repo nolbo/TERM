@@ -193,6 +193,7 @@ unsafe fn open_at(top: usize, scratch: &mut meta::Scratch, dirfd: usize, path: u
 
 unsafe fn open(c: &mut Call) -> Res {
     let flags = c.a[2] as u64;
+    let creds = crate::dac::creds();
     let follow = flags & O_NOFOLLOW == 0 && !(flags & O_CREAT != 0 && flags & O_EXCL != 0);
     // A path descriptor cannot tell a link from its target afterwards, so
     // that combination is resolved in full.
@@ -203,11 +204,12 @@ unsafe fn open(c: &mut Call) -> Res {
             // Ask without following; only a link (or what may be one behind
             // O_DIRECTORY) needs the engine to look at the final component.
             let nofollow = flags | O_NOFOLLOW;
+            crate::dac::check_open(&mut c.work.meta, &creds, dirfd, path, flags, false)?;
             match open_at(c.top, &mut c.work.meta, dirfd, path, nofollow, c.a[3]) {
                 Err(ELOOP) | Err(ENOTDIR) if follow => match c.full(0, 1, true, false)? {
                     Where::Fast(dirfd, path) | Where::Full(dirfd, path) => (dirfd, path, flags),
                 },
-                Err(EACCES) => return open_as_root(c.top, dirfd, path, nofollow, c.a[3]),
+                Err(EACCES) => return open_as_root(c.top, &mut c.work.meta, dirfd, path, nofollow, c.a[3]),
                 // `O_PATH|O_NOFOLLOW` opens a stub as readily as anything.
                 Ok(fd) if flags & O_PATH != 0 && links::enabled() => return path_handle(c.top, fd, flags, c.a[3]),
                 result => return result,
@@ -219,8 +221,9 @@ unsafe fn open(c: &mut Call) -> Res {
             return result;
         }
     }
+    crate::dac::check_open(&mut c.work.meta, &creds, dirfd, path, flags, flags & O_NOFOLLOW == 0)?;
     match open_at(c.top, &mut c.work.meta, dirfd, path, flags, c.a[3]) {
-        Err(EACCES) => open_as_root(c.top, dirfd, path, flags, c.a[3]),
+        Err(EACCES) => open_as_root(c.top, &mut c.work.meta, dirfd, path, flags, c.a[3]),
         Ok(fd) if flags & O_PATH != 0 && links::enabled() => path_handle(c.top, fd, flags, c.a[3]),
         result => result,
     }
@@ -239,15 +242,16 @@ fn path_handle(top: usize, fd: usize, flags: u64, mode: usize) -> Res {
     Ok(fd)
 }
 
-/// Opens a file the guest may open as root although its permission bits
-/// keep out its Android owner: owner access is granted for the moment of
-/// the open and the bits are put back. Only for files the session owns.
-unsafe fn open_as_root(top: usize, dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
+/// Opens a file the guest may open (as root, or by its group or other
+/// bits) although the permission bits keep out its Android owner: owner
+/// access is granted for the moment of the open and the bits are put back.
+/// Only for files the session owns.
+unsafe fn open_as_root(top: usize, scratch: &mut meta::Scratch, dirfd: usize, path: usize, flags: u64, mode: usize) -> Res {
     // An emulated hard link refuses every open; its data is elsewhere.
     if let Some(stub) = links::probe(dirfd, path, 0) {
         return links::open_data(Some(top), stub, flags, mode);
     }
-    if !state::with(|state| state.creds.capable(CAP_DAC_OVERRIDE)) {
+    if !crate::dac::grants_open(scratch, &crate::dac::creds(), dirfd, path, flags) {
         return Err(EACCES);
     }
     let pin = sys!(nr::OPENAT, dirfd, path, (flags & (O_NOFOLLOW | O_DIRECTORY)) | O_PATH | O_CLOEXEC)
@@ -395,7 +399,12 @@ unsafe fn access_as_root(result: Res, dirfd: usize, path: usize, mode: usize, fl
 
 unsafe fn access(c: &mut Call, flags: u64) -> Res {
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
-    let forward = |c: &Call, dirfd: usize, path: usize| {
+    let creds = crate::dac::creds();
+    let forward = |c: &mut Call, dirfd: usize, path: usize| {
+        // A caller the bits bind gets the answer of the guest's view.
+        if let Some(answer) = crate::dac::access(&mut c.work.meta, &creds, dirfd, path, c.a[2], flags) {
+            return answer.map(|_| 0);
+        }
         let result = if c.nr == nr::FACCESSAT {
             sys!(nr::FACCESSAT, dirfd, path, c.a[2])
         } else {
@@ -414,7 +423,7 @@ unsafe fn access(c: &mut Call, flags: u64) -> Res {
                 };
             }
             // Existence is all that mode 0 asks, and it is now known.
-            if follow && c.a[2] == 0 {
+            if follow && c.a[2] & 7 == 0 {
                 return Ok(0);
             }
             forward(c, dirfd, path)
@@ -439,7 +448,7 @@ unsafe fn readlink(c: &mut Call) -> Res {
         Loc::Host => {
             // The same question resolution asks, so procfs links answer in
             // guest terms here as well.
-            let mut host = HostFs { tmp: &mut work.bufs.tmp };
+            let mut host = HostFs::new(&mut work.bufs.tmp);
             match host.readlink(work.r1.guest.as_bytes(), &work.r1.host, &mut work.bufs.buf) {
                 Link::Target(len) => {
                     let len = len.min(size);
@@ -482,6 +491,7 @@ unsafe fn readlink_handle(c: &mut Call, size: usize) -> Res {
 
 unsafe fn unlink(c: &mut Call) -> Res {
     let (dirfd, path) = c.at(0, 1, false, false)?;
+    crate::dac::check_remove(&mut c.work.meta, &crate::dac::creds(), dirfd, path)?;
     let removes_directory = c.a[2] as u64 & AT_REMOVEDIR != 0;
     let removed = if removes_directory { None } else { c.lstat(dirfd, path).ok() };
     let result = sys!(nr::UNLINKAT, dirfd, path, c.a[2]);
@@ -502,6 +512,10 @@ unsafe fn unlink(c: &mut Call) -> Res {
 unsafe fn rename(c: &mut Call) -> Res {
     let (old_dirfd, old) = c.at(0, 1, false, false)?;
     let (new_dirfd, new) = c.at2(2, 3)?;
+    let creds = crate::dac::creds();
+    crate::dac::check_remove(&mut c.work.meta, &creds, old_dirfd, old)?;
+    crate::dac::check_remove(&mut c.work.meta, &creds, new_dirfd, new)?;
+    crate::dac::check_move(&mut c.work.meta, &creds, old_dirfd, old, new_dirfd, new)?;
     // What moves, and what it replaces, decides which cached paths the
     // rename can affect in this process or any other.
     let moved = c.kind(old_dirfd, old);
@@ -533,6 +547,7 @@ unsafe fn link(c: &mut Call) -> Res {
     let flags = c.a[4] as u64;
     let (old_dirfd, old) = c.at(0, 1, flags & AT_SYMLINK_FOLLOW != 0, flags & AT_EMPTY_PATH != 0)?;
     let (new_dirfd, new) = c.at2(2, 3)?;
+    crate::dac::check_create(&mut c.work.meta, &crate::dac::creds(), new_dirfd, new)?;
     let host = || sys!(nr::LINKAT, old_dirfd, old, new_dirfd, new, c.a[4]);
     if c.len == 0 && flags & AT_EMPTY_PATH != 0 {
         // A descriptor has no name the emulation could move.
@@ -702,6 +717,17 @@ unsafe fn xattr(c: &mut Call, target: usize, source: meta::Source) -> Res {
                 _ => EPERM,
             });
         }
+        // User attributes take read permission to get and write permission
+        // to change, as file contents do.
+        if name[..len].starts_with(b"user.") {
+            let want = if matches!(c.nr, nr::GETXATTR | nr::LGETXATTR | nr::FGETXATTR) { ue2_core::dac::MAY_READ } else { ue2_core::dac::MAY_WRITE };
+            let follow = !matches!(c.nr, nr::LGETXATTR | nr::LSETXATTR | nr::LREMOVEXATTR);
+            let (dirfd, path) = match source {
+                meta::Source::At(dirfd, path) => (dirfd, path),
+                meta::Source::Fd(fd) => (fd as usize, b"\0".as_ptr() as usize),
+            };
+            crate::dac::check(&mut c.work.meta, &crate::dac::creds(), dirfd, path, follow, want)?;
+        }
         if len < name.len() && ue2_core::caps::is_capability_name(&name[..len]) {
             let op = match c.nr {
                 nr::GETXATTR | nr::LGETXATTR | nr::FGETXATTR => crate::caps::Op::Get,
@@ -753,6 +779,23 @@ unsafe fn xattr(c: &mut Call, target: usize, source: meta::Source) -> Res {
         kept += CAPABILITY.len();
     }
     Ok(kept)
+}
+
+/// What a `utimensat` times argument asks: `None` for nothing (both
+/// omitted), `Some(true)` for explicit times, which only the owner may
+/// set, `Some(false)` for the current time.
+unsafe fn explicit_times(times: usize) -> Result<Option<bool>, i32> {
+    const UTIME_NOW: i64 = (1 << 30) - 1;
+    const UTIME_OMIT: i64 = (1 << 30) - 2;
+    if times == 0 {
+        return Ok(Some(false));
+    }
+    let [_, atime, _, mtime] = user::read::<[i64; 4]>(times)?;
+    Ok(match (atime, mtime) {
+        (UTIME_OMIT, UTIME_OMIT) => None,
+        (UTIME_NOW, UTIME_NOW) => Some(false),
+        _ => Some(true),
+    })
 }
 
 /// Whether an extended attribute name is one only a privileged process may set.
@@ -1179,12 +1222,14 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::UNLINKAT => unlink(c),
         nr::MKDIRAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
+            crate::dac::check_create(&mut c.work.meta, &crate::dac::creds(), dirfd, path)?;
             sys!(nr::MKDIRAT, dirfd, path, a[2] | OWNER_DIR as usize)?;
             meta::directory_made(&mut c.work.meta, meta::Source::At(dirfd, path), a[2] as u32)?;
             Ok(0)
         }
         nr::MKNODAT => {
             let (dirfd, path) = c.at(0, 1, false, false)?;
+            crate::dac::check_create(&mut c.work.meta, &crate::dac::creds(), dirfd, path)?;
             if meta::is_device(a[2] as u32) {
                 return meta::mknod_device(&mut c.work.meta, dirfd, path, a[2] as u32, a[3] as u64);
             }
@@ -1195,6 +1240,7 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::SYMLINKAT => {
             // The target is stored as written: it is a guest path.
             let (dirfd, path) = c.at(1, 2, false, false)?;
+            crate::dac::check_create(&mut c.work.meta, &crate::dac::creds(), dirfd, path)?;
             sys!(nr::SYMLINKAT, a[0], dirfd, path)
         }
         nr::LINKAT => link(c),
@@ -1217,7 +1263,12 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::FCHOWNAT => chown_at(c),
         nr::FCHOWN => meta::chown(&mut c.work.meta, meta::Source::Fd(a[0] as i32), true, a[1] as u32, a[2] as u32),
         nr::UTIMENSAT => {
+            // Both times omitted (None): nothing to change and nothing to check.
+            let explicit = explicit_times(a[2])?;
             if a[1] == 0 {
+                if let Some(explicit) = explicit {
+                    crate::dac::check_times(&mut c.work.meta, &crate::dac::creds(), a[0], b"\0".as_ptr() as usize, true, explicit)?;
+                }
                 let source = meta::Source::Fd(a[0] as i32);
                 let kept = crate::caps::before_times(&mut c.work.meta, source, true);
                 let result = meta::as_root(c.forward(), CAP_FOWNER);
@@ -1239,6 +1290,9 @@ unsafe fn simple(c: &mut Call) -> Res {
             // File capabilities survive a change of times.
             let source = meta::Source::At(dirfd, path);
             let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+            if let Some(explicit) = explicit {
+                crate::dac::check_times(&mut c.work.meta, &crate::dac::creds(), dirfd, path, follow, explicit)?;
+            }
             let kept = crate::caps::before_times(&mut c.work.meta, source, follow);
             let result = meta::as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], flags), CAP_FOWNER);
             if let (Some(record), Ok(_)) = (kept, result) {
@@ -1249,6 +1303,9 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::TRUNCATE | nr::STATFS => {
             let path = c.path(0, true)?;
             if c.nr == nr::TRUNCATE {
+                crate::dac::check(&mut c.work.meta, &crate::dac::creds(), AT_FDCWD as usize, path, true, ue2_core::dac::MAY_WRITE)?;
+            }
+            if c.nr == nr::TRUNCATE {
                 if let Some(stub) = links::probe(AT_FDCWD as usize, path, 0) {
                     let (store, data) = links::data_at(stub);
                     return sys!(nr::TRUNCATE, crate::links::absolute(store, &data, &mut c.work.bufs.tmp)?, a[1]);
@@ -1258,11 +1315,13 @@ unsafe fn simple(c: &mut Call) -> Res {
         }
         nr::CHDIR => {
             let path = c.path(0, true)?;
+            crate::dac::check(&mut c.work.meta, &crate::dac::creds(), AT_FDCWD as usize, path, true, ue2_core::dac::MAY_EXEC)?;
             let result = sys!(nr::CHDIR, path);
             fs::cwd_changed();
             result
         }
         nr::FCHDIR => {
+            crate::dac::check(&mut c.work.meta, &crate::dac::creds(), a[0], b"\0".as_ptr() as usize, true, ue2_core::dac::MAY_EXEC)?;
             let result = c.forward();
             fs::cwd_changed();
             result
@@ -1286,6 +1345,7 @@ unsafe fn simple(c: &mut Call) -> Res {
                 Loc::Host => work.r1.host.as_ptr() as usize,
                 Loc::Raw => a[1],
             };
+            crate::dac::check(&mut c.work.meta, &crate::dac::creds(), AT_FDCWD as usize, path, follow, ue2_core::dac::MAY_READ)?;
             sys!(nr::INOTIFY_ADD_WATCH, a[0], path, a[2])
         }
         nr::GETCWD => getcwd(c),

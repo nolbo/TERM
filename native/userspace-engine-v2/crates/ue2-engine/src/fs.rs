@@ -33,6 +33,15 @@ pub fn push_decimal(out: &mut PathBuf, mut value: u64) -> Result<(), i32> {
 /// the procfs links that must be answered in guest terms.
 pub struct HostFs<'a> {
     pub tmp: &'a mut PathBuf,
+    /// The caller's credentials, when its walks need search checks.
+    search: Option<ue2_core::creds::Creds>,
+}
+
+impl<'a> HostFs<'a> {
+    pub fn new(tmp: &'a mut PathBuf) -> Self {
+        let creds = crate::dac::creds();
+        Self { tmp, search: crate::dac::checks_search(&creds).then_some(creds) }
+    }
 }
 
 impl HostFs<'_> {
@@ -89,6 +98,14 @@ impl HostFs<'_> {
 }
 
 impl Host for HostFs<'_> {
+    fn checks_search(&self) -> bool {
+        self.search.is_some()
+    }
+
+    fn may_search(&mut self, dir: &[u8]) -> bool {
+        self.search.as_ref().map_or(true, |creds| crate::dac::may_search(creds, dir))
+    }
+
     fn readlink(&mut self, guest: &[u8], host: &PathBuf, target: &mut [u8; PATH_MAX]) -> Link {
         if guest.starts_with(b"/proc/") {
             if let Some(magic) = procfs::classify(guest) {
@@ -131,7 +148,7 @@ pub fn resolve_buffered(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, len: us
             return Ok(Loc::Raw);
         }
     }
-    let mut host = HostFs { tmp };
+    let mut host = HostFs::new(tmp);
     path::resolve(&ns, &mut host, start.as_bytes(), path, follow, scratch, out)?;
     Ok(Loc::Host)
 }
@@ -233,7 +250,7 @@ fn cache_directory(bufs: &mut Bufs, out: &mut Resolved, dir_len: usize) -> Optio
     let Bufs { scratch, upath, tmp, .. } = bufs;
     let dir = &upath[..dir_len];
     let epoch = shared::epoch();
-    let mut host = HostFs { tmp };
+    let mut host = HostFs::new(tmp);
     path::resolve(&ns(), &mut host, b"/", dir, true, scratch, out).ok()?;
     let canonical = out.guest.as_bytes();
     if in_procfs(canonical) {
@@ -304,6 +321,12 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
     if crate::state::in_vfork_child() {
         return None;
     }
+    // A caller that permission bits can stop needs search permission on
+    // every directory walked through. The cached directory is used for it
+    // only when everyone may search all of it; anything else is resolved
+    // in full, which checks each directory.
+    let creds = crate::dac::creds();
+    let search = crate::dac::checks_search(&creds);
     let path = &bufs.upath[..len];
     if path[0] == b'/' {
         let (dir, name) = dircache::split_plain(path)?;
@@ -314,6 +337,9 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
                 if hit.flags & HAS_BINDS != 0 && is_bind(dir, name) {
                     return None;
                 }
+                if search && (hit.flags & VIA_LINK != 0 || !crate::dac::everyone_searches(dir)) {
+                    return None;
+                }
                 (DIR_CACHE_FIRST_FD + hit.slot as i32, (!hit.alive).then_some(hit.slot))
             }
             None => {
@@ -322,12 +348,16 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
                 if is_bind(dir, name) {
                     return None;
                 }
+                // The walk to it was checked; the name is looked up in it.
+                if search && !crate::dac::may_search(&creds, out.guest.as_bytes()) {
+                    return None;
+                }
                 (fd, None)
             }
         };
         return Some(Fast { dirfd: fd as usize, name: name_at, unconfirmed });
     }
-    if !dircache::is_plain_name(path) {
+    if !dircache::is_plain_name(path) || search {
         return None;
     }
     if dirfd == AT_FDCWD {

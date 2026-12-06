@@ -35,6 +35,9 @@ struct Page {
     snapshot_dev: AtomicU64,
     /// Table slots ever taken: the rest have never been touched.
     slots_used: AtomicU32,
+    /// Changes of a directory's guest owner, group or mode: what the guest
+    /// may search may differ.
+    directory_meta: AtomicU64,
 }
 
 const HEADER_LEN: usize = 4096;
@@ -132,6 +135,18 @@ pub fn link_changed() {
 
 pub fn directory_removed() {
     page().removals.fetch_add(1, Ordering::AcqRel);
+}
+
+pub fn directory_meta_changed() {
+    page().directory_meta.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The counters that decide whether what is known about directories'
+/// permissions still holds: renames, removals and changes of ownership
+/// or mode.
+pub fn dac_epoch() -> [u64; 3] {
+    let page = page();
+    [page.renames.load(Ordering::Acquire), page.removals.load(Ordering::Acquire), page.directory_meta.load(Ordering::Acquire) + 1]
 }
 
 pub fn snapshot_dev() -> u64 {

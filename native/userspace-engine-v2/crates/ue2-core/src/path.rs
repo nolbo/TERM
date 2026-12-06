@@ -7,7 +7,7 @@
 //! host only one question per component, "is this a symbolic link, and to
 //! where?". It allocates nothing and performs no system call of its own.
 
-use crate::errno::{ELOOP, ENAMETOOLONG, ENOENT};
+use crate::errno::{EACCES, ELOOP, ENAMETOOLONG, ENOENT};
 
 /// Size of a path buffer, terminator included.
 pub const PATH_MAX: usize = 4096;
@@ -198,6 +198,18 @@ pub trait Host {
     /// Examines `host`, the host location of the canonical guest path
     /// `guest`. A target must be written to `target` in guest terms.
     fn readlink(&mut self, guest: &[u8], host: &PathBuf, target: &mut [u8; PATH_MAX]) -> Link;
+
+    /// Whether resolution must ask [`Host::may_search`] before each lookup.
+    fn checks_search(&self) -> bool {
+        false
+    }
+
+    /// Whether names may be looked up in the canonical guest directory
+    /// `dir` (search permission). Something that is not a directory must
+    /// answer true: the kernel reports that itself.
+    fn may_search(&mut self, _dir: &[u8]) -> bool {
+        true
+    }
 }
 
 /// Working memory of one resolution, kept out of the result so that callers
@@ -263,6 +275,7 @@ pub fn resolve<H: Host>(
     let mut unproven = false;
     // Set while `out.host` is the host path of `out.guest`.
     let mut host_current = false;
+    let checks_search = host.checks_search();
 
     loop {
         let pending = &scratch.pending[which];
@@ -281,6 +294,11 @@ pub fn resolve<H: Host>(
         let is_last = pending[pos..end].iter().all(|byte| *byte == b'/');
         let name = &pending[name_start..name_end];
 
+        // Every lookup in a directory, `.` and `..` included, takes search
+        // permission on it.
+        if checks_search && !host.may_search(out.guest.as_bytes()) {
+            return Err(EACCES);
+        }
         if name == b"." {
             continue;
         }
@@ -560,6 +578,47 @@ mod tests {
         fake.calls = 0;
         run(&mut fake, &[], "/", "/usr/bin/python3.11", true).unwrap();
         assert_eq!(fake.calls, 3);
+    }
+
+    /// A host that refuses search in the listed guest directories.
+    struct Guarded {
+        inner: Fake,
+        closed: Vec<&'static str>,
+        asked: Vec<String>,
+    }
+
+    impl Host for Guarded {
+        fn readlink(&mut self, guest: &[u8], host: &PathBuf, target: &mut [u8; PATH_MAX]) -> Link {
+            self.inner.readlink(guest, host, target)
+        }
+        fn checks_search(&self) -> bool {
+            true
+        }
+        fn may_search(&mut self, dir: &[u8]) -> bool {
+            let dir = String::from_utf8(dir.to_vec()).unwrap();
+            let allowed = !self.closed.contains(&dir.as_str());
+            self.asked.push(dir);
+            allowed
+        }
+    }
+
+    #[test]
+    fn every_directory_walked_through_is_searched() {
+        let ns = Namespace { root: ROOT, binds: &[] };
+        let mut scratch = Box::new(Scratch::new());
+        let mut out = Box::new(Resolved::default());
+        let mut host = Guarded { inner: tree(), closed: vec![], asked: vec![] };
+        resolve(&ns, &mut host, b"/", b"/bin/./python3", true, &mut scratch, &mut out).unwrap();
+        // / for bin, then /usr and /usr/bin through the link, and the link
+        // target's directory for python3.11.
+        assert_eq!(host.asked, ["/", "/", "/usr", "/usr/bin", "/usr/bin", "/usr/bin"]);
+        host.closed = vec!["/usr"];
+        assert_eq!(resolve(&ns, &mut host, b"/", b"/bin/python3", true, &mut scratch, &mut out), Err(EACCES));
+        // `..` needs search in the directory it leaves.
+        assert_eq!(resolve(&ns, &mut host, b"/usr", b"../etc/passwd", false, &mut scratch, &mut out), Err(EACCES));
+        host.closed = vec!["/etc"];
+        assert_eq!(resolve(&ns, &mut host, b"/", b"/etc/passwd", false, &mut scratch, &mut out), Err(EACCES));
+        assert!(resolve(&ns, &mut host, b"/", b"/etc", false, &mut scratch, &mut out).is_ok());
     }
 
     #[test]

@@ -11,6 +11,7 @@
 mod arch;
 mod calls;
 mod caps;
+mod dac;
 mod exec;
 mod fs;
 mod launch;

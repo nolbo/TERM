@@ -93,6 +93,12 @@ pub struct Scratch {
     name: [u8; ue2_core::path::PATH_MAX],
 }
 
+impl Scratch {
+    pub const fn new() -> Self {
+        Self { path: PathBuf::new(), name: [0; ue2_core::path::PATH_MAX] }
+    }
+}
+
 /// The record of a file, if it has one.
 pub unsafe fn read(scratch: &mut Scratch, source: Source) -> Option<Meta> {
     let (path, follow) = path_of(source, &mut scratch.path, &mut scratch.name).ok()?;
@@ -256,6 +262,9 @@ fn in_groups(gid: u32) -> bool {
 /// `chown`, `lchown`, `fchown`, `fchownat`.
 pub unsafe fn chown(scratch: &mut Scratch, source: Source, follow: bool, uid: u32, gid: u32) -> Res {
     let stat = stat_of(source, follow)?;
+    if stat.mode & S_IFMT == S_IFDIR {
+        crate::shared::directory_meta_changed();
+    }
     let current = view(scratch, source, &stat);
     let (root, fsuid) = state::with(|state| (state.creds.capable(CAP_CHOWN), state.creds.fsuid));
     if !root {
@@ -295,6 +304,9 @@ pub unsafe fn chown(scratch: &mut Scratch, source: Source, follow: bool, uid: u3
 /// `chmod`, `fchmod`, `fchmodat`, `fchmodat2`.
 pub unsafe fn chmod(scratch: &mut Scratch, source: Source, follow: bool, mode: u32) -> Res {
     let stat = stat_of(source, follow)?;
+    if stat.mode & S_IFMT == S_IFDIR {
+        crate::shared::directory_meta_changed();
+    }
     let current = view(scratch, source, &stat);
     let (owner_ok, fsuid) = state::with(|state| (state.creds.capable(CAP_FOWNER), state.creds.fsuid));
     if !owner_ok && fsuid != current.uid {

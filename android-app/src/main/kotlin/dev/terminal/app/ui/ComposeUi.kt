@@ -232,10 +232,9 @@ internal fun settingsContentBottom(systemBottom: Float, imeBottom: Float, fabTop
  * once as an error snackbar when it changes to a non-null value, then [onSnackbarMessageShown]
  * runs (clear the message there so the same text can be reported again).
  *
- * With [floatingHeader] (the default) the collapsed title scrolls away after the large title and the
- * content runs up under the status bar and the pinned back button; [LocalSettingsHeaderHeight] gives
- * that covered band so code that scrolls something into view can keep it below the button. Pages with
- * pinned content at the top (such as a search field) pass `false` to keep the collapsed title bar.
+ * The collapsed title scrolls away after the large title and the content runs up under the status bar
+ * and the pinned back button; [LocalSettingsHeaderHeight] gives that covered band so code that scrolls
+ * something into view can keep it below the button.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -247,7 +246,6 @@ fun SettingsPageScaffold(
     snackbarHostState: SnackbarHostState? = null,
     snackbarMessage: String? = null,
     onSnackbarMessageShown: () -> Unit = {},
-    floatingHeader: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val ownSnackbarHost = remember { SnackbarHostState() }
@@ -269,7 +267,7 @@ fun SettingsPageScaffold(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
         state = headerState, canScroll = { contentHeaderState.heightOffset == 0f })
     val contentScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
-        state = contentHeaderState, canScroll = { floatingHeader && headerState.collapsedFraction == 1f },
+        state = contentHeaderState, canScroll = { headerState.collapsedFraction == 1f },
         snapAnimationSpec = null)
     val systemInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val layoutDirection = LocalLayoutDirection.current
@@ -574,70 +572,69 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
     val visibleRows = if (query.isBlank()) rows.filter { it.entry.path.isEmpty() }
         else rows.filter { it.matches(query) }
     val keyboard = LocalSoftwareKeyboardController.current
-    // The field stays pinned, so the collapsed title bar keeps it clear of the status bar and back button.
-    SettingsPageScaffold(stringResource(R.string.settings), onBack, floatingHeader = false) { padding ->
-        // The search field stays pinned above the results; the padding already ends above the keyboard,
-        // so the last result can always be scrolled into view while typing.
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                singleLine = true,
-                shape = CircleShape,
-                placeholder = { Text(stringResource(R.string.settings_search_hint)) },
-                leadingIcon = {
-                    Icon(painterResource(R.drawable.ic_material_symbol_search_24), contentDescription = null)
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(
-                                painterResource(R.drawable.ic_material_symbol_close_24),
-                                stringResource(R.string.settings_search_clear),
-                            )
+    // The search field is the first list item: it scrolls away with the page like other settings content.
+    // The scaffold padding ends above the keyboard, so the last result can still be scrolled into view.
+    SettingsPageScaffold(stringResource(R.string.settings), onBack) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (query.isBlank()) 16.dp else 8.dp),
+        ) {
+            item(key = "search") {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = CircleShape,
+                    placeholder = { Text(stringResource(R.string.settings_search_hint)) },
+                    leadingIcon = {
+                        Icon(painterResource(R.drawable.ic_material_symbol_search_24), contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }, shapes = IconButtonDefaults.shapes()) {
+                                Icon(
+                                    painterResource(R.drawable.ic_material_symbol_close_24),
+                                    stringResource(R.string.settings_search_clear),
+                                )
+                            }
                         }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+            }
+            if (visibleRows.isEmpty()) {
+                item {
+                    Text(
+                        stringResource(R.string.settings_search_no_results),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            } else if (query.isBlank()) {
+                val groups = listOf(listOf("environments", "profiles", "workspaces"),
+                    listOf("shared-folders"), listOf("language", "terminal"),
+                    listOf("rootless", "avf"), listOf("labs"), listOf("diagnostics", "updates", "about"), listOf("debug"))
+                    .map { screens -> visibleRows.filter { it.entry.target.screen in screens } }
+                    .filter { it.isNotEmpty() }
+                items(groups, key = { "group:${it.first().entry.target.screen}" }) { group ->
+                    SettingsGroup {
+                        group.forEach { destination -> SettingsOverviewRow(destination, onOpen) }
                     }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(if (query.isBlank()) 16.dp else 8.dp),
-            ) {
-                if (visibleRows.isEmpty()) {
-                    item {
-                        Text(
-                            stringResource(R.string.settings_search_no_results),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                } else if (query.isBlank()) {
-                    val groups = listOf(listOf("environments", "profiles", "workspaces"),
-                        listOf("shared-folders"), listOf("language", "terminal"),
-                        listOf("rootless", "avf"), listOf("labs"), listOf("diagnostics", "updates", "about"), listOf("debug"))
-                        .map { screens -> visibleRows.filter { it.entry.target.screen in screens } }
-                        .filter { it.isNotEmpty() }
-                    items(groups, key = { "group:${it.first().entry.target.screen}" }) { group ->
-                        SettingsGroup {
-                            group.forEach { destination -> SettingsOverviewRow(destination, onOpen) }
-                        }
-                    }
-                } else {
-                    items(visibleRows, key = { "${it.entry.target.screen}:${it.entry.title}" }) { destination ->
-                        SettingsOverviewRow(destination, onOpen)
-                    }
+                }
+            } else {
+                items(visibleRows, key = { "${it.entry.target.screen}:${it.entry.title}" }) { destination ->
+                    SettingsOverviewRow(destination, onOpen)
                 }
             }
         }
