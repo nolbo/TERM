@@ -1165,8 +1165,10 @@ unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool, no_new_privs:
         Ok(0) => {
             pool::only_holder_is(Some(c.top));
             // The child is one thread, with its creator's flag.
-            state::with(|state| state.only_thread(no_new_privs));
-            shared::claim_slot();
+            if no_new_privs {
+                state::with(|state| state.only_thread(true));
+            }
+            shared::publish_alone();
             if clears_handlers {
                 signal::install(signal::ignored_faults());
             }

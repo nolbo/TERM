@@ -72,13 +72,14 @@ Android(redroid)에서 같은 바이너리가 그대로 실행된다. strip 후 
 | 필터 | 번호 이진 탐색, 항상-직행 leaf는 번호만 읽음(커널 캐시 대상), FD 섬·mmap·clone·sendto 인자 조건 | 게스트 seccomp 해석 |
 | loader | static-PIE 자기 재배치, 커널 stack·auxv 재사용, ET_EXEC/ET_DYN + PT_INTERP, 커널식 comm | 실행 가능 stack, 16 KiB host에서 page를 공유하는 4 KiB 구간(거부) |
 | exec | commit 전 검증(권한·shebang 4단계·ELF·interpreter), 봉인 handoff, 실제 `execveat`, 실패 원자성 | `fexecve`/`AT_EMPTY_PATH` exec |
-| 프로세스 | fork, vfork(child는 자기 engine stack에서 시작, 여러 스레드의 동시 vfork, child 전용 자격 증명·시그널 상태), 새 stack clone/clone3, 스레드 직행, `CLONE_CLEAR_SIGHAND` | |
+| 프로세스 | fork, vfork(child는 자기 engine stack에서 시작, 여러 스레드의 동시 vfork, child 전용 자격 증명·시그널 상태), 새 stack clone/clone3, 스레드 생성도 엔진을 거침(I36), `CLONE_CLEAR_SIGHAND` | |
 | 시그널 | guest handler wrapper(커널이 준 레지스터를 그대로 복원해 진입)와 shadow action(`SA_RESETHAND` 포함), trap 중 비동기 시그널 차단, 멈출 수 있는 호출만 guest 시그널을 받아 EINTR/재시작, SIGSYS 보호, exec 간 mask·무시 상태 | |
 | fault | guest 포인터는 fault-safe 루틴으로만 접근해 `EFAULT`, guest SIGSEGV handler 정상 동작 | |
 | 경로 | 기준 해석기(root 탈출 불가, bind, procfs link), 디렉터리 FD 캐시, 낙관적 NOFOLLOW, 세 종류 무효화, procfs link handle | symlink 결과 캐시, chroot(무동작만) |
-| 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시, exec의 Linux 규칙 전체(set-user-ID·set-group-ID, 파일 capability, root 규칙, `no_new_privs` 아래의 강등, `AT_SECURE`), 게스트 자체의 `no_new_privs` 플래그(`prctl`과 `/proc/<pid>/status`), 게스트가 저장하는 `security.capability`(쓰기·chown이면 사라지고 시간·mode 변경에는 남음) | 기록된 소유권 기준 DAC 검사, ambient·bounding 집합 |
+| 신원 | 자격 증명 전이, capability(keepcaps, capset, exec 규칙), fake-root 소유권 표시, exec의 Linux 규칙 전체(set-user-ID·set-group-ID, 파일 capability, root 규칙, `no_new_privs` 아래의 강등, `AT_SECURE`), 게스트 자체의 `no_new_privs` 플래그(`prctl`과 `/proc/<pid>/status`), 게스트가 저장하는 `security.capability`(쓰기·chown이면 사라지고 시간·mode 변경에는 남음), ambient·bounding 집합(I34), 스레드별 `no_new_privs`(I36), 다른 프로세스의 `capget` | |
 | 메타데이터(M3) | chown/chmod/비root 생성자/mode가 소유자를 막는 디렉터리/문자·블록 장치 `mknod`를 `user.ue2.m` xattr 기록으로 저장, stat·statx에 반영, 게스트 xattr 호출에서는 숨김 | 기록 없는 파일의 비root 소유, 실제 장치 접근 |
 | root 의미 | `CAP_DAC_OVERRIDE`/`CAP_FOWNER`가 있으면 권한 비트에 막힌 open·access·chmod·utime·보안 xattr를 root처럼 허용, 디렉터리는 소유자 rwx 유지 | |
+| 권한 검사(I37) | capability가 없는 게스트의 DAC를 게스트 관점의 소유자·mode로: 경로가 지나는 모든 디렉터리의 검색, open의 읽기·쓰기(`O_TRUNC`), 생성·삭제·rename·link·mkdir·mknod·symlink의 부모 쓰기, sticky 디렉터리, exec의 실행 비트, `access`(실제 id, `AT_EACCESS`), truncate, chdir/fchdir, `utimensat`(명시 시각은 소유자), user xattr, inotify | FIFO·소켓·장치·host 소유 파일과 공유 폴더(host 의미), 보호된 hardlink(`protected_hardlinks`), AF_UNIX 소켓 파일의 권한 |
 | hardlink | host가 거부하면(또는 강제 시) link store로 에뮬레이션, stub 판별 비용 0. 기존 이름이 공유 폴더·단일 파일 bind·rootfs와 디렉터리 bind 밖이거나 새 이름이 공유 폴더이면 에뮬레이션하지 않고 host 결과를 그대로 돌려준다(`fs::owned`) | 연결된 파일의 fd에서 `fstat` nlink(1로 보임) |
 | FD | 960~1023 섬과 placeholder, `close_range` 분할, NOFILE 한도 가상화 | 한도 강제 |
 | 소켓 | AF_UNIX `bind`/`connect`/`sendto` 경로 변환, 108바이트 초과는 `/proc/self/fd/<dir>/<name>` | `sendmsg` 주소, 이름 역변환 |
@@ -111,7 +112,12 @@ capability를 막아 커널로 재현할 수 없으므로 엔진 전용 군(`ide
 set-user-ID 프로그램 실행, 다른 소유자·그룹, script의 비트 무시, 그룹 실행 권한 없는 set-group-ID,
 `no_new_privs` 뒤의 exec), `/proc/<pid>/status`의 `NoNewPrivs`(자신, 스레드, 다른 프로세스, fork·exec 상속,
 읽기 전용, 가장 낮은 번호, `fstat`·procfs 링크가 원래 파일), 파일 capability(설정·조회·목록·삭제, 오류 errno,
-revision 3 변환, 일반 사용자의 exec, 쓰기·chown에 사라짐, 시간·mode 변경에 유지), ambient `prctl`의 범위 검사도 본다.
+revision 3 변환, 일반 사용자의 exec, 쓰기·chown에 사라짐, 시간·mode 변경에 유지), ambient `prctl`의 범위 검사,
+status의 `Uid`·`Gid`·`Groups`·`Cap*`·`SigIgn`·`SigCgt`(자신과 다른 프로세스), 다른 프로세스의 `capget`, ambient 집합의 exec 유지,
+bounding 집합(삭제, exec, `CAP_SETPCAP` 없는 삭제 거부), 스레드별 `NoNewPrivs`(설정 시 다른 스레드는 0, 새 스레드는 만든 스레드를 따름),
+플래그를 켠 프로세스 520개 동시도 본다. `ownership`은 일반 사용자의 권한 검사(자기·그룹·기타 class, 루트 디렉터리에 생성·삭제,
+sticky `/tmp`, 루트가 먼저 캐시한 닫힌 디렉터리의 검색, `access`의 실제 id, 실행 비트, `utimensat`, user xattr, truncate,
+rename, 자기 FIFO)도 본다.
 
 `tests/pty_session.py`는 PTY로 대화형 bash를 띄워 창 크기 변경과 SIGWINCH, Ctrl-C,
 Ctrl-Z/bg/jobs/kill, here-doc, tty 판별, 입력을 확인한다. 엔진과 커널(bubblewrap)의 결과가
@@ -259,8 +265,12 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
 | I29 | 시스템 호출 표는 번호와 분류만 갖고 이름은 시험 전용 표에 둔다 | 재배치 447개 중 440개가 이름 포인터였고, 자기 재배치가 모든 프로세스에서 그 4쪽을 써서 사본을 만들었다. 표를 읽기 전용 데이터로 옮겨 재배치 130개, 재배치 데이터 2.9 KB(쓰기가 일어나는 `.data`와 같은 쪽)로 줄였다. 프로세스당 약 12 kB |
 | I30 | 필터는 `socket(AF_NETLINK, *, NETLINK_AUDIT)`만 `EPROTONOSUPPORT`로 답하고 나머지 `socket`은 그대로 커널로 보낸다 | 실기기(enforcing)에서 Android 정책이 앱의 audit netlink 소켓을 `EACCES`로 막고, shadow의 `groupadd`·`useradd`는 그 오류에 "Cannot open audit interface"로 중단한다. Ubuntu의 `libibverbs1` 설정(`groupadd rdma`)이 사용자 휴대폰에서 실패했다. 커널에 audit이 없을 때의 오류로 답하면 그대로 진행한다. redroid는 SELinux가 꺼져 있어 드러나지 않았다 |
 | I31 | **set-user-ID·set-group-ID 비트는 exec에서 가상 자격 증명에 적용하고, `PR_SET/GET_NO_NEW_PRIVS`는 게스트 자신의 플래그로 답한다.** 비트는 마지막에 적재되는 프로그램의 게스트 관점 소유자·mode에서 읽는다(script의 비트는 무시, set-group-ID는 그룹 실행 권한이 있을 때만). 세션 사용자의 파일만 대상이며 공유 폴더(`--share`)는 `nosuid`로 본다. 게스트가 `no_new_privs`를 켰으면 적용하지 않고 exec 뒤에도 유지한다. effective id가 real id와 달라지면 `AT_SECURE`를 1로 준다 | 일반 사용자의 `sudo`가 "The \"no new privileges\" flag is set"으로 실패했다(사용자 보고). 비트가 적용되지 않아 sudo의 effective uid가 0이 아니었고, sudo는 그 이유로 엔진이 필터를 설치하려고 켠 실제 플래그를 가리켰다. 실제 Android UID와 권한은 바뀌지 않는다. 다른 방법: 플래그만 0으로 답하기(sudo가 `nosuid` 오류로 바뀔 뿐 동작하지 않음) |
-| I32 | **`/proc/<pid>/status`는 게스트의 `NoNewPrivs`가 실제 값과 다를 때 사본(이름이 `ue2-proc:<경로>`인 읽기 전용 memfd)으로 연다.** 엔진은 그 사본을 원래 파일로 보이게 답한다: procfs 링크는 원래 경로, `fstat`·빈 경로의 `fstatat`/`statx`는 원래 파일의 값. open과 같은 가장 낮은 fd 번호를 쓴다. 다른 프로세스는 실행 파일이 엔진인지로 세션 프로세스를 가리고, 플래그는 공유 page의 `(pid, 시작 시각)` 표에서 찾는다(pid 재사용 구분). 사본은 엔진 안에서 만들어지므로 호출한 스레드 자신의 파일이면 `SigBlk`를 trap frame의 게스트 mask로 고친다 | 세션 필터 설치에 필요한 실제 플래그는 끌 수 없고 read는 엔진을 거치지 않는다. 다른 방법: 읽기 fd 범위를 필터로 trap(모든 read가 커널 필터 cache에서 빠짐), user namespace로 필터를 설치해 실제 플래그를 피하기(Android 앱에서 쓸 수 없다고 보고 채택하지 않음, 측정하지 않음). 대가: open 시점 사본 |
-| I33 | **파일 capability는 `user.ue2.c`(지문 24바이트 + 값)에 저장하고, 그런 파일은 항상 메타데이터 표지를 단다.** 지문은 저장 시점의 mtime·크기이며 어긋나면 없는 것으로 본다(Linux는 쓰기·truncate에서 지운다). chown은 지우고(디렉터리 제외), `utimensat`은 지문을 새 시각으로 옮긴다. exec·chown은 표지가 있는 파일만 xattr를 읽는다. `user.ue2.m` 형식(24바이트, Kotlin 백업이 정확히 읽음)은 바꾸지 않았다. exec 규칙은 커널의 `cap_bprm_creds_from_file`을 따르고, 호스트(Linux 7.0)에서 sudo로 실제 파일 capability를 걸어 비교했다 | 앱은 `CAP_SETFCAP`이 없어 실제 `security.capability`를 쓸 수 없고, 이전에는 `setcap`이 성공처럼 보이고 아무것도 남지 않았다. 다른 방법: open-for-write에서 지우기(대부분의 쓰기용 open에 xattr 조회 1회가 더해지고, 쓰지 않는 열기에서도 지워 Linux와 다름) |
+| I32 | **`/proc/<pid>/status`는 게스트의 `NoNewPrivs`가 실제 값과 다를 때 사본(이름이 `ue2-proc:<경로>`인 읽기 전용 memfd)으로 연다.** 엔진은 그 사본을 원래 파일로 보이게 답한다: procfs 링크는 원래 경로, `fstat`·빈 경로의 `fstatat`/`statx`는 원래 파일의 값. open과 같은 가장 낮은 fd 번호를 쓴다. 다른 프로세스는 실행 파일이 엔진인지로 세션 프로세스를 가리고, 값은 세션 공유 메모리의 프로세스 표(I35)에서 찾는다. 사본은 엔진 안에서 만들어지므로 호출한 스레드 자신의 파일이면 `SigBlk`를 trap frame의 게스트 mask로 고친다. 2026-12-06부터 `Uid`·`Gid`·`Groups`·`Cap*`·`SigIgn`·`SigCgt`도 게스트 관점으로 고치며, 세션 프로세스의 status는 사실상 항상 사본이다 | 세션 필터 설치에 필요한 실제 플래그는 끌 수 없고 read는 엔진을 거치지 않는다. 다른 방법: 읽기 fd 범위를 필터로 trap(모든 read가 커널 필터 cache에서 빠짐), user namespace로 필터를 설치해 실제 플래그를 피하기(Android 앱에서 쓸 수 없다고 보고 채택하지 않음, 측정하지 않음). 대가: open 시점 사본 |
+| I33 | **파일 capability는 `user.ue2.c`(지문 24바이트 + 값)에 저장하고, 그런 파일은 항상 메타데이터 표지를 단다.** 지문은 저장 시점의 mtime·크기이며 어긋나면 없는 것으로 본다(Linux는 쓰기·truncate에서 지운다). chown은 지우고(디렉터리 제외), `utimensat`은 지문을 새 시각으로 옮긴다. 디렉터리의 capability는 지문과 무관하다(시각·크기가 항목에 따라 바뀐다). 백업은 `ue2-guest-view-2` 형식으로 담는다(BACKUP_RESTORE.md). exec·chown은 표지가 있는 파일만 xattr를 읽는다. `user.ue2.m` 형식(24바이트, Kotlin 백업이 정확히 읽음)은 바꾸지 않았다. exec 규칙은 커널의 `cap_bprm_creds_from_file`을 따르고, 호스트(Linux 7.0)에서 sudo로 실제 파일 capability를 걸어 비교했다 | 앱은 `CAP_SETFCAP`이 없어 실제 `security.capability`를 쓸 수 없고, 이전에는 `setcap`이 성공처럼 보이고 아무것도 남지 않았다. 다른 방법: open-for-write에서 지우기(대부분의 쓰기용 open에 xattr 조회 1회가 더해지고, 쓰지 않는 열기에서도 지워 Linux와 다름) |
+| I34 | **bounding·ambient 집합을 자격 증명에 둔다.** capset(`CAP_SETPCAP`, bounding 밖의 inheritable 거부, ambient는 permitted∩inheritable로 줄어듦), uid 전이(root를 모두 버리면 keepcaps와 무관하게 ambient 비움), exec(파일 capability나 id 변경이 ambient를 지우고, ambient는 일반 프로그램에서 permitted·effective로 유지), `PR_CAPBSET_READ/DROP`, `PR_CAP_AMBIENT`를 커널 규칙대로 처리한다. securebits는 모델링하지 않는다 | 이전에는 bounding은 항상 전체, ambient는 늘 비어 있다고 답했다 |
+| I35 | **세션 공유 메모리에 프로세스당 기록(4,096칸)을 두고, 각 프로세스가 자기 기록을 고친다.** 게스트 자격 증명, capability 다섯 집합, 커널이 보여 줄 수 없는 시그널 처리(감싼 시그널과 SIGSYS), 스레드별 `no_new_privs`를 담는다. 칸은 pid에서 시작하는 open addressing(32칸 탐색)이고, 다른 기록은 seqlock으로 읽는다. 새 프로세스·image·자격 증명·capability·sigaction·플래그 변경 때 쓴다. 갓 fork된 child는 lock 없이 쓴다(lock page의 copy-on-write를 피함). 칸이 차면 죽은 프로세스(`kill(pid, 0)`이 `ESRCH`)의 칸을 다시 쓴다 | status·`capget`이 다른 프로세스를 게스트 관점으로 보여 준다. 기록 크기는 320바이트, 쓰는 page만 메모리를 쓴다(12개당 4 KiB, 최대 약 1.3 MiB). 대가: fork·exec마다 공유 page 하나의 첫 접근(이 호스트에서 fork +약 12 µs, 약 4%) |
+| I36 | **`no_new_privs`를 스레드 단위로 두고, 모든 clone을 엔진으로 보낸다.** 한 스레드만 있으면 프로세스 전체에, 아니면 그 스레드에만 둔다(16개 넘으면 전체). 새 스레드는 만든 스레드의 값을 따른다. clone child의 시작 frame은 새 stack pointer 아래 512바이트를 비워 둔다 | glibc 스레드(clone3)는 이미 엔진을 거쳤고, 이번에 musl·Go의 clone 스레드도 거친다. Go의 clone은 새 stack pointer 바로 아래에 네 word를 두고 child가 읽어 frame이 덮으면 죽었다(Go 스트레스 fixture로 발견·확인) |
+| I37 | **capability가 없는 게스트에게 게스트 관점의 DAC를 적용한다(`ue2_core::dac`, 커널 `generic_permission`·`check_sticky`, ACL 없음).** 검색 권한은 해석기가 각 조회 전에 묻고(`Host::may_search`), 경로별 디렉터리 관점은 프로세스 캐시(32칸, 이름·삭제·디렉터리 소유권·mode 변경 세대로 무효화)에 둔다. 빠른 경로는 모든 구성 요소를 누구나 검색할 수 있는 캐시 디렉터리(항목에 기억), 누구나 검색하는 cwd, `fstat`으로 확인한 dirfd에서만 쓴다. 검사 대상은 세션의 일반 파일·디렉터리뿐이다. root 세션은 capability로 바로 통과해 host 호출이 늘지 않는다(`budget` 군). 최근 읽은 소유권 기록은 inode별로 캐시하고 세션의 기록 쓰기 횟수로 무효화한다 | 앱 사용자가 모든 파일을 소유하므로 일반 게스트 사용자가 root의 파일을 쓸 수 있었다. FIFO·소켓은 기록을 담을 수 없어 root 소유로 보이므로 검사하면 만든 사용자도 못 연다(make jobserver로 발견). 공유 폴더에 적용하면 `/sdcard`가 일반 사용자에게 읽기 전용이 된다. 대가: 일반 사용자 세션의 open·변경 호출에 조회 1회(개발 작업 기준 실행 시간 +약 4.5%) |
 | I21 | trap frame은 alternate stack 위에 있을 때 창을 여는 동안 보관했다가 되돌린다. vfork 동안에도 보관한다 | 엔진은 자기 stack에서 돌므로 커널은 중첩된 시그널 frame을 altstack 맨 위, 즉 trap frame 자리에 놓는다 |
 
 ## 6. 알려진 결손과 차이
@@ -271,29 +281,27 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
   APK에 엔진이 들어가며, 새 Userspace Linux Environment의 기본 엔진은 4 KiB page 기기에서 ue2(새로
   설치한 앱의 기본 Debian·Ubuntu·Arch 포함), 그 밖의 기기에서 PRoot다. 그 밖의 기기에서는 실험실을 켠
   뒤 "Userspace Linux (ue2)"를 고를 때만 ue2로 만들어진다. 기존 Environment는 바뀌지 않는다. 기기 검증은 redroid(SELinux 비활성)에서만 했다.
-- **`ps`의 기본 선택이 비어 보인다.** `/proc/<pid>/status`의 Uid는 실제 앱 UID인데 guest는 자신을
-  root로 보므로, euid로 거르는 `ps`·`ps -u root`는 아무것도 보이지 않는다(`ps -e`, `ps -t`는 정상).
-  같은 rootfs에서 제품 PRoot도 같은 값(실제 UID)을 보여 PRoot와 같은 동작이다.
 - **에뮬레이션된 hardlink의 fd에서 `fstat` nlink는 1로 보인다.** stat/lstat/statx는 정확하다.
   getdents의 `d_ino`는 stub의 inode다.
-- **비root guest의 권한 검사는 실제 Android 소유자 기준이다.** 기록된 소유자·mode는 stat에
-  보이지만 open/access 판정에는 쓰지 않는다(root guest는 capability로 통과).
+- **권한 검사는 세션의 일반 파일·디렉터리에만 게스트 관점으로 적용한다(I37).** FIFO·소켓·장치, host가
+  소유한 파일(`/dev`·`/proc` bind 등), 공유 폴더는 실제 Android 권한을 따른다. `protected_hardlinks`와 AF_UNIX
+  소켓 파일의 쓰기 권한은 검사하지 않는다. 다른 프로세스가 지우고 같은 이름으로 다시 만든 디렉터리의 검색
+  권한은, 소유권·mode 변경이나 rename이 없으면 이 프로세스의 캐시가 바뀌기 전 값을 쓸 수 있다.
 - **기록은 xattr를 지원하는 저장소에서만 남는다.** 지원하지 않으면 chown은 root에게 성공으로만
   보이고 표시는 root 소유 그대로다.
 - **guest의 ptrace 디버거**는 trap마다 SIGSYS 정지를 본다(gdb는 `handle SIGSYS nostop noprint pass`).
 - **handler가 있는 시그널은 trap 동안 기다린다.** 창이 없는 엔진 호출(예: 아주 느린 원격
   파일시스템의 stat)은 그 시그널로 중단되지 않는다. 기본 동작 시그널도 같다.
 - **게스트가 연 `/proc/<pid>/status`는 open 시점의 사본이다(I32).** 같은 fd로 처음부터 다시 읽어도 값이
-  바뀌지 않는다. 사본에서 고치는 줄은 `NoNewPrivs`와(자기 스레드의 파일이면) `SigBlk`뿐이고 `Uid`·`Gid`·
-  `Cap*`·`SigCgt`는 지금처럼 커널 값이다. 다른 프로세스의 `NoNewPrivs`는 세션 공유 page의 500칸 표에서
-  찾으므로, 그 플래그를 켠 프로세스가 동시에 500개를 넘으면 넘친 것은 0으로 보인다. `NoNewPrivs`는 프로세스
-  단위로 기록한다(Linux는 스레드 단위).
+  바뀌지 않는다. 다른 스레드의 `SigBlk`는 커널 값이라, 그 스레드가 trap 중이면 엔진의 mask가 보인다.
+  다른 프로세스의 기록은 세션 프로세스 4,096개까지 둔다(I35). 넘치거나 기록 전이면 그 프로세스는 커널 값으로
+  보인다. vfork child의 `SigIgn`·`SigCgt`는 부모의 처리로 보인다.
 - **파일 capability가 사라지는 시점은 쓰기 자체가 아니라 mtime·크기의 변화로 판정한다(I33).** 같은 시각
-  단위 안에서 크기를 바꾸지 않는 쓰기는 capability를 남긴다. 백업(`ue2-guest-view-1`)은 capability를 담지
-  않는다. 세션 사용자 소유가 아닌 host 파일과 공유 폴더(`nosuid`로 봄)의 set-id 비트와 capability는 exec에
-  적용하지 않고, 그런 파일의 `security.capability` 호출은 커널로 보낸다.
-- **ambient·bounding capability 집합은 모델링하지 않는다.** ambient는 늘 비어 있고(올리기는 `EPERM`),
-  bounding은 모든 capability를 담은 것으로 답한다.
+  단위 안에서 크기를 바꾸지 않는 쓰기는 capability를 남긴다. 세션 사용자 소유가 아닌 host 파일과 공유
+  폴더(`nosuid`로 봄)의 set-id 비트와 capability는 exec에 적용하지 않고, 그런 파일의 `security.capability`
+  호출은 커널로 보낸다.
+- **securebits는 모델링하지 않는다.** `PR_GET/SET_SECUREBITS`는 커널로 가고(keepcaps만 따로 둔다),
+  `SECBIT_NOROOT`·`SECBIT_NO_CAP_AMBIENT_RAISE` 같은 규칙은 적용하지 않는다.
 - **게스트 seccomp, 실제 chroot, `sendmsg` 주소 변환**은 미구현이다.
 - **PRoot 형식(`EMULATED`/`LEGACY_EMULATED`) Environment는 열 수 없다.** 변환 도구가 필요하다.
 

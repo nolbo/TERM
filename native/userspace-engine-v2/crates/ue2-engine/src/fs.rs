@@ -39,8 +39,8 @@ pub struct HostFs<'a> {
 
 impl<'a> HostFs<'a> {
     pub fn new(tmp: &'a mut PathBuf) -> Self {
-        let creds = crate::dac::creds();
-        Self { tmp, search: crate::dac::checks_search(&creds).then_some(creds) }
+        let search = crate::state::with(|state| crate::dac::checks_search(&state.creds).then_some(state.creds));
+        Self { tmp, search }
     }
 }
 
@@ -325,8 +325,7 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
     // every directory walked through. The cached directory is used for it
     // only when everyone may search all of it; anything else is resolved
     // in full, which checks each directory.
-    let creds = crate::dac::creds();
-    let search = crate::dac::checks_search(&creds);
+    let search = crate::state::with(|state| crate::dac::checks_search(&state.creds));
     let path = &bufs.upath[..len];
     if path[0] == b'/' {
         let (dir, name) = dircache::split_plain(path)?;
@@ -337,7 +336,7 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
                 if hit.flags & HAS_BINDS != 0 && is_bind(dir, name) {
                     return None;
                 }
-                if search && (hit.flags & VIA_LINK != 0 || !crate::dac::everyone_searches(dir)) {
+                if search && (hit.flags & VIA_LINK != 0 || !everyone_searches_slot(hit.slot, dir)) {
                     return None;
                 }
                 (DIR_CACHE_FIRST_FD + hit.slot as i32, (!hit.alive).then_some(hit.slot))
@@ -349,7 +348,7 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
                     return None;
                 }
                 // The walk to it was checked; the name is looked up in it.
-                if search && !crate::dac::may_search(&creds, out.guest.as_bytes()) {
+                if search && !crate::dac::may_search(&crate::dac::creds(), out.guest.as_bytes()) {
                     return None;
                 }
                 (fd, None)
@@ -357,9 +356,11 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
         };
         return Some(Fast { dirfd: fd as usize, name: name_at, unconfirmed });
     }
-    if !dircache::is_plain_name(path) || search {
+    if !dircache::is_plain_name(path) {
         return None;
     }
+    // A single name is looked up in the start directory alone, so only that
+    // directory needs search permission.
     if dirfd == AT_FDCWD {
         let seen = CWD.load(Ordering::Acquire);
         let mut state = seen & CWD_STATE;
@@ -368,15 +369,61 @@ pub fn fast(bufs: &mut Bufs, out: &mut Resolved, dirfd: i32, ptr: usize, len: us
             state = if is_plain_directory(&bufs.buf[..host_len], &mut bufs.tmp) { CWD_PLAIN } else { CWD_SPECIAL };
             // Fails, harmlessly, if the directory changed in the meantime.
             let _ = CWD.compare_exchange(seen, seen | state, Ordering::AcqRel, Ordering::Acquire);
+            if state == CWD_PLAIN {
+                note_cwd_searchable(seen | state, bufs.tmp.as_bytes());
+            }
         }
-        return (state == CWD_PLAIN).then_some(Fast { dirfd: dirfd as usize, name: ptr, unconfirmed: None });
+        if state != CWD_PLAIN || (search && !cwd_searchable(seen | state, bufs)) {
+            return None;
+        }
+        return Some(Fast { dirfd: dirfd as usize, name: ptr, unconfirmed: None });
     }
     // Nothing is remembered about an arbitrary descriptor, so ask where it
     // points. This costs one call but still spares the walk.
     bufs.tmp.set(b"/proc/self/fd/").ok()?;
     push_decimal(&mut bufs.tmp, dirfd as u32 as u64).ok()?;
     let host_len = sys::readlink(bufs.tmp.as_ptr(), &mut bufs.buf[..PATH_MAX - 1]).ok()?;
-    is_plain_directory(&bufs.buf[..host_len], &mut bufs.tmp).then_some(Fast { dirfd: dirfd as u32 as usize, name: ptr, unconfirmed: None })
+    let plain = is_plain_directory(&bufs.buf[..host_len], &mut bufs.tmp);
+    (plain && (!search || crate::dac::may_search_fd(&crate::dac::creds(), dirfd))).then_some(Fast { dirfd: dirfd as u32 as usize, name: ptr, unconfirmed: None })
+}
+
+/// Whether anyone may search every directory of the cached entry in
+/// `slot`, whose key is `dir`; remembered in the entry.
+fn everyone_searches_slot(slot: usize, dir: &[u8]) -> bool {
+    let generation = shared::dac_generation();
+    if let Some(known) = with_cache(|cache| cache.searchable(slot, generation)) {
+        return known;
+    }
+    let value = crate::dac::everyone_searches(dir);
+    with_cache(|cache| cache.set_searchable(slot, generation, value));
+    value
+}
+
+/// The current directory as classified at `CWD` value `seen`, when anyone
+/// may search it, with the permission generation it was seen at.
+static CWD_SEARCHABLE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn cwd_tag(seen: u32) -> u64 {
+    (seen as u64) << 32 | (shared::dac_generation() & 0xffff_ffff)
+}
+
+fn note_cwd_searchable(seen: u32, guest: &[u8]) {
+    let open = crate::dac::directory_mode(guest).is_some_and(|mode| mode & 0o001 != 0);
+    CWD_SEARCHABLE.store(if open { cwd_tag(seen) } else { 0 }, Ordering::Release);
+}
+
+/// Whether the caller may look names up in the current directory, known
+/// plain at `CWD` value `seen`.
+fn cwd_searchable(seen: u32, bufs: &mut Bufs) -> bool {
+    if CWD_SEARCHABLE.load(Ordering::Acquire) == cwd_tag(seen) {
+        return true;
+    }
+    let host_len = sys!(nr::GETCWD, bufs.buf.as_mut_ptr(), PATH_MAX).map_or(0, |len| len.saturating_sub(1));
+    if host_len == 0 || ns().to_guest(&bufs.buf[..host_len], &mut bufs.tmp) != Ok(true) {
+        return false;
+    }
+    note_cwd_searchable(seen, bufs.tmp.as_bytes());
+    crate::dac::may_search(&crate::dac::creds(), bufs.tmp.as_bytes())
 }
 
 /// The absolute host path `path` names relative to `dirfd`, made absolute

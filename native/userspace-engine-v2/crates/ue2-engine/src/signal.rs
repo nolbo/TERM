@@ -464,12 +464,14 @@ pub unsafe extern "C" fn child_hook(frame: usize) {
         unlock_after_fork();
         // It runs on no engine stack, and no other thread exists in it.
         pool::only_holder_is(None);
-        state::with(|state| state.only_thread(no_new_privs));
-        crate::shared::claim_slot();
+        if no_new_privs {
+            state::with(|state| state.only_thread(true));
+        }
+        crate::shared::publish_alone();
     }
     if flags & CHILD_VFORK != 0 && state::enter_vfork_child() {
         state::with(|state| state.only_thread(no_new_privs));
-        crate::shared::claim_slot();
+        crate::shared::publish();
     }
     if flags & CHILD_THREAD != 0 {
         let tid = state::gettid();

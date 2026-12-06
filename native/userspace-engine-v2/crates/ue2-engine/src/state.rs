@@ -116,14 +116,11 @@ pub struct Mutable {
     /// privilege.
     pub nnp_all: bool,
     pub nnp_threads: [i32; NNP_THREADS],
-    /// This process's record in the session's process table, if it has one.
-    pub slot: usize,
 }
 
 /// Threads that can have "no new privileges" while others do not; past
 /// that every thread gets it.
 pub const NNP_THREADS: usize = 16;
-pub const NO_SLOT: usize = usize::MAX;
 
 impl Mutable {
     /// Whether thread `tid` of this process gave up new privileges.
@@ -162,13 +159,17 @@ impl Mutable {
 
     /// The process has one thread, with the flag `set`: after fork and exec.
     pub fn only_thread(&mut self, set: bool) {
-        self.nnp_all = set;
-        self.nnp_threads = [0; NNP_THREADS];
+        // Written only when it changes: in a forked child a write copies
+        // the page.
+        if self.nnp_all != set || self.nnp_threads.iter().any(|tid| *tid != 0) {
+            self.nnp_all = set;
+            self.nnp_threads = [0; NNP_THREADS];
+        }
     }
 }
 
 static MUTABLE: Global<Mutable> =
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, nnp_all: false, nnp_threads: [0; NNP_THREADS], slot: NO_SLOT });
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, nnp_all: false, nnp_threads: [0; NNP_THREADS] });
 static LOCK: AtomicBool = AtomicBool::new(false);
 
 /// The vfork children running in this memory right now, by thread id.
@@ -180,7 +181,7 @@ const MAX_VFORK_CHILDREN: usize = 64;
 static VFORK_COUNT: AtomicI32 = AtomicI32::new(0);
 static VFORK_TIDS: [AtomicI32; MAX_VFORK_CHILDREN] = [const { AtomicI32::new(0) }; MAX_VFORK_CHILDREN];
 static CHILD_MUTABLE: [Global<Mutable>; MAX_VFORK_CHILDREN] = [const {
-    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, nnp_all: false, nnp_threads: [0; NNP_THREADS], slot: NO_SLOT })
+    Global::new(Mutable { creds: Creds::root(), sigsys: SigAction { handler: 0, flags: 0, restorer: 0, mask: 0 }, nofile: None, nnp_all: false, nnp_threads: [0; NNP_THREADS] })
 }; MAX_VFORK_CHILDREN];
 
 pub fn gettid() -> i32 {
@@ -233,7 +234,7 @@ pub fn leave_vfork_child(tid: i32) {
 
 impl Mutable {
     fn clone_state(&self) -> Self {
-        Self { creds: self.creds, sigsys: self.sigsys, nofile: self.nofile, nnp_all: self.nnp_all, nnp_threads: self.nnp_threads, slot: self.slot }
+        Self { creds: self.creds, sigsys: self.sigsys, nofile: self.nofile, nnp_all: self.nnp_all, nnp_threads: self.nnp_threads }
     }
 }
 
@@ -245,6 +246,16 @@ pub fn lock() {
 
 pub fn unlock() {
     LOCK.store(false, Ordering::Release);
+}
+
+/// The process's state without the lock, for a process that has just been
+/// forked and so has one thread.
+///
+/// # Safety
+///
+/// No other thread may exist.
+pub unsafe fn unlocked() -> &'static Mutable {
+    &*MUTABLE.get()
 }
 
 /// Runs `f` with exclusive access to the mutable state.

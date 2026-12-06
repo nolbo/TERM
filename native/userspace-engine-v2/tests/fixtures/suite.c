@@ -1223,6 +1223,10 @@ static void permissions(void) {
         bad += (getxattr("/tmp/dac/secret", "user.t", text, sizeof text) != -1 || errno != EACCES) << 18;
         bad += (truncate("/tmp/dac/public", 0) != -1 || errno != EACCES) << 19;
         bad += (rename("/tmp/dac/public", "/tmp/dac/sticky/p") != -1 || errno != EACCES) << 20;
+        /* What cannot carry an owner record keeps host semantics: the
+         * user's own FIFO opens (make's jobserver does this). */
+        int fifo = -1;
+        bad += (mkfifo("/tmp/dac/sticky/fifo", 0600) != 0 || (fifo = open("/tmp/dac/sticky/fifo", O_RDWR)) < 0 || close(fifo) || unlink("/tmp/dac/sticky/fifo")) << 21;
         if (bad) _exit(bad & 0x3f ? bad & 0x3f : 64 + __builtin_ctz(bad));
         /* Executing takes the class's execute bit. */
         execl("/tmp/dac/prog", "prog", "exit", "91", (char *)0);

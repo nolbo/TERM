@@ -93,11 +93,6 @@ pub struct Scratch {
     name: [u8; ue2_core::path::PATH_MAX],
 }
 
-impl Scratch {
-    pub const fn new() -> Self {
-        Self { path: PathBuf::new(), name: [0; ue2_core::path::PATH_MAX] }
-    }
-}
 
 /// The record of a file, if it has one.
 pub unsafe fn read(scratch: &mut Scratch, source: Source) -> Option<Meta> {
@@ -111,7 +106,13 @@ pub unsafe fn read(scratch: &mut Scratch, source: Source) -> Option<Meta> {
 /// What the guest sees for a host inode: from its record, or the default.
 pub unsafe fn view(scratch: &mut Scratch, source: Source, stat: &Stat) -> Meta {
     if meta::marked(stat.mode) {
+        // Read before the record, so that a write after it is noticed.
+        let generation = crate::shared::record_writes();
+        if let Some(record) = recently_read(stat, generation) {
+            return Meta { mode: meta::recorded_mode(stat.mode, &record), ..record };
+        }
         if let Some(record) = read(scratch, source) {
+            remember(stat, generation, record);
             return Meta { mode: meta::recorded_mode(stat.mode, &record), ..record };
         }
     }
@@ -163,7 +164,118 @@ fn decode_dev(dev: u64) -> [u32; 2] {
 /// is needed, and the host permissions that go with it. With `keep`, or
 /// when the file has stored capabilities, the record is kept whatever it
 /// holds.
+// --- records read lately -----------------------------------------------------
+//
+// Permission checks and stat read the records of the same files again and
+// again. A record read is kept with its inode and the session's count of
+// record writes; any write in the session makes every kept record stale.
+
+const RECENT: usize = 64;
+
+#[derive(Clone, Copy)]
+struct Recent {
+    dev: u64,
+    ino: u64,
+    generation: u64,
+    record: Meta,
+}
+
+static RECENTLY_READ: crate::state::Global<[Option<Recent>; RECENT]> = crate::state::Global::new([None; RECENT]);
+static RECENT_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn with_recent<R>(f: impl FnOnce(&mut [Option<Recent>; RECENT]) -> R) -> R {
+    use core::sync::atomic::Ordering;
+    while RECENT_LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        core::hint::spin_loop();
+    }
+    // SAFETY: the lock gives exclusive access; nothing in `f` takes it.
+    let result = f(unsafe { &mut *RECENTLY_READ.get() });
+    RECENT_LOCK.store(false, Ordering::Release);
+    result
+}
+
+/// The one place an inode's record may be kept.
+fn recent_slot(stat: &Stat) -> usize {
+    (stat.ino ^ stat.dev.rotate_left(17)) as usize % RECENT
+}
+
+fn recently_read(stat: &Stat, generation: u64) -> Option<Meta> {
+    let slot = recent_slot(stat);
+    with_recent(|recent| match recent[slot] {
+        Some(entry) if entry.dev == stat.dev && entry.ino == stat.ino && entry.generation == generation => Some(entry.record),
+        _ => None,
+    })
+}
+
+fn remember(stat: &Stat, generation: u64, record: Meta) {
+    let slot = recent_slot(stat);
+    with_recent(|recent| recent[slot] = Some(Recent { dev: stat.dev, ino: stat.ino, generation, record }));
+}
+
+/// `view` of the file at the absolute host path `path` (not followed when
+/// it is a link) or open on `fd`, with no scratch memory.
+pub unsafe fn view_direct(target: Direct, stat: &Stat) -> Meta {
+    if meta::marked(stat.mode) {
+        let generation = crate::shared::record_writes();
+        if let Some(record) = recently_read(stat, generation) {
+            return Meta { mode: meta::recorded_mode(stat.mode, &record), ..record };
+        }
+        let mut bytes = [0u8; RECORD_LEN];
+        let read = match target {
+            Direct::Path(path) => sys!(nr::LGETXATTR, path, NAME.as_ptr(), bytes.as_mut_ptr(), RECORD_LEN),
+            Direct::Fd(fd) => match sys!(nr::FGETXATTR, fd, NAME.as_ptr(), bytes.as_mut_ptr(), RECORD_LEN) {
+                // A path descriptor: through its procfs name.
+                Err(EBADF) => {
+                    let mut name = PathBuf::new();
+                    let _ = name.set(b"/proc/self/fd/").and_then(|_| push_decimal(&mut name, fd as u32 as u64));
+                    sys!(nr::GETXATTR, name.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr(), RECORD_LEN)
+                }
+                result => result,
+            },
+        };
+        if let Some(record) = read.ok().and_then(|len| Meta::decode(&bytes[..len])) {
+            remember(stat, generation, record);
+            return Meta { mode: meta::recorded_mode(stat.mode, &record), ..record };
+        }
+    }
+    let session = session();
+    let uid = if stat.uid == session.real_uid { 0 } else { stat.uid };
+    let gid = if stat.gid == session.real_gid { 0 } else { stat.gid };
+    Meta { uid, gid, mode: meta::plain_mode(stat.mode), rdev: stat.rdev }
+}
+
+/// A file named without scratch memory, for `view_direct`.
+#[derive(Clone, Copy)]
+pub enum Direct {
+    Path(usize),
+    Fd(i32),
+}
+
+/// Writes to `scratch` the directory the last component of `path` lies
+/// in, relative to the same directory descriptor, and returns it as a
+/// NUL-terminated string.
+pub unsafe fn parent_path(scratch: &mut Scratch, path: usize) -> Result<usize, i32> {
+    let len = user::read_cstr(path, &mut scratch.name)?;
+    let mut end = len;
+    while end > 1 && scratch.name[end - 1] == b'/' {
+        end -= 1;
+    }
+    match scratch.name[..end].iter().rposition(|byte| *byte == b'/') {
+        Some(0) => scratch.path.set(b"/")?,
+        Some(at) => scratch.path.set(&scratch.name[..at])?,
+        None => scratch.path.set(b".")?,
+    }
+    Ok(scratch.path.as_ptr() as usize)
+}
+
 unsafe fn write(scratch: &mut Scratch, source: Source, host_kind: u32, was_marked: bool, meta: &Meta, keep: bool) -> Res {
+    let result = write_record(scratch, source, host_kind, was_marked, meta, keep);
+    // After the write: a reader that saw the count before it reads again.
+    crate::shared::record_written();
+    result
+}
+
+unsafe fn write_record(scratch: &mut Scratch, source: Source, host_kind: u32, was_marked: bool, meta: &Meta, keep: bool) -> Res {
     if in_share(source) {
         // A shared folder keeps host semantics: permissions only, and no
         // ownership the host cannot hold.

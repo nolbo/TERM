@@ -7,8 +7,10 @@
 //! resolver, `fs::HostFs`) and the permission each call needs on its
 //! object or the directory it changes, and refuses before the kernel acts.
 //! A guest root (`CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`) pays nothing.
-//! Shared folders keep host semantics, as for ownership: nothing in them
-//! is checked here.
+//! Only what the engine knows the guest owner of is checked: the session's
+//! own regular files and directories. FIFOs, sockets and devices cannot
+//! carry a record, and files of other host owners belong to the host;
+//! those, and shared folders, keep host semantics.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use ue2_core::abi::*;
@@ -25,9 +27,7 @@ use crate::meta::{self, Scratch, Source};
 use crate::shared;
 use crate::state::{self, Global};
 use crate::sys::{sys, Stat};
-use crate::user;
 
-const S_IFLNK: u32 = 0o120000;
 const SEARCH_SLOTS: usize = 32;
 
 /// The caller's credentials.
@@ -45,6 +45,7 @@ pub fn checks_search(creds: &Creds) -> bool {
 #[derive(Clone, Copy)]
 struct Seen {
     len: u8,
+    hash: u64,
     key: [u8; KEY_MAX],
     uid: u32,
     gid: u32,
@@ -55,12 +56,16 @@ struct SearchCache {
     /// Session counters the entries are valid for: renames, removals and
     /// changes of directory ownership or mode.
     epoch: [u64; 3],
-    next: usize,
     entries: [Seen; SEARCH_SLOTS],
 }
 
 static SEARCH: Global<SearchCache> =
-    Global::new(SearchCache { epoch: [0; 3], next: 0, entries: [Seen { len: 0, key: [0; KEY_MAX], uid: 0, gid: 0, mode: 0 }; SEARCH_SLOTS] });
+    Global::new(SearchCache { epoch: [0; 3], entries: [Seen { len: 0, hash: 0, key: [0; KEY_MAX], uid: 0, gid: 0, mode: 0 }; SEARCH_SLOTS] });
+
+/// FNV-1a; each directory has one place in the cache.
+fn hash(path: &[u8]) -> u64 {
+    path.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x100_0000_01b3))
+}
 static SEARCH_LOCK: AtomicBool = AtomicBool::new(false);
 
 fn with_search<R>(f: impl FnOnce(&mut SearchCache) -> R) -> R {
@@ -86,9 +91,12 @@ fn with_search<R>(f: impl FnOnce(&mut SearchCache) -> R) -> R {
 /// owner, group and full mode. `None` for something that is not a
 /// directory or cannot be examined: the kernel answers for those.
 fn directory(dir: &[u8]) -> Option<(u32, u32, u32)> {
+    let hash = hash(dir);
+    let slot = hash as usize % SEARCH_SLOTS;
     if dir.len() <= KEY_MAX {
         let hit = with_search(|cache| {
-            cache.entries.iter().find(|entry| entry.len as usize == dir.len() && &entry.key[..dir.len()] == dir).map(|entry| (entry.uid, entry.gid, entry.mode))
+            let entry = &cache.entries[slot];
+            (entry.hash == hash && entry.len as usize == dir.len() && &entry.key[..dir.len()] == dir).then_some((entry.uid, entry.gid, entry.mode))
         });
         if hit.is_some() {
             return hit;
@@ -101,20 +109,18 @@ fn directory(dir: &[u8]) -> Option<(u32, u32, u32)> {
     }
     let mut stat = Stat::default();
     sys!(nr::NEWFSTATAT, AT_FDCWD, host.as_ptr(), &mut stat as *mut Stat, 0).ok()?;
-    if stat.mode & S_IFMT != S_IFDIR {
+    if stat.mode & S_IFMT != S_IFDIR || stat.uid != state::session().real_uid {
         return None;
     }
-    let mut scratch = Scratch::new();
     // SAFETY: the path is engine memory and NUL-terminated.
-    let shown = unsafe { meta::view(&mut scratch, Source::At(AT_FDCWD as usize, host.as_ptr() as usize), &stat) };
+    let shown = unsafe { meta::view_direct(meta::Direct::Path(host.as_ptr() as usize), &stat) };
     let found = (shown.uid, shown.gid, shown.mode);
     if dir.len() <= KEY_MAX {
         with_search(|cache| {
-            let slot = cache.next % SEARCH_SLOTS;
-            cache.next = cache.next.wrapping_add(1);
             let entry = &mut cache.entries[slot];
             entry.key[..dir.len()].copy_from_slice(dir);
             entry.len = dir.len() as u8;
+            entry.hash = hash;
             (entry.uid, entry.gid, entry.mode) = found;
         });
     }
@@ -132,6 +138,23 @@ fn in_shared_folder(host: &[u8]) -> bool {
 /// Whether `(dirfd, path)` lies in a shared folder, where host semantics hold.
 unsafe fn shared(dirfd: usize, path: usize) -> bool {
     meta::in_share(Source::At(dirfd, path))
+}
+
+/// The guest's mode of the session directory at the canonical guest path
+/// `dir`, if it is one.
+pub fn directory_mode(dir: &[u8]) -> Option<u32> {
+    directory(dir).map(|(_, _, mode)| mode)
+}
+
+/// Whether `creds` may look names up in the directory open on `fd`.
+pub fn may_search_fd(creds: &Creds, fd: i32) -> bool {
+    let mut stat = Stat::default();
+    if crate::sys::fstat(fd, &mut stat).is_err() || stat.mode & S_IFMT != S_IFDIR || stat.uid != state::session().real_uid {
+        return true;
+    }
+    // SAFETY: a descriptor names no memory.
+    let shown = unsafe { meta::view_direct(meta::Direct::Fd(fd), &stat) };
+    dac::permits(&Who::effective(creds), shown.uid, shown.gid, shown.mode, MAY_EXEC)
 }
 
 /// Whether `creds` may look names up in the canonical guest directory `dir`.
@@ -162,42 +185,35 @@ pub fn everyone_searches(dir: &[u8]) -> bool {
 
 // --- the objects of calls -------------------------------------------------------
 
-/// The guest's view of `(dirfd, path)`, an emulated hard link's data's
-/// for a link stub, or the kernel's error.
-unsafe fn object(scratch: &mut Scratch, dirfd: usize, path: usize, follow: bool) -> Result<Meta, i32> {
+/// The guest's view of `(dirfd, path)` (an emulated hard link's data's
+/// for a link stub) when the engine decides access to it: a regular file
+/// or directory of the session. `Ok(None)` for anything else, or the
+/// kernel's error.
+unsafe fn object(scratch: &mut Scratch, dirfd: usize, path: usize, follow: bool) -> Result<Option<Meta>, i32> {
     let source = Source::At(dirfd, path);
     let stat = meta::stat_of(source, follow)?;
-    if let Some(stub) = links::stub_of(&stat) {
-        let (store, data) = links::data_at(stub);
-        let data_source = Source::At(store, data.ptr());
-        let data_stat = meta::stat_of(data_source, false)?;
-        return Ok(meta::view(scratch, data_source, &data_stat));
+    let (source, stat) = match links::stub_of(&stat) {
+        Some(stub) => {
+            let (store, data) = links::data_at(stub);
+            let data_source = Source::At(store, data.ptr());
+            (data_source, meta::stat_of(data_source, false)?)
+        }
+        None => (source, stat),
+    };
+    let kind = stat.mode & S_IFMT;
+    if (kind != S_IFDIR && kind != ue2_core::meta::S_IFREG) || stat.uid != state::session().real_uid {
+        return Ok(None);
     }
-    Ok(meta::view(scratch, source, &stat))
-}
-
-/// The directory `path` names its last component in, relative to `dirfd`,
-/// written to `out`.
-unsafe fn parent_of(path: usize, out: &mut PathBuf) -> Result<(), i32> {
-    let mut name = [0u8; ue2_core::path::PATH_MAX];
-    let len = user::read_cstr(path, &mut name)?;
-    let mut end = len;
-    while end > 1 && name[end - 1] == b'/' {
-        end -= 1;
-    }
-    match name[..end].iter().rposition(|byte| *byte == b'/') {
-        Some(0) => out.set(b"/"),
-        Some(at) => out.set(&name[..at]),
-        None => out.set(b"."),
-    }
+    Ok(Some(meta::view(scratch, source, &stat)))
 }
 
 /// The guest's view of the directory `path` would create or remove its
 /// last component in.
-unsafe fn parent(scratch: &mut Scratch, dirfd: usize, path: usize) -> Result<Meta, i32> {
-    let mut dir = PathBuf::new();
-    parent_of(path, &mut dir)?;
-    object(scratch, dirfd, dir.as_ptr() as usize, true)
+unsafe fn parent(scratch: &mut Scratch, dirfd: usize, path: usize) -> Result<Option<Meta>, i32> {
+    // The parent's name lives in the scratch memory that `object` reads
+    // it from before it reuses that memory.
+    let dir = meta::parent_path(scratch, path)?;
+    object(scratch, dirfd, dir, true)
 }
 
 /// Refuses unless the caller may access `(dirfd, path)` as `want`; a
@@ -208,7 +224,7 @@ pub unsafe fn check(scratch: &mut Scratch, creds: &Creds, dirfd: usize, path: us
         return Ok(());
     }
     match object(scratch, dirfd, path, follow) {
-        Ok(shown) if shown.mode & S_IFMT != S_IFLNK && !dac::permits(&who, shown.uid, shown.gid, shown.mode, want) => Err(EACCES),
+        Ok(Some(shown)) if !dac::permits(&who, shown.uid, shown.gid, shown.mode, want) => Err(EACCES),
         _ => Ok(()),
     }
 }
@@ -221,7 +237,7 @@ pub unsafe fn check_create(scratch: &mut Scratch, creds: &Creds, dirfd: usize, p
         return Ok(());
     }
     match parent(scratch, dirfd, path) {
-        Ok(dir) if !dac::permits(&who, dir.uid, dir.gid, dir.mode, MAY_WRITE | MAY_EXEC) => Err(EACCES),
+        Ok(Some(dir)) if !dac::permits(&who, dir.uid, dir.gid, dir.mode, MAY_WRITE | MAY_EXEC) => Err(EACCES),
         _ => Ok(()),
     }
 }
@@ -234,12 +250,12 @@ pub unsafe fn check_remove(scratch: &mut Scratch, creds: &Creds, dirfd: usize, p
     if (who.overrides() && creds.capable(ue2_core::creds::CAP_FOWNER)) || shared(dirfd, path) {
         return Ok(());
     }
-    let Ok(dir) = parent(scratch, dirfd, path) else { return Ok(()) };
+    let Ok(Some(dir)) = parent(scratch, dirfd, path) else { return Ok(()) };
     if !who.overrides() && !dac::permits(&who, dir.uid, dir.gid, dir.mode, MAY_WRITE | MAY_EXEC) {
         return Err(EACCES);
     }
     if dir.mode & 0o1000 != 0 {
-        if let Ok(entry) = object(scratch, dirfd, path, false) {
+        if let Ok(Some(entry)) = object(scratch, dirfd, path, false) {
             if !dac::sticky_permits(&who, dir.uid, dir.mode, entry.uid) {
                 return Err(EPERM);
             }
@@ -268,11 +284,11 @@ pub unsafe fn check_open(scratch: &mut Scratch, creds: &Creds, dirfd: usize, pat
         return Ok(());
     }
     match object(scratch, dirfd, path, follow) {
-        Ok(shown) if shown.mode & S_IFMT == S_IFLNK => Ok(()),
+        Ok(None) => Ok(()),
         // An exclusive create of something that exists fails anyway.
-        Ok(_) if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL => Ok(()),
-        Ok(shown) if !dac::permits(&Who::effective(creds), shown.uid, shown.gid, shown.mode, open_wants(flags)) => Err(EACCES),
-        Ok(_) => Ok(()),
+        Ok(Some(_)) if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL => Ok(()),
+        Ok(Some(shown)) if !dac::permits(&Who::effective(creds), shown.uid, shown.gid, shown.mode, open_wants(flags)) => Err(EACCES),
+        Ok(Some(_)) => Ok(()),
         Err(_) if flags & O_CREAT != 0 => check_create(scratch, creds, dirfd, path),
         Err(_) => Ok(()),
     }
@@ -282,8 +298,8 @@ pub unsafe fn check_open(scratch: &mut Scratch, creds: &Creds, dirfd: usize, pat
 /// Android owner's bits refuse: the guest's view grants it.
 pub unsafe fn grants_open(scratch: &mut Scratch, creds: &Creds, dirfd: usize, path: usize, flags: u64) -> bool {
     match object(scratch, dirfd, path, flags & O_NOFOLLOW == 0) {
-        Ok(shown) => dac::permits(&Who::effective(creds), shown.uid, shown.gid, shown.mode, open_wants(flags)),
-        Err(_) => false,
+        Ok(Some(shown)) => dac::permits(&Who::effective(creds), shown.uid, shown.gid, shown.mode, open_wants(flags)),
+        _ => false,
     }
 }
 
@@ -301,7 +317,8 @@ pub unsafe fn access(scratch: &mut Scratch, creds: &Creds, dirfd: usize, path: u
         return None;
     }
     let shown = match object(scratch, dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
-        Ok(shown) => shown,
+        Ok(Some(shown)) => shown,
+        Ok(None) => return None,
         Err(errno) => return Some(Err(errno)),
     };
     let want = (mode & 7) as u32;
@@ -312,10 +329,10 @@ pub unsafe fn access(scratch: &mut Scratch, creds: &Creds, dirfd: usize, path: u
 /// or write permission (CAP_FOWNER and CAP_DAC_OVERRIDE as in the kernel).
 pub unsafe fn check_times(scratch: &mut Scratch, creds: &Creds, dirfd: usize, path: usize, follow: bool, explicit: bool) -> Result<(), i32> {
     let who = Who::effective(creds);
-    if shared(dirfd, path) {
+    if creds.capable(ue2_core::creds::CAP_FOWNER) || shared(dirfd, path) {
         return Ok(());
     }
-    let Ok(shown) = object(scratch, dirfd, path, follow) else { return Ok(()) };
+    let Ok(Some(shown)) = object(scratch, dirfd, path, follow) else { return Ok(()) };
     if dac::owns(&who, shown.uid) {
         return Ok(());
     }
@@ -336,15 +353,12 @@ pub unsafe fn check_move(scratch: &mut Scratch, creds: &Creds, old_dirfd: usize,
     if who.overrides() || shared(old_dirfd, old) {
         return Ok(());
     }
-    let Ok(moved) = object(scratch, old_dirfd, old, false) else { return Ok(()) };
+    let Ok(Some(moved)) = object(scratch, old_dirfd, old, false) else { return Ok(()) };
     if moved.mode & S_IFMT != S_IFDIR {
         return Ok(());
     }
-    let (mut from, mut to) = (PathBuf::new(), PathBuf::new());
-    parent_of(old, &mut from)?;
-    parent_of(new, &mut to)?;
-    let from = meta::stat_of(Source::At(old_dirfd, from.as_ptr() as usize), true);
-    let to = meta::stat_of(Source::At(new_dirfd, to.as_ptr() as usize), true);
+    let from = meta::stat_of(Source::At(old_dirfd, meta::parent_path(scratch, old)?), true);
+    let to = meta::stat_of(Source::At(new_dirfd, meta::parent_path(scratch, new)?), true);
     match (from, to) {
         (Ok(from), Ok(to)) if (from.dev, from.ino) != (to.dev, to.ino) && !dac::permits(&who, moved.uid, moved.gid, moved.mode, MAY_WRITE) => Err(EACCES),
         _ => Ok(()),

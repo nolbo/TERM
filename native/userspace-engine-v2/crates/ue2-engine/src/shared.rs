@@ -20,7 +20,7 @@ use ue2_core::errno::ESRCH;
 use ue2_core::syscalls::nr;
 
 use crate::log::{fatal, Arg};
-use crate::state::{self, session, Mutable, NNP_THREADS, NO_SLOT};
+use crate::state::{self, session, Mutable, NNP_THREADS};
 use crate::sys::{self, sys};
 
 #[repr(C)]
@@ -33,11 +33,11 @@ struct Page {
     removals: AtomicU64,
     /// Device number of the engine's status snapshots; 0 before the first.
     snapshot_dev: AtomicU64,
-    /// Table slots ever taken: the rest have never been touched.
-    slots_used: AtomicU32,
     /// Changes of a directory's guest owner, group or mode: what the guest
     /// may search may differ.
     directory_meta: AtomicU64,
+    /// Writes of ownership records anywhere in the session.
+    record_writes: AtomicU64,
 }
 
 const HEADER_LEN: usize = 4096;
@@ -45,18 +45,20 @@ const _: () = assert!(core::mem::size_of::<Page>() <= HEADER_LEN);
 /// Session processes alive at once that can be shown in guest terms.
 pub const PROCESS_SLOTS: usize = 4096;
 const RECORD_WORDS: usize = 80;
-const KEYS_AT: usize = HEADER_LEN;
-const RECORDS_AT: usize = KEYS_AT + PROCESS_SLOTS * 4;
+const RECORDS_AT: usize = HEADER_LEN;
 /// Pages are given memory only when first written, so an idle table costs
 /// nothing and a busy one about 4 KiB per 12 processes.
 const SHARED_LEN: usize = RECORDS_AT + PROCESS_SLOTS * RECORD_WORDS * 4;
 
-// Words of a record. Word 0 is a sequence number, odd while it is written.
+// Words of a record. Word 0 is a sequence number, odd while it is written;
+// word 1 the process id it belongs to, 0 when free. A new process touches
+// one page of this memory: the one its record is on.
 const W_SEQ: usize = 0;
-const W_UIDS: usize = 1;
-const W_GIDS: usize = 5;
-const W_NGROUPS: usize = 9;
-const W_GROUPS: usize = 10;
+const W_KEY: usize = 1;
+const W_UIDS: usize = 2;
+const W_GIDS: usize = 6;
+const W_NGROUPS: usize = 10;
+const W_GROUPS: usize = 11;
 const W_CAPS: usize = W_GROUPS + MAX_GROUPS;
 const W_SIGNALS: usize = W_CAPS + 10;
 const W_NNP_ALL: usize = W_SIGNALS + 6;
@@ -104,11 +106,6 @@ fn page() -> &'static Page {
     unsafe { &*(base() as *const Page) }
 }
 
-fn keys() -> &'static [AtomicU32; PROCESS_SLOTS] {
-    // SAFETY: as for `page`; the keys lie inside the mapping.
-    unsafe { &*(base().add(KEYS_AT) as *const [AtomicU32; PROCESS_SLOTS]) }
-}
-
 fn record(slot: usize) -> &'static [AtomicU32; RECORD_WORDS] {
     // SAFETY: as for `page`; `slot` is below PROCESS_SLOTS.
     unsafe { &*(base().add(RECORDS_AT + slot * RECORD_WORDS * 4) as *const [AtomicU32; RECORD_WORDS]) }
@@ -137,6 +134,14 @@ pub fn directory_removed() {
     page().removals.fetch_add(1, Ordering::AcqRel);
 }
 
+pub fn record_written() {
+    page().record_writes.fetch_add(1, Ordering::AcqRel);
+}
+
+pub fn record_writes() -> u64 {
+    page().record_writes.load(Ordering::Acquire)
+}
+
 pub fn directory_meta_changed() {
     page().directory_meta.fetch_add(1, Ordering::AcqRel);
 }
@@ -147,6 +152,15 @@ pub fn directory_meta_changed() {
 pub fn dac_epoch() -> [u64; 3] {
     let page = page();
     [page.renames.load(Ordering::Acquire), page.removals.load(Ordering::Acquire), page.directory_meta.load(Ordering::Acquire) + 1]
+}
+
+/// One number that changes whenever a directory is renamed or its
+/// ownership or mode changes: what is known about the permissions of a
+/// directory held open stays true otherwise (one that is removed is
+/// dropped from the caches that hold it).
+pub fn dac_generation() -> u64 {
+    let page = page();
+    page.renames.load(Ordering::Acquire).wrapping_add(page.directory_meta.load(Ordering::Acquire)).wrapping_add(1)
 }
 
 pub fn snapshot_dev() -> u64 {
@@ -246,69 +260,64 @@ impl ProcessView {
     }
 }
 
+/// Slots a process id may occupy: from its own number on, open addressing.
+/// Process ids are handed out in order, so the records in use stay close.
+const PROBE: usize = 32;
+
+fn probe(pid: i32) -> impl Iterator<Item = usize> {
+    let start = pid as u32 as usize % PROCESS_SLOTS;
+    (0..PROBE).map(move |step| (start + step) % PROCESS_SLOTS)
+}
+
+fn key(slot: usize) -> &'static AtomicU32 {
+    &record(slot)[W_KEY]
+}
+
 fn slot_of(pid: i32) -> Option<usize> {
-    let used = (page().slots_used.load(Ordering::Acquire) as usize).min(PROCESS_SLOTS);
-    keys()[..used].iter().position(|key| key.load(Ordering::Acquire) == pid as u32)
+    probe(pid).find(|slot| key(*slot).load(Ordering::Acquire) == pid as u32)
 }
 
 fn take_slot(pid: i32) -> Option<usize> {
-    let keys = keys();
-    for round in 0..2 {
-        let used = (page().slots_used.load(Ordering::Acquire) as usize).min(PROCESS_SLOTS);
-        if let Some(slot) = keys[..used].iter().position(|key| key.compare_exchange(0, pid as u32, Ordering::AcqRel, Ordering::Acquire).is_ok()) {
-            return Some(slot);
-        }
-        loop {
-            let used = page().slots_used.load(Ordering::Acquire);
-            if used as usize >= PROCESS_SLOTS {
-                break;
-            }
-            if page().slots_used.compare_exchange(used, used + 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-                if keys[used as usize].compare_exchange(0, pid as u32, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-                    return Some(used as usize);
-                }
-            }
-        }
-        if round == 0 {
-            // Full: give back the slots of processes that are gone.
-            for key in keys.iter() {
-                let held = key.load(Ordering::Acquire);
-                if held != 0 && sys!(nr::KILL, held, 0) == Err(ESRCH) {
-                    let _ = key.compare_exchange(held, 0, Ordering::AcqRel, Ordering::Acquire);
-                }
-            }
-        }
+    if let Some(slot) = probe(pid).find(|slot| key(*slot).compare_exchange(0, pid as u32, Ordering::AcqRel, Ordering::Acquire).is_ok()) {
+        return Some(slot);
     }
-    None
+    // All taken: one of a process that is gone is free again.
+    probe(pid).find(|slot| {
+        let held = key(*slot).load(Ordering::Acquire);
+        held != 0
+            && sys!(nr::KILL, held, 0) == Err(ESRCH)
+            && key(*slot).compare_exchange(held, pid as u32, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    })
 }
 
-/// Gives this process a record: the one a process before it left under
-/// the same id, or a free one. Called once in every new process and image.
-pub fn claim_slot() {
-    let pid = sys::getpid();
-    let slot = slot_of(pid).or_else(|| take_slot(pid)).unwrap_or(NO_SLOT);
-    state::with(|state| state.slot = slot);
-    publish();
-}
-
-/// Brings this process's record up to date; called after every change of
-/// what it holds.
+/// Brings this process's record up to date, taking one (the one a process
+/// before it left under the same id, or a free one) if it has none: in
+/// every new process and image, and after every change of what it holds.
 pub fn publish() {
-    state::with(|state| {
-        if state.slot == NO_SLOT {
-            return;
-        }
-        let words = ProcessView::of(state).encode();
-        let record = record(state.slot);
-        // Writers of one record are serialized by the state lock.
-        let seq = record[W_SEQ].load(Ordering::Relaxed);
-        record[W_SEQ].store(seq | 1, Ordering::Relaxed);
-        fence(Ordering::Release);
-        for (word, value) in record.iter().zip(words.iter()).skip(1) {
-            word.store(*value, Ordering::Relaxed);
-        }
-        record[W_SEQ].store((seq | 1) + 1, Ordering::Release);
-    });
+    let pid = sys::getpid();
+    let Some(slot) = slot_of(pid).or_else(|| take_slot(pid)) else { return };
+    // Writers of one record are serialized by the state lock.
+    state::with(|state| write(record(slot), state));
+}
+
+/// `publish` in a process that has just been forked: it has one thread,
+/// so the state needs no lock, and taking it would copy the lock's page.
+pub fn publish_alone() {
+    let pid = sys::getpid();
+    let Some(slot) = slot_of(pid).or_else(|| take_slot(pid)) else { return };
+    // SAFETY: no other thread exists to change the state meanwhile.
+    write(record(slot), unsafe { state::unlocked() });
+}
+
+fn write(record: &[AtomicU32; RECORD_WORDS], state: &Mutable) {
+    let words = ProcessView::of(state).encode();
+    let seq = record[W_SEQ].load(Ordering::Relaxed);
+    record[W_SEQ].store(seq | 1, Ordering::Relaxed);
+    fence(Ordering::Release);
+    for (word, value) in record.iter().zip(words.iter()).skip(W_UIDS) {
+        word.store(*value, Ordering::Relaxed);
+    }
+    record[W_SEQ].store((seq | 1) + 1, Ordering::Release);
 }
 
 /// The record of session process `pid`, if it has one.
@@ -325,7 +334,7 @@ pub fn process(pid: i32) -> Option<ProcessView> {
             *value = word.load(Ordering::Relaxed);
         }
         fence(Ordering::Acquire);
-        if record[W_SEQ].load(Ordering::Relaxed) == seq && seq != 0 {
+        if record[W_SEQ].load(Ordering::Relaxed) == seq && seq != 0 && words[W_KEY] == pid as u32 {
             return Some(ProcessView::decode(&words));
         }
     }

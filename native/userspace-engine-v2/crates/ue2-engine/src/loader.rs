@@ -242,7 +242,7 @@ pub unsafe fn run(stack: &Stack) -> ! {
             state.sigsys.handler = signal::SIG_IGN;
         }
     });
-    crate::shared::claim_slot();
+    crate::shared::publish();
 
     if sys::dup3(NEXT_EXE_FD, EXE_FD).is_err() {
         fatal(&[Arg::S(b"the program descriptor was not handed over")]);

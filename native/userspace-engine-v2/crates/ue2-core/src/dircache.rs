@@ -49,6 +49,10 @@ struct Entry {
     links: u64,
     /// Removal count at which the directory was last known to be alive.
     removals: u64,
+    /// Whether anyone may search every directory on the key: 0 unknown,
+    /// 1 yes, 2 no, as of the permission generation `searchable_at`.
+    searchable: u8,
+    searchable_at: u64,
     key: [u8; KEY_MAX],
 }
 
@@ -76,7 +80,7 @@ impl Default for DirCache {
 
 impl DirCache {
     pub const fn new() -> Self {
-        let empty = Entry { len: 0, flags: 0, used: 0, links: 0, removals: 0, key: [0; KEY_MAX] };
+        let empty = Entry { len: 0, flags: 0, used: 0, links: 0, removals: 0, searchable: 0, searchable_at: 0, key: [0; KEY_MAX] };
         Self { renames: 0, clock: 0, entries: [empty; DIR_CACHE_SLOTS] }
     }
 
@@ -142,6 +146,20 @@ impl DirCache {
         entry.used = self.clock;
         entry.links = epoch.links;
         entry.removals = epoch.removals;
+        entry.searchable = 0;
+    }
+
+    /// Whether anyone may search every directory of the entry in `slot`,
+    /// if known for the permission generation `generation`.
+    pub fn searchable(&self, slot: usize, generation: u64) -> Option<bool> {
+        let entry = &self.entries[slot];
+        (entry.searchable != 0 && entry.searchable_at == generation).then_some(entry.searchable == 1)
+    }
+
+    pub fn set_searchable(&mut self, slot: usize, generation: u64, value: bool) {
+        let entry = &mut self.entries[slot];
+        entry.searchable = if value { 1 } else { 2 };
+        entry.searchable_at = generation;
     }
 
     /// Records that the directory in `slot` was seen alive when the removal
