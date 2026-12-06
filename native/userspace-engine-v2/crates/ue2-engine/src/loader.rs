@@ -9,7 +9,7 @@
 use ue2_core::abi::*;
 use ue2_core::elf::{self, Image, EHDR_LEN, PF_R, PF_W, PF_X};
 use ue2_core::errno::{ENOEXEC, ENOMEM};
-use ue2_core::state::{HANDOFF_HAS_INTERP, HANDOFF_NO_NEW_PRIVS, NO_LIMIT_OVERRIDE};
+use ue2_core::state::{HANDOFF_HAS_INTERP, HANDOFF_NO_NEW_PRIVS, HANDOFF_SECURE, NO_LIMIT_OVERRIDE};
 use ue2_core::syscalls::nr;
 
 use crate::arch::ue2_enter_guest;
@@ -222,10 +222,9 @@ pub unsafe fn run(stack: &Stack) -> ! {
     let has_interp = handoff.flags & HANDOFF_HAS_INTERP != 0;
     let no_new_privs = handoff.flags & HANDOFF_NO_NEW_PRIVS != 0;
     let sigmask = handoff.sigmask;
-    let mut creds = handoff.creds;
-    // Set when the program's set-id bits gave it ids its caller lacks.
-    let secure = creds.secure();
-    creds.exec();
+    // The image that exec'd already applied the rules of exec to them.
+    let creds = handoff.creds;
+    let secure = handoff.flags & HANDOFF_SECURE != 0;
     let nofile = (handoff.nofile != NO_LIMIT_OVERRIDE).then_some(handoff.nofile);
     let ignored = handoff.ignored;
     let comm = *handoff.comm();
@@ -243,6 +242,9 @@ pub unsafe fn run(stack: &Stack) -> ! {
             state.sigsys.handler = signal::SIG_IGN;
         }
     });
+    if no_new_privs {
+        crate::shared::note_no_new_privs();
+    }
 
     if sys::dup3(NEXT_EXE_FD, EXE_FD).is_err() {
         fatal(&[Arg::S(b"the program descriptor was not handed over")]);

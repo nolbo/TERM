@@ -118,6 +118,8 @@ const HANDOFF_MAGIC: u64 = u64::from_le_bytes(*b"UE2HAND\x01");
 pub const HANDOFF_HAS_INTERP: u32 = 1;
 /// The guest set its "no new privileges" flag, which exec keeps.
 pub const HANDOFF_NO_NEW_PRIVS: u32 = 2;
+/// The program runs in secure execution mode (`AT_SECURE`).
+pub const HANDOFF_SECURE: u32 = 4;
 
 /// Marks an absent descriptor-limit override.
 pub const NO_LIMIT_OVERRIDE: [u64; 2] = [u64::MAX; 2];

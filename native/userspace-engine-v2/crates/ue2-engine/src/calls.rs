@@ -70,6 +70,7 @@ const PR_GET_NO_NEW_PRIVS: usize = 39;
 const PR_CAPBSET_DROP: usize = 24;
 const PR_CAP_AMBIENT: usize = 47;
 const PR_CAP_AMBIENT_IS_SET: usize = 1;
+const PR_CAP_AMBIENT_RAISE: usize = 2;
 const PR_CAP_AMBIENT_LOWER: usize = 3;
 const PR_CAP_AMBIENT_CLEAR_ALL: usize = 4;
 const CAP_VERSION_1: u32 = 0x1998_0330;
@@ -213,6 +214,11 @@ unsafe fn open(c: &mut Call) -> Res {
             }
         }
     };
+    if dirfd == AT_FDCWD as usize && path == c.work.r1.host.as_ptr() as usize {
+        if let Some(result) = crate::procview::open_status(&c.work.r1.host, flags, c.uc.sigmask()) {
+            return result;
+        }
+    }
     match open_at(c.top, &mut c.work.meta, dirfd, path, flags, c.a[3]) {
         Err(EACCES) => open_as_root(c.top, dirfd, path, flags, c.a[3]),
         Ok(fd) if flags & O_PATH != 0 && links::enabled() => path_handle(c.top, fd, flags, c.a[3]),
@@ -289,6 +295,9 @@ unsafe fn stat_at(c: &mut Call) -> Res {
         }
     };
     sys!(nr::NEWFSTATAT, dirfd, path, &mut stat as *mut Stat, c.a[3])?;
+    if c.len == 0 {
+        crate::procview::fix_stat(c.a[0] as i32, &mut stat);
+    }
     finish_stat(c, stat, dirfd, path)
 }
 
@@ -339,12 +348,16 @@ unsafe fn statx(c: &mut Call) -> Res {
     };
     // The engine needs the mode to recognise a record.
     sys!(nr::STATX, dirfd, path, c.a[2], c.a[3] | links::statx_mask() | STATX_TYPE | 0x2, &mut statx as *mut Statx)?;
+    if c.len == 0 {
+        crate::procview::fix_statx(c.a[0] as i32, c.a[2], c.a[3] | links::statx_mask() | STATX_TYPE | 0x2, &mut statx);
+    }
     finish_statx(c, statx, dirfd, path)
 }
 
 unsafe fn fstat(c: &mut Call) -> Res {
     let mut stat = Stat::default();
     sys::fstat(c.a[0] as i32, &mut stat)?;
+    crate::procview::fix_stat(c.a[0] as i32, &mut stat);
     meta::present_stat(&mut c.work.meta, meta::Source::Fd(c.a[0] as i32), &mut stat);
     user::write(c.a[1], stat)?;
     Ok(0)
@@ -450,6 +463,13 @@ unsafe fn readlink_handle(c: &mut Call, size: usize) -> Res {
         work.bufs.tmp.set(b"/proc/self/fd/")?;
         fs::push_decimal(&mut work.bufs.tmp, c.a[0] as u32 as u64)?;
         let handle = sys::readlink(work.bufs.tmp.as_ptr(), &mut work.bufs.upath[..PATH_MAX - 1]).unwrap_or(0);
+        let mut len = len;
+        if let Some(path) = crate::procview::snapshot_link(&work.bufs.buf[..len]) {
+            let (at, path_len) = (path.as_ptr() as usize - work.bufs.buf.as_ptr() as usize, path.len());
+            work.bufs.buf.copy_within(at..at + path_len, 0);
+            len = path_len;
+            target_len = len;
+        }
         if work.bufs.upath[..handle].starts_with(b"/proc/") && state::ns().to_guest(&work.bufs.buf[..len], &mut work.bufs.tmp)? {
             target_len = work.bufs.tmp.len();
             work.bufs.buf[..target_len].copy_from_slice(work.bufs.tmp.as_bytes());
@@ -662,11 +682,11 @@ unsafe fn linked_data_path(c: &mut Call, path: usize) -> Result<usize, i32> {
 /// The extended attribute calls, with the engine's own record hidden:
 /// it can be neither read, set, removed nor listed. `target` replaces the
 /// path or descriptor argument.
-unsafe fn xattr(c: &mut Call, target: usize) -> Res {
+unsafe fn xattr(c: &mut Call, target: usize, source: meta::Source) -> Res {
     let a = c.a;
     let lists = matches!(c.nr, nr::LISTXATTR | nr::LLISTXATTR | nr::FLISTXATTR);
     if !lists {
-        let mut name = [0u8; 16];
+        let mut name = [0u8; 32];
         let mut len = 0;
         while len < name.len() {
             let byte = user::read::<u8>(a[1] + len)?;
@@ -682,13 +702,29 @@ unsafe fn xattr(c: &mut Call, target: usize) -> Res {
                 _ => EPERM,
             });
         }
+        if len < name.len() && ue2_core::caps::is_capability_name(&name[..len]) {
+            let op = match c.nr {
+                nr::GETXATTR | nr::LGETXATTR | nr::FGETXATTR => crate::caps::Op::Get,
+                nr::SETXATTR | nr::LSETXATTR | nr::FSETXATTR => crate::caps::Op::Set,
+                _ => crate::caps::Op::Remove,
+            };
+            if let Some(result) = crate::caps::xattr(&mut c.work.meta, op, source, a) {
+                return result;
+            }
+        }
     }
     let result = sys!(c.nr, target, a[1], a[2], a[3], a[4]);
     if matches!(c.nr, nr::SETXATTR | nr::LSETXATTR | nr::FSETXATTR) && privileged_xattr(a[1]) {
         return meta::as_root(result, CAP_SYS_ADMIN);
     }
-    if !lists || a[2] == 0 {
+    if !lists {
         return result;
+    }
+    // Stored file capabilities are listed too, after the kernel's names.
+    const CAPABILITY: &[u8] = b"security.capability\0";
+    let capability = result.is_ok() && crate::caps::listed(&mut c.work.meta, source);
+    if a[2] == 0 {
+        return result.map(|len| len + if capability { CAPABILITY.len() } else { 0 });
     }
     let len = result?;
     // Filtered in pieces of whole names, each moved down over the names
@@ -708,6 +744,13 @@ unsafe fn xattr(c: &mut Call, target: usize) -> Res {
         user::write_bytes(a[1] + kept, &list[..left])?;
         kept += left;
         read += whole;
+    }
+    if capability {
+        if kept + CAPABILITY.len() > a[2] {
+            return Err(ERANGE);
+        }
+        user::write_bytes(a[1] + kept, CAPABILITY)?;
+        kept += CAPABILITY.len();
     }
     Ok(kept)
 }
@@ -1042,6 +1085,9 @@ unsafe fn fork(c: &mut Call, a: [usize; 6], clears_handlers: bool) -> Outcome {
     match result {
         Ok(0) => {
             pool::only_holder_is(Some(c.top));
+            if state::with(|state| state.no_new_privs) {
+                shared::note_no_new_privs();
+            }
             if clears_handlers {
                 signal::install(signal::ignored_faults());
             }
@@ -1136,7 +1182,13 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::FCHOWN => meta::chown(&mut c.work.meta, meta::Source::Fd(a[0] as i32), true, a[1] as u32, a[2] as u32),
         nr::UTIMENSAT => {
             if a[1] == 0 {
-                return meta::as_root(c.forward(), CAP_FOWNER);
+                let source = meta::Source::Fd(a[0] as i32);
+                let kept = crate::caps::before_times(&mut c.work.meta, source, true);
+                let result = meta::as_root(c.forward(), CAP_FOWNER);
+                if let (Some(record), Ok(_)) = (kept, result) {
+                    crate::caps::after_times(&mut c.work.meta, source, true, record);
+                }
+                return result;
             }
             let flags = a[3] as u64;
             let (dirfd, path) = c.at(0, 1, flags & AT_SYMLINK_NOFOLLOW == 0, flags & AT_EMPTY_PATH != 0)?;
@@ -1148,7 +1200,15 @@ unsafe fn simple(c: &mut Call) -> Res {
                 }
                 None => (dirfd, path, flags),
             };
-            meta::as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], flags), CAP_FOWNER)
+            // File capabilities survive a change of times.
+            let source = meta::Source::At(dirfd, path);
+            let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+            let kept = crate::caps::before_times(&mut c.work.meta, source, follow);
+            let result = meta::as_root(sys!(nr::UTIMENSAT, dirfd, path, a[2], flags), CAP_FOWNER);
+            if let (Some(record), Ok(_)) = (kept, result) {
+                crate::caps::after_times(&mut c.work.meta, source, follow, record);
+            }
+            result
         }
         nr::TRUNCATE | nr::STATFS => {
             let path = c.path(0, true)?;
@@ -1175,14 +1235,14 @@ unsafe fn simple(c: &mut Call) -> Res {
         nr::SETXATTR | nr::GETXATTR | nr::LISTXATTR | nr::REMOVEXATTR => {
             let path = c.path(0, true)?;
             let path = linked_data_path(c, path)?;
-            xattr(c, path)
+            xattr(c, path, meta::Source::At(AT_FDCWD as usize, path))
         }
         nr::LSETXATTR | nr::LGETXATTR | nr::LLISTXATTR | nr::LREMOVEXATTR => {
             let path = c.path(0, false)?;
             let path = linked_data_path(c, path)?;
-            xattr(c, path)
+            xattr(c, path, meta::Source::At(AT_FDCWD as usize, path))
         }
-        nr::FSETXATTR | nr::FGETXATTR | nr::FLISTXATTR | nr::FREMOVEXATTR => xattr(c, a[0]),
+        nr::FSETXATTR | nr::FGETXATTR | nr::FLISTXATTR | nr::FREMOVEXATTR => xattr(c, a[0], meta::Source::Fd(a[0] as i32)),
         nr::INOTIFY_ADD_WATCH => {
             let work = &mut *c.work;
             let follow = a[2] & IN_DONT_FOLLOW == 0;
@@ -1253,10 +1313,17 @@ unsafe fn simple(c: &mut Call) -> Res {
                     Ok(0)
                 }
             }
+            // The ambient set is not modelled: it is always empty, so
+            // raising a capability into it is refused. The arguments are
+            // checked as by the kernel; tools probe the valid capability
+            // numbers by asking until it says EINVAL.
             PR_CAP_AMBIENT => match a[1] {
-                PR_CAP_AMBIENT_IS_SET => Ok(0),
-                PR_CAP_AMBIENT_CLEAR_ALL | PR_CAP_AMBIENT_LOWER => Ok(0),
-                _ => Err(EPERM),
+                PR_CAP_AMBIENT_CLEAR_ALL if a[2] | a[3] | a[4] == 0 => Ok(0),
+                PR_CAP_AMBIENT_CLEAR_ALL => Err(EINVAL),
+                _ if a[2] > CAP_LAST_CAP as usize || a[3] | a[4] != 0 => Err(EINVAL),
+                PR_CAP_AMBIENT_IS_SET | PR_CAP_AMBIENT_LOWER => Ok(0),
+                PR_CAP_AMBIENT_RAISE => Err(EPERM),
+                _ => Err(EINVAL),
             },
             PR_SET_SECCOMP => Err(EINVAL),
             PR_GET_SECCOMP => Ok(0),
@@ -1268,6 +1335,7 @@ unsafe fn simple(c: &mut Call) -> Res {
                     return Err(EINVAL);
                 }
                 state::with(|state| state.no_new_privs = true);
+                shared::note_no_new_privs();
                 Ok(0)
             }
             PR_GET_NO_NEW_PRIVS => {

@@ -19,6 +19,7 @@ const MFD_ALLOW_SEALING: usize = 2;
 const F_ADD_SEALS: usize = 1033;
 const ALL_SEALS: usize = 0xf;
 const PR_SET_NO_NEW_PRIVS: usize = 38;
+const PR_GET_NO_NEW_PRIVS: usize = 39;
 const SECCOMP_SET_MODE_FILTER: usize = 1;
 
 const USAGE: &[u8] = b"usage: ue2 --rootfs DIR [--bind HOST:GUEST]... [--share HOST:GUEST]... [--cwd DIR] [--link-store DIR [--emulate-links]] [--supervise | --kill-on-exit] [--debug] [--] PROGRAM [ARG]...\n       ue2 --version\n";
@@ -466,6 +467,11 @@ pub unsafe fn run(stack: &Stack) -> ! {
         supervise(supervision);
     }
     crate::signal::install(0);
+    // A session started without new privileges keeps that for its guest;
+    // the flag the filter needs below is the engine's own.
+    if sys!(nr::PRCTL, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == Ok(1) {
+        state::with(|state| state.no_new_privs = true);
+    }
     // From here on only the gate may issue system calls.
     install_filter();
 

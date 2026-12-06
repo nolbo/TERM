@@ -444,6 +444,9 @@ pub unsafe extern "C" fn child_hook(frame: usize) {
     if flags & CHILD_REINSTALL != 0 {
         install(ignored_faults());
     }
+    if state::with(|state| state.no_new_privs) {
+        crate::shared::note_no_new_privs();
+    }
 }
 
 /// A SIGSYS that did not come from the session filter.

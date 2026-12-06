@@ -71,7 +71,18 @@ impl HostFs<'_> {
         match sys::readlink(host.as_ptr(), &mut target[..PATH_MAX - 1]) {
             // Not expressible in guest terms (a pipe, a host-only file):
             // leave the component alone and let the kernel follow it.
-            Ok(len) => self.to_guest(target, len).map_or(Link::NotLink, Link::Target),
+            Ok(len) => {
+                // The engine's snapshot of a status file stands for it.
+                let len = match crate::procview::snapshot_link(&target[..len]) {
+                    Some(path) => {
+                        let (at, path_len) = (path.as_ptr() as usize - target.as_ptr() as usize, path.len());
+                        target.copy_within(at..at + path_len, 0);
+                        path_len
+                    }
+                    None => len,
+                };
+                self.to_guest(target, len).map_or(Link::NotLink, Link::Target)
+            }
             Err(_) => Link::Unresolvable,
         }
     }

@@ -8,6 +8,7 @@
 
 pub mod abi;
 pub mod bpf;
+pub mod caps;
 pub mod creds;
 pub mod dircache;
 pub mod elf;

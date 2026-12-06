@@ -61,6 +61,20 @@ static int slurp(const char *path, char *out, size_t size) {
 static int put(const char *path, const char *text);
 static int holds(const char *path, const char *text);
 
+/* The effective capabilities of this process, low word. */
+static unsigned cap_effective(void) {
+    struct { unsigned version; int pid; } header = {0x20080522, 0};
+    struct { unsigned effective, permitted, inheritable; } data[2] = {{0}};
+    return syscall(SYS_capget, &header, data) == 0 ? data[0].effective : ~0u;
+}
+
+/* The NoNewPrivs value in a status file, or -1. */
+static int status_no_new_privs(const char *path) {
+    char text[8192], *line;
+    if (slurp(path, text, sizeof text) <= 0 || !(line = strstr(text, "NoNewPrivs:"))) return -1;
+    return atoi(line + strlen("NoNewPrivs:"));
+}
+
 /* Copies this program to `path` and gives the copy the mode `mode`. */
 static int install_self(const char *path, mode_t mode) {
     char block[65536];
@@ -336,6 +350,119 @@ static void identity(void) {
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     CHECK(prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 0);
     CHECK(unlink("/tmp/setid") == 0 && unlink("/tmp/setid-script") == 0);
+
+    /* The status file shows the process's own flag, for itself, its
+     * threads and other processes, and opens as the file it stands for. */
+    char path[64], link[PATH_MAX];
+    CHECK(status_no_new_privs("/proc/self/status") == 0);
+    snprintf(path, sizeof path, "/proc/%d/task/%d/status", getpid(), (int)syscall(SYS_gettid));
+    CHECK(status_no_new_privs(path) == 0);
+    int probe = open("/dev/null", O_RDONLY);
+    close(probe);
+    int status_fd = open("/proc/self/status", O_RDONLY);
+    struct stat by_fd, by_path;
+    CHECK(status_fd == probe);
+    CHECK(fstat(status_fd, &by_fd) == 0 && stat("/proc/self/status", &by_path) == 0);
+    CHECK(by_fd.st_dev == by_path.st_dev && by_fd.st_ino == by_path.st_ino && by_fd.st_size == 0 && by_fd.st_nlink == 1);
+    snprintf(path, sizeof path, "/proc/self/fd/%d", status_fd);
+    ssize_t link_len = readlink(path, link, sizeof link - 1);
+    if (link_len > 0) link[link_len] = 0;
+    snprintf(path, sizeof path, "/proc/%d/status", getpid());
+    CHECK(link_len > 0 && !strcmp(link, path));
+    FAILS(write(status_fd, "x", 1), EBADF);
+    close(status_fd);
+    int ready[2], hold[2];
+    CHECK(pipe(ready) == 0 && pipe(hold) == 0);
+    pid_t holder = fork();
+    if (holder == 0) {
+        char byte = 0;
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) _exit(40);
+        if (status_no_new_privs("/proc/self/status") != 1) _exit(41);
+        /* Another child inherits it across fork and exec. */
+        pid_t inner = fork();
+        if (inner == 0) {
+            execl(self, self, "ids", "0", "0", "0", "0", "1", (char *)0);
+            _exit(42);
+        }
+        status = wait_status(inner);
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) _exit(43);
+        if (write(ready[1], "r", 1) != 1 || read(hold[0], &byte, 1) != 1) _exit(44);
+        _exit(0);
+    }
+    char byte = 0;
+    CHECK(read(ready[0], &byte, 1) == 1);
+    snprintf(path, sizeof path, "/proc/%d/status", holder);
+    CHECK(status_no_new_privs(path) == 1);
+    snprintf(path, sizeof path, "/proc/%d/status", getppid());
+    CHECK(status_no_new_privs(path) == 0);
+    CHECK(write(hold[1], "g", 1) == 1);
+    status = wait_status(holder);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(ready[0]); close(ready[1]); close(hold[0]); close(hold[1]);
+    CHECK(status_no_new_privs("/proc/self/status") == 0);
+
+    /* The ambient set is empty, and asking past the last capability is
+     * an error that tools stop at. */
+    CHECK(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, 0, 0, 0) == 0);
+    FAILS(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, 64, 0, 0), EINVAL);
+    FAILS(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 1, 0, 0), EINVAL);
+    CHECK(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) == 0);
+
+    /* File capabilities: stored, read back, listed, and taken by exec as
+     * Linux takes them; writes and chown drop them, times and modes do not. */
+    unsigned char caps[20] = {0x01, 0, 0, 0x02, 0x82, 0, 0, 0}, back[32];
+    unsigned char caps3[24] = {0, 0, 0, 0x03, 0x80, 0, 0, 0}, bad[20] = {0};
+    char names[256];
+    CHECK(install_self("/tmp/capped", 0755) == 0);
+    FAILS(getxattr("/tmp/capped", "security.capability", back, sizeof back), ENODATA);
+    FAILS(setxattr("/tmp/capped", "security.capability", bad, sizeof bad, 0), EINVAL);
+    FAILS(setxattr("/tmp/capped", "security.capability", caps, sizeof caps, XATTR_REPLACE), ENODATA);
+    CHECK(setxattr("/tmp/capped", "security.capability", caps, sizeof caps, 0) == 0);
+    FAILS(setxattr("/tmp/capped", "security.capability", caps, sizeof caps, XATTR_CREATE), EEXIST);
+    CHECK(getxattr("/tmp/capped", "security.capability", 0, 0) == 20);
+    FAILS(getxattr("/tmp/capped", "security.capability", back, 8), ERANGE);
+    CHECK(getxattr("/tmp/capped", "security.capability", back, sizeof back) == 20 && !memcmp(back, caps, 20));
+    ssize_t names_len = listxattr("/tmp/capped", names, sizeof names);
+    int listed = 0;
+    for (ssize_t at = 0; at < names_len; at += strlen(names + at) + 1) listed |= !strcmp(names + at, "security.capability");
+    CHECK(listed && listxattr("/tmp/capped", 0, 0) >= names_len);
+    struct stat capped;
+    CHECK(stat("/tmp/capped", &capped) == 0 && (capped.st_mode & 07777) == 0755 && capped.st_uid == 0);
+    pid = fork();
+    if (pid == 0) {
+        if (setgid(1000) || setuid(1000)) _exit(41);
+        /* An ordinary user may not set them. */
+        if (setxattr("/tmp/capped", "security.capability", caps, sizeof caps, 0) != -1 || errno != EPERM) _exit(43);
+        execl("/tmp/capped", "capped", "caps", "1000", "82", "1", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    /* Revision 3 with root as its root user reads back as revision 2. */
+    CHECK(setxattr("/tmp/capped", "security.capability", caps3, sizeof caps3, 0) == 0);
+    CHECK(getxattr("/tmp/capped", "security.capability", back, sizeof back) == 20 && back[3] == 0x02 && back[4] == 0x80);
+    pid = fork();
+    if (pid == 0) {
+        if (setgid(1000) || setuid(1000)) _exit(41);
+        execl("/tmp/capped", "capped", "caps", "1000", "0", "1", (char *)0);
+        _exit(42);
+    }
+    status = wait_status(pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(chmod("/tmp/capped", 0700) == 0 && chmod("/tmp/capped", 0755) == 0);
+    CHECK(utimensat(AT_FDCWD, "/tmp/capped", 0, 0) == 0);
+    CHECK(getxattr("/tmp/capped", "security.capability", back, sizeof back) == 20);
+    CHECK(removexattr("/tmp/capped", "security.capability") == 0);
+    FAILS(removexattr("/tmp/capped", "security.capability"), ENODATA);
+    CHECK(setxattr("/tmp/capped", "security.capability", caps, sizeof caps, 0) == 0);
+    CHECK(chown("/tmp/capped", -1, -1) == 0);
+    FAILS(getxattr("/tmp/capped", "security.capability", back, sizeof back), ENODATA);
+    CHECK(setxattr("/tmp/capped", "security.capability", caps, sizeof caps, 0) == 0);
+    int capped_fd = open("/tmp/capped", O_WRONLY | O_APPEND);
+    CHECK(capped_fd >= 0 && write(capped_fd, "", 1) == 1 && close(capped_fd) == 0);
+    FAILS(getxattr("/tmp/capped", "security.capability", back, sizeof back), ENODATA);
+    CHECK(stat("/tmp/capped", &capped) == 0 && (capped.st_mode & 07777) == 0755);
+    CHECK(unlink("/tmp/capped") == 0);
 }
 
 /* --- guest: the engine's descriptors are out of reach -------------------- */
@@ -1181,9 +1308,16 @@ int main(int argc, char **argv) {
         if (getuid() != (uid_t)atoi(argv[2]) || geteuid() != (uid_t)atoi(argv[3]) || getegid() != (gid_t)atoi(argv[4])) return 1;
         if (getauxval(AT_SECURE) != (unsigned long)atoi(argv[5])) return 2;
         if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != atoi(argv[6])) return 3;
+        if (status_no_new_privs("/proc/self/status") != atoi(argv[6])) return 5;
         /* The saved id follows: a set-user-ID root program may become root. */
         if (geteuid() == 0 && getuid() != 0 && (setuid(0) != 0 || getuid() != 0)) return 4;
         return 0;
+    }
+    if (!strcmp(group, "caps")) {
+        /* real and effective uid, effective capabilities (hex), AT_SECURE */
+        if (getuid() != (uid_t)atoi(argv[2]) || geteuid() != (uid_t)atoi(argv[2])) return 1;
+        if (cap_effective() != (unsigned)strtoul(argv[3], 0, 16)) return 2;
+        return getauxval(AT_SECURE) != (unsigned long)atoi(argv[4]) ? 3 : 0;
     }
     if (!strcmp(group, "same-ids")) return !(getuid() == geteuid() && getgid() == getegid() && !getauxval(AT_SECURE));
     if (!strcmp(group, "inherited")) return inherited();

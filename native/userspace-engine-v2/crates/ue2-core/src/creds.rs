@@ -5,6 +5,7 @@
 //! privilege is a capability, and capabilities follow user id changes as
 //! described in capabilities(7).
 
+use crate::caps::FileCaps;
 use crate::errno::{EINVAL, EPERM};
 
 /// Value meaning "leave unchanged" in the `setre*`/`setres*` calls.
@@ -22,6 +23,7 @@ pub const CAP_SETUID: u32 = 7;
 pub const CAP_LINUX_IMMUTABLE: u32 = 9;
 pub const CAP_MKNOD: u32 = 27;
 pub const CAP_SYS_ADMIN: u32 = 21;
+pub const CAP_SETFCAP: u32 = 31;
 pub const CAP_MAC_OVERRIDE: u32 = 32;
 pub const CAP_LAST_CAP: u32 = 40;
 
@@ -304,37 +306,69 @@ impl Creds {
         Ok(())
     }
 
-    /// Takes on the ids a program file confers through its set-user-ID and
-    /// set-group-ID bits. Applied to the credentials an exec hands over,
-    /// before [`Creds::exec`] derives the saved ids and the capabilities.
-    pub fn set_ids(&mut self, uid: Option<u32>, gid: Option<u32>) {
-        if let Some(uid) = uid {
-            self.euid = uid;
-            self.fsuid = uid;
-        }
-        if let Some(gid) = gid {
-            self.egid = gid;
-            self.fsgid = gid;
-        }
+    fn in_group(&self, gid: u32) -> bool {
+        gid == self.fsgid || self.groups().contains(&gid)
     }
 
-    /// Whether a program starting with these credentials runs in secure
-    /// execution mode (`AT_SECURE`): it was given ids its caller lacks.
-    pub fn secure(&self) -> bool {
-        self.euid != self.ruid || self.egid != self.rgid
-    }
-
-    /// Capabilities after exec of a file without file capabilities: root
-    /// gets everything, anyone else nothing.
-    pub fn exec(&mut self) {
-        let root = self.euid == 0 || self.ruid == 0;
-        let permitted = if root { CAP_ALL } else { 0 };
-        self.permitted = CapSet::new(permitted);
-        self.effective = CapSet::new(if self.euid == 0 { permitted } else { 0 });
-        self.keepcaps = 0;
+    /// Credentials after an exec of `program`, by the rules of execve(2)
+    /// and capabilities(7). The bounding set holds every capability and
+    /// the ambient set is empty: neither is modelled. Returns whether the
+    /// program runs in secure execution mode (`AT_SECURE`).
+    pub fn exec(&mut self, program: &Program, no_new_privs: bool) -> bool {
+        let old = *self;
+        // Without new privileges the set-id bits are not looked at.
+        if !no_new_privs {
+            if let Some(uid) = program.set_uid {
+                self.euid = uid;
+            }
+            if let Some(gid) = program.set_gid {
+                self.egid = gid;
+            }
+        }
+        let bounding = CAP_ALL;
+        let has_file_caps = program.caps.is_some();
+        let (mut permitted, mut effective) = match program.caps {
+            Some(caps) => ((caps.permitted & bounding) | (caps.inheritable & old.inheritable.bits()), caps.effective),
+            None => (0, false),
+        };
+        // Root: everything, unless a set-user-ID-root file with
+        // capabilities is run by someone else, whose capabilities then
+        // come from the file alone.
+        let set_uid_root = self.ruid != 0 && self.euid == 0;
+        if !(has_file_caps && set_uid_root) {
+            if self.euid == 0 || self.ruid == 0 {
+                permitted = bounding | old.inheritable.bits();
+            }
+            if self.euid == 0 {
+                effective = true;
+            }
+        }
+        let gained = permitted & !old.permitted.bits() != 0;
+        let id_changed = self.euid != old.euid || !old.in_group(self.egid);
+        if (id_changed || gained) && no_new_privs {
+            self.euid = self.ruid;
+            self.egid = self.rgid;
+            permitted &= old.permitted.bits();
+        }
         self.suid = self.euid;
+        self.fsuid = self.euid;
         self.sgid = self.egid;
+        self.fsgid = self.egid;
+        self.permitted = CapSet::new(permitted);
+        self.effective = CapSet::new(if effective { permitted } else { 0 });
+        self.keepcaps = 0;
+        id_changed || self.euid != old.ruid || self.egid != old.rgid || (self.ruid != 0 && (effective || permitted != 0))
     }
+}
+
+/// What a program file confers on the process that executes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Program {
+    /// The file's owner, when it is set-user-ID.
+    pub set_uid: Option<u32>,
+    /// The file's group, when it is set-group-ID.
+    pub set_gid: Option<u32>,
+    pub caps: Option<FileCaps>,
 }
 
 #[cfg(test)]
@@ -400,46 +434,89 @@ mod tests {
         assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0, 0));
     }
 
+    const PLAIN: Program = Program { set_uid: None, set_gid: None, caps: None };
+
+    fn user(uid: u32) -> Creds {
+        let mut creds = Creds::root();
+        creds.setgid(uid).unwrap();
+        creds.setuid(uid).unwrap();
+        creds.exec(&PLAIN, false);
+        creds
+    }
+
     #[test]
     fn exec_grants_root_everything_and_others_nothing() {
         let mut creds = Creds::root();
         creds.keepcaps = 1;
         creds.capset(0, cap(CAP_SETUID), 0).unwrap();
-        creds.exec();
+        assert!(!creds.exec(&PLAIN, false));
         assert_eq!((creds.permitted.bits(), creds.effective.bits(), creds.keepcaps), (CAP_ALL, CAP_ALL, 0));
         creds.setresuid(1000, 1000, 1000).unwrap();
-        creds.exec();
+        assert!(!creds.exec(&PLAIN, false));
         assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0, 0));
+        // The file-system ids follow the effective ones.
+        let mut creds = Creds::root();
+        creds.setfsuid(5);
+        creds.exec(&PLAIN, false);
+        assert_eq!(creds.fsuid, 0);
     }
 
     #[test]
     fn a_set_id_program_runs_as_its_owner() {
         // sudo: owned by root, started by an ordinary user.
-        let mut creds = Creds::root();
-        creds.setgid(1000).unwrap();
-        creds.setuid(1000).unwrap();
-        creds.exec();
-        creds.set_ids(Some(0), None);
-        assert!(creds.secure());
-        creds.exec();
+        let mut creds = user(1000);
+        assert!(creds.exec(&Program { set_uid: Some(0), ..PLAIN }, false));
         assert_eq!((creds.ruid, creds.euid, creds.suid, creds.fsuid), (1000, 0, 0, 0));
         assert_eq!((creds.permitted.bits(), creds.effective.bits()), (CAP_ALL, CAP_ALL));
-        // It may then become root altogether, or the user again.
         creds.setresuid(0, 0, 0).unwrap();
         creds.setresuid(1000, 1000, 1000).unwrap();
         assert_eq!(creds.effective.bits(), 0);
 
-        // Owned by another user and group, started by root.
+        // Another owner and group, started by root.
         let mut creds = Creds::root();
-        creds.set_ids(Some(7), Some(42));
-        creds.exec();
+        assert!(creds.exec(&Program { set_uid: Some(7), set_gid: Some(42), caps: None }, false));
         assert_eq!((creds.ruid, creds.euid, creds.suid, creds.fsuid), (0, 7, 7, 7));
         assert_eq!((creds.rgid, creds.egid, creds.sgid, creds.fsgid), (0, 42, 42, 42));
         assert_eq!((creds.permitted.bits(), creds.effective.bits()), (CAP_ALL, 0));
 
+        // Without new privileges nothing changes.
+        let mut creds = user(1000);
+        assert!(!creds.exec(&Program { set_uid: Some(0), ..PLAIN }, true));
+        assert_eq!((creds.euid, creds.permitted.bits()), (1000, 0));
+    }
+
+    #[test]
+    fn file_capabilities_follow_the_kernel_rules() {
+        // Measured on Linux 7.0: fP = dac_override|setuid with fE, run by
+        // an ordinary user: CapPrm = CapEff = 0x82, AT_SECURE.
+        let both = Program { caps: Some(FileCaps { permitted: 0x82, inheritable: 0, effective: true }), ..PLAIN };
+        let mut creds = user(1000);
+        assert!(creds.exec(&both, false));
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0x82, 0x82));
+        assert!(creds.capable(CAP_DAC_OVERRIDE) && creds.euid == 1000);
+        // fP = setuid, fI = dac_override, no fE: permitted only, AT_SECURE.
+        let quiet = Program { caps: Some(FileCaps { permitted: 0x80, inheritable: 0x2, effective: false }), ..PLAIN };
+        let mut creds = user(1000);
+        assert!(creds.exec(&quiet, false));
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0x80, 0));
+        // fI counts where the process's inheritable set has it.
+        let mut creds = user(1000);
+        creds.inheritable = CapSet::new(0x2);
+        creds.exec(&quiet, false);
+        assert_eq!(creds.permitted.bits(), 0x82);
+        // Root gets everything whatever the file says.
         let mut creds = Creds::root();
-        creds.set_ids(None, None);
-        assert!(!creds.secure());
+        assert!(!creds.exec(&quiet, false));
+        assert_eq!(creds.effective.bits(), CAP_ALL);
+        // Set-user-ID root with capabilities, run by a user: the file's.
+        let mut creds = user(1000);
+        assert!(creds.exec(&Program { set_uid: Some(0), ..both }, false));
+        assert_eq!((creds.euid, creds.permitted.bits(), creds.effective.bits()), (0, 0x82, 0x82));
+        // Without new privileges no capability is gained, although the
+        // effective flag still makes the program secure, as in Linux.
+        let mut creds = user(1000);
+        assert!(creds.exec(&both, true));
+        assert_eq!((creds.permitted.bits(), creds.effective.bits()), (0, 0));
     }
 
     #[test]

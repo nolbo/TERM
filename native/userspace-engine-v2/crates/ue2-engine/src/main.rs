@@ -10,6 +10,7 @@
 
 mod arch;
 mod calls;
+mod caps;
 mod exec;
 mod fs;
 mod launch;
@@ -18,6 +19,7 @@ mod loader;
 mod meta;
 mod log;
 mod pool;
+mod procview;
 mod reloc;
 mod shared;
 mod signal;

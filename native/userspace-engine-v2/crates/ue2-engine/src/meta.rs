@@ -32,7 +32,7 @@ pub enum Source {
 
 /// A NUL-terminated host path for `source`, written to `out`. The final
 /// component is not followed unless it is the descriptor itself.
-unsafe fn path_of(source: Source, out: &mut PathBuf, name: &mut [u8; ue2_core::path::PATH_MAX]) -> Result<(usize, bool), i32> {
+pub(crate) unsafe fn path_of(source: Source, out: &mut PathBuf, name: &mut [u8; ue2_core::path::PATH_MAX]) -> Result<(usize, bool), i32> {
     let (dirfd, path) = match source {
         Source::Fd(fd) => (fd as usize, 0),
         Source::At(dirfd, path) => (dirfd, path),
@@ -51,6 +51,40 @@ unsafe fn path_of(source: Source, out: &mut PathBuf, name: &mut [u8; ue2_core::p
     out.push(b"/")?;
     out.push(&name[..len])?;
     Ok((out.as_ptr() as usize, false))
+}
+
+/// `path_of` into the scratch buffers.
+pub unsafe fn host_path(scratch: &mut Scratch, source: Source) -> Result<(usize, bool), i32> {
+    path_of(source, &mut scratch.path, &mut scratch.name)
+}
+
+/// Runs `f`, a change of a user attribute on the file at `path`; when the
+/// file's permissions keep its Android owner from writing it, which such
+/// a change requires, grants owner write for the moment of `f`.
+pub unsafe fn owner_write(path: usize, follow: bool, f: impl Fn() -> Res) -> Res {
+    match f() {
+        Err(EACCES) => {
+            let mut stat = Stat::default();
+            sys!(nr::NEWFSTATAT, AT_FDCWD, path, &mut stat as *mut Stat, if follow { 0 } else { AT_SYMLINK_NOFOLLOW })?;
+            let original = stat.mode & 0o7777;
+            sys!(nr::FCHMODAT, AT_FDCWD, path, original | 0o600)?;
+            let result = f();
+            let _ = sys!(nr::FCHMODAT, AT_FDCWD, path, original);
+            result
+        }
+        result => result,
+    }
+}
+
+/// Gives a file of the session a record and its marker if it has none,
+/// keeping what the guest sees. A file with stored capabilities always
+/// has one (see `caps`).
+pub unsafe fn keep_record(scratch: &mut Scratch, source: Source, stat: &Stat) -> Res {
+    if meta::marked(stat.mode) {
+        return Ok(0);
+    }
+    let current = view(scratch, source, stat);
+    write(scratch, source, stat.mode & S_IFMT, false, &current, true)
 }
 
 /// Working memory, part of a call's slot (zero is a valid value).
@@ -120,8 +154,10 @@ fn decode_dev(dev: u64) -> [u32; 2] {
 }
 
 /// Stores `meta` for a host inode of type `host_kind`: the record when one
-/// is needed, and the host permissions that go with it.
-unsafe fn write(scratch: &mut Scratch, source: Source, host_kind: u32, was_marked: bool, meta: &Meta) -> Res {
+/// is needed, and the host permissions that go with it. With `keep`, or
+/// when the file has stored capabilities, the record is kept whatever it
+/// holds.
+unsafe fn write(scratch: &mut Scratch, source: Source, host_kind: u32, was_marked: bool, meta: &Meta, keep: bool) -> Res {
     if in_share(source) {
         // A shared folder keeps host semantics: permissions only, and no
         // ownership the host cannot hold.
@@ -132,7 +168,11 @@ unsafe fn write(scratch: &mut Scratch, source: Source, host_kind: u32, was_marke
         .map(|_| 0);
     }
     let (path, follow) = path_of(source, &mut scratch.path, &mut scratch.name)?;
-    let (real, record) = meta::host_form(host_kind, meta);
+    let (mut real, mut record) = meta::host_form(host_kind, meta);
+    if !record && matches!(host_kind, S_IFREG | S_IFDIR) && (keep || (was_marked && crate::caps::recorded(path, follow))) {
+        real = meta::host_form_recorded(host_kind, meta);
+        record = true;
+    }
     let chmod = || match source {
         Source::Fd(fd) => sys!(nr::FCHMOD, fd, real),
         Source::At(..) => sys!(nr::FCHMODAT, AT_FDCWD, path, real),
@@ -168,14 +208,14 @@ unsafe fn write(scratch: &mut Scratch, source: Source, host_kind: u32, was_marke
     Ok(0)
 }
 
-fn in_share(source: Source) -> bool {
+pub(crate) fn in_share(source: Source) -> bool {
     match source {
         Source::Fd(fd) => crate::fs::in_share(fd as usize, b"\0".as_ptr() as usize),
         Source::At(dirfd, path) => crate::fs::in_share(dirfd, path),
     }
 }
 
-unsafe fn stat_of(source: Source, follow: bool) -> Result<Stat, i32> {
+pub(crate) unsafe fn stat_of(source: Source, follow: bool) -> Result<Stat, i32> {
     let mut stat = Stat::default();
     match source {
         Source::Fd(fd) => sys::fstat(fd, &mut stat)?,
@@ -227,6 +267,11 @@ pub unsafe fn chown(scratch: &mut Scratch, source: Source, follow: bool, uid: u3
         }
     }
     let kind = stat.mode & S_IFMT;
+    if kind != S_IFDIR && meta::marked(stat.mode) && stat.uid == session().real_uid && !in_share(source) {
+        // Linux drops the capabilities of anything but a directory on
+        // every chown, even one that changes nothing.
+        crate::caps::forget(scratch, source);
+    }
     if kind == S_IFLNK || (uid == KEEP && gid == KEEP) {
         // A symbolic link cannot carry a record; it stays root's.
         return Ok(0);
@@ -244,7 +289,7 @@ pub unsafe fn chown(scratch: &mut Scratch, source: Source, follow: bool, uid: u3
         // Not the session's file: nothing can be stored on it.
         return as_root_storing(Err(EPERM), CAP_CHOWN);
     }
-    as_root_storing(write(scratch, source, kind, meta::marked(stat.mode), &next), CAP_CHOWN)
+    as_root_storing(write(scratch, source, kind, meta::marked(stat.mode), &next, false), CAP_CHOWN)
 }
 
 /// `chmod`, `fchmod`, `fchmodat`, `fchmodat2`.
@@ -267,7 +312,7 @@ pub unsafe fn chmod(scratch: &mut Scratch, source: Source, follow: bool, mode: u
         };
         return as_root_storing(result, CAP_FOWNER);
     }
-    as_root_storing(write(scratch, source, kind, meta::marked(stat.mode), &next), CAP_FOWNER)
+    as_root_storing(write(scratch, source, kind, meta::marked(stat.mode), &next, false), CAP_FOWNER)
 }
 
 /// Records the creator of a file just made, when that is not root.
@@ -285,7 +330,7 @@ pub unsafe fn created(scratch: &mut Scratch, source: Source) -> Result<(), i32> 
         return Ok(());
     }
     let next = Meta { uid, gid, mode: stat.mode, rdev: 0 };
-    let _ = write(scratch, source, kind, false, &next);
+    let _ = write(scratch, source, kind, false, &next, false);
     Ok(())
 }
 
@@ -303,7 +348,7 @@ pub unsafe fn directory_made(scratch: &mut Scratch, source: Source, mode: u32) -
     // The kernel applied the umask to the permissions it was given.
     let granted = (stat.mode & 0o7777) & (mode | !0o700);
     let next = Meta { uid, gid, mode: S_IFDIR | granted, rdev: 0 };
-    let _ = write(scratch, source, S_IFDIR, false, &next);
+    let _ = write(scratch, source, S_IFDIR, false, &next, false);
     Ok(())
 }
 
@@ -320,7 +365,7 @@ pub unsafe fn mknod_device(scratch: &mut Scratch, dirfd: usize, path: usize, mod
     let mut stat = Stat::default();
     let stored = sys::fstat(fd, &mut stat).and_then(|_| {
         let next = Meta { uid, gid, mode: (mode & S_IFMT) | (stat.mode & 0o7777), rdev: dev };
-        write(scratch, Source::Fd(fd), S_IFREG, false, &next)
+        write(scratch, Source::Fd(fd), S_IFREG, false, &next, false)
     });
     sys::close(fd);
     if stored.is_err() {

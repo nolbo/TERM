@@ -5,7 +5,8 @@ use ue2_core::abi::*;
 use ue2_core::elf::EHDR_LEN;
 use ue2_core::errno::{E2BIG, EACCES, ELOOP, ENOEXEC};
 use ue2_core::shebang::{self, HEADER_LEN};
-use ue2_core::state::{Handoff, HANDOFF_HAS_INTERP, HANDOFF_NO_NEW_PRIVS, NO_LIMIT_OVERRIDE};
+use ue2_core::creds::Program;
+use ue2_core::state::{Handoff, HANDOFF_HAS_INTERP, HANDOFF_NO_NEW_PRIVS, HANDOFF_SECURE, NO_LIMIT_OVERRIDE};
 use ue2_core::syscalls::nr;
 
 use crate::fs::{resolve_buffered, Loc};
@@ -118,22 +119,25 @@ fn open_program(top: Option<usize>, work: &Work) -> Result<(i32, Stat), i32> {
     Ok((fd, stat))
 }
 
-/// The ids the program open on `fd` confers through its set-user-ID and
-/// set-group-ID bits, as the guest sees them.
+/// What the program open on `fd` confers through its set-user-ID and
+/// set-group-ID bits and its file capabilities, as the guest sees them.
 ///
-/// Only a file of the session itself confers any: one reached through a
-/// bind belongs to the host, and a shared folder is treated as a file
-/// system mounted `nosuid`. Nothing real changes; the Android user stays.
-unsafe fn conferred_ids(work: &mut Work, fd: i32, stat: &Stat) -> (Option<u32>, Option<u32>) {
+/// Only a file of the session itself confers anything: one reached
+/// through a bind belongs to the host, and a shared folder is treated as
+/// a file system mounted `nosuid`. Nothing real changes; the Android user
+/// stays.
+unsafe fn conferred(work: &mut Work, fd: i32, stat: &Stat) -> Program {
     if stat.uid != state::session().real_uid {
-        return (None, None);
+        return Program::default();
     }
     let shown = crate::meta::view(&mut work.meta, crate::meta::Source::Fd(fd), stat);
-    let ids = ue2_core::meta::set_ids(&shown);
-    if ids == (None, None) || crate::fs::in_share(fd as usize, b"\0".as_ptr() as usize) {
-        return (None, None);
+    let (set_uid, set_gid) = ue2_core::meta::set_ids(&shown);
+    let caps = crate::caps::for_exec(&mut work.meta, fd, stat);
+    let program = Program { set_uid, set_gid, caps };
+    if program == Program::default() || crate::fs::in_share(fd as usize, b"\0".as_ptr() as usize) {
+        return Program::default();
     }
-    ids
+    program
 }
 
 /// Checks the program whose resolved path is in `work.r1` and stages
@@ -203,15 +207,16 @@ pub unsafe fn prepare(top: Option<usize>, work: &mut Work, name: &[u8], argv: us
 
     // The set-id bits that count are those of the program finally loaded:
     // a script's are ignored, as by Linux.
-    let (set_uid, set_gid) = conferred_ids(work, fd, &stat);
+    let program = conferred(work, fd, &stat);
     let staged = (|| -> Result<(), i32> {
         let (mut creds, nofile, no_new_privs) = state::with(|state| (state.creds, state.nofile, state.no_new_privs));
-        if !no_new_privs {
-            creds.set_ids(set_uid, set_gid);
-        }
+        let secure = creds.exec(&program, no_new_privs);
         work.handoff = Handoff::new(creds, sigmask);
         if no_new_privs {
             work.handoff.flags |= HANDOFF_NO_NEW_PRIVS;
+        }
+        if secure {
+            work.handoff.flags |= HANDOFF_SECURE;
         }
         work.handoff.nofile = nofile.unwrap_or(NO_LIMIT_OVERRIDE);
         let sigsys_ignored = state::with(|state| state.sigsys.handler == crate::signal::SIG_IGN);

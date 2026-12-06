@@ -102,6 +102,18 @@ pub fn host_form(host_kind: u32, meta: &Meta) -> (u32, bool) {
     }
 }
 
+/// The host form of `meta` for a file that keeps a record whatever the
+/// record holds, because something else depends on the marker (stored
+/// file capabilities, see `caps`).
+pub fn host_form_recorded(host_kind: u32, meta: &Meta) -> u32 {
+    let guest = meta.mode & 0o7777;
+    match host_kind {
+        S_IFDIR => guest | OWNER_DIR | MARK,
+        S_IFREG => guest | MARK | 0o600,
+        _ => guest,
+    }
+}
+
 /// Whether a host `st_mode` may have a record.
 pub fn marked(host_mode: u32) -> bool {
     host_mode & MARK != 0 && matches!(host_mode & S_IFMT, S_IFDIR | S_IFREG) && !crate::links::is_stub(host_mode)
