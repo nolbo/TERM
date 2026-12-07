@@ -120,7 +120,9 @@ for item in sources:
                   '--without-cxx', '--without-cxx-binding', '--without-progs', '--without-tests',
                   '--without-manpages', '--disable-db-install', '--disable-stripping')
         make(src)
-        make(src, 'install.libs', 'install.includes')
+        # One target per make: under -j both install the same headers at once and ln/install race.
+        make(src, 'install.libs')
+        make(src, 'install.includes')
     elif name == 'jq':
         configure(src, '--disable-shared', '--disable-docs', '--disable-maintainer-mode', '--with-oniguruma=builtin')
         make(src)
