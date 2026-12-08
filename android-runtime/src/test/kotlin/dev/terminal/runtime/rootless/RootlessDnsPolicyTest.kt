@@ -42,4 +42,18 @@ class RootlessDnsPolicyTest {
         writeRootlessResolverFile(directory, "nameserver 198.51.100.53\n")
         assertEquals("nameserver 198.51.100.53\n", resolver.readText())
     }
+
+    @Test fun resolverIsReadableByEveryGuestUser() {
+        val directory = temporary.newFolder("runtime-tmp")
+        val resolver = writeRootlessResolverFile(directory, "nameserver 192.0.2.53\n")
+        assertEquals("rw-r--r--", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(resolver.toPath())))
+    }
+
+    @Test fun sharedMemoryDirectoryHasTheLinuxMode() {
+        val tmp = temporary.newFolder("runtime-tmp")
+        File(tmp, "graphics-shm").mkdirs()
+        File(tmp, "graphics-shm").setWritable(false, false)
+        val directory = rootlessSharedMemoryDirectory(tmp)
+        assertEquals(1023, Files.getAttribute(directory.toPath(), "unix:mode") as Int and 4095)
+    }
 }

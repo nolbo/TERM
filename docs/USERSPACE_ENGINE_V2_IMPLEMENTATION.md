@@ -287,6 +287,9 @@ fstat 32,570, vfork+exec+wait 1,609,979 ns였다(이전 기록).
   소유한 파일(`/dev`·`/proc` bind 등), 공유 폴더는 실제 Android 권한을 따른다. `protected_hardlinks`와 AF_UNIX
   소켓 파일의 쓰기 권한은 검사하지 않는다. 다른 프로세스가 지우고 같은 이름으로 다시 만든 디렉터리의 검색
   권한은, 소유권·mode 변경이나 rename이 없으면 이 프로세스의 캐시가 바뀌기 전 값을 쓸 수 있다.
+  기록이 없는 파일은 host mode 그대로 root 소유로 보이므로, 앱이 만들어 bind하는 파일은 Linux와 같은 mode여야
+  한다: `/etc/resolv.conf`는 0644, `/dev/shm`은 1777. 앱의 umask(077)로 만든 0600 resolv.conf 때문에 1.8.0에서
+  `_apt`가 이름을 풀지 못해 apt 저장소 목록 갱신이 실패했다(1.8.0 이후 수정).
 - **기록은 xattr를 지원하는 저장소에서만 남는다.** 지원하지 않으면 chown은 root에게 성공으로만
   보이고 표시는 root 소유 그대로다.
 - **guest의 ptrace 디버거**는 trap마다 SIGSYS 정지를 본다(gdb는 `handle SIGSYS nostop noprint pass`).

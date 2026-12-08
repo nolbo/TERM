@@ -82,7 +82,7 @@ class RootlessSessionController(
         val pinnedShares = mutableListOf<dev.terminal.runtime.storage.ScopedDirectory>()
         try { shares.forEach { pinnedShares += dev.terminal.runtime.storage.ScopedDirectory.open(it.directory) } }
         catch (failure: Exception) { pinnedShares.forEach { it.close() }; throw failure }
-        val graphicsShm = File(layout.tmp, "graphics-shm").apply { mkdirs() }
+        val graphicsShm = rootlessSharedMemoryDirectory(layout.tmp)
         val media = GraphicsMediaResolver(
             buildList {
                 add(GraphicsMediaResolver.Mapping("/", layout.rootfs))
@@ -373,6 +373,18 @@ internal fun ue2CleanPath(path: String, role: String): String {
     }
     return normalized
 }
+
+/**
+ * The host directory bound at the guest's /dev/shm, with the mode Linux gives /dev/shm (1777).
+ * The app's umask would make it 0700, which ue2 shows as root-only to non-root guest users.
+ */
+internal fun rootlessSharedMemoryDirectory(tmp: File): File {
+    val directory = File(tmp, "graphics-shm").apply { mkdirs() }
+    java.nio.file.Files.setAttribute(directory.toPath(), "unix:mode", SHARED_MEMORY_MODE, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    return directory
+}
+
+private const val SHARED_MEMORY_MODE = 1023 // 01777
 
 /** ue2's MAX_BINDS: --bind and --share together. Never truncated. */
 internal const val UE2_MAX_BINDS = 32

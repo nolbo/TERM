@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.PosixFilePermissions
 
 /** The runtime process is the only writer; the UI reads and saves through Binder. */
 internal class RootlessDnsStore(private val context: Context) {
@@ -40,6 +41,9 @@ internal fun writeRootlessResolverFile(directory: File, content: String): File {
     val temporary = Files.createTempFile(directory.toPath(), ".resolv-", ".tmp")
     try {
         Files.newBufferedWriter(temporary).use { it.write(content) }
+        // 0644 as on Linux: the app's umask makes it 0600, which ue2 shows as root-only, and
+        // non-root guest users (apt's _apt downloader among them) could then not resolve names.
+        Files.setPosixFilePermissions(temporary, PosixFilePermissions.fromString("rw-r--r--"))
         Files.move(temporary, target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
     } finally { Files.deleteIfExists(temporary) }
     return target
