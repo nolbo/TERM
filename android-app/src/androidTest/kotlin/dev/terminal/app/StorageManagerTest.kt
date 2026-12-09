@@ -256,7 +256,7 @@ class StorageManagerTest {
                 }
                 assertTrue("Last profile stays clear of the floating toolbar", profileBounds.bottom <= toolbarBounds.top)
                 assertNull(find { it.text?.toString() == context.getString(R.string.storage_sessions) })
-                assertEquals(context.getString(R.string.profile_env_default_name, profile.name), defaultName)
+                assertEquals(defaultEnvironmentName(profile.name), defaultName)
                 fun editName(value: String, save: Boolean) {
                     clickContaining(renameLabel)
                     await { find { it.isEditable } != null }

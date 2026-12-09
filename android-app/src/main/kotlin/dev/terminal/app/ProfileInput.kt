@@ -1,9 +1,9 @@
 package dev.terminal.app
 
 import android.content.Context
-import dev.terminal.runtime.session.EnvironmentRegistry
 import dev.terminal.runtime.session.SessionLaunchSpec
 import dev.terminal.runtime.session.SshConnection
+import dev.terminal.runtime.session.StorageRegistry
 
 /** Profile editor fields that can be invalid, in page order. */
 internal enum class ProfileInputField {
@@ -315,12 +315,26 @@ internal fun Context.profileInputMessage(error: ProfileInputError): String = whe
 }
 
 /**
- * Default name of a profile's new Environment, localized (`"%1$s 환경"`), unique among
- * [existingNames] and within the storage name limit. Blank when [profileName] is blank.
+ * Default name of a profile's new Environment: `env-{profile name}`. Characters other than
+ * letters, digits, `-`, `_` and `.` (whitespace, parentheses and other symbols) become `_`.
+ * A taken name gets `_2`, `_3`, ... within the storage name limit. Blank when [profileName] is blank.
  */
-internal fun localizedEnvironmentName(format: (String) -> String, profileName: String,
-    existingNames: Collection<String> = emptyList()): String =
-    if (profileName.isBlank()) "" else EnvironmentRegistry.defaultName(format(profileName.trim()), existingNames)
-
-internal fun Context.defaultEnvironmentName(profileName: String, existingNames: Collection<String> = emptyList()): String =
-    localizedEnvironmentName({ getString(R.string.profile_env_default_name, it) }, profileName, existingNames)
+internal fun defaultEnvironmentName(profileName: String, existingNames: Collection<String> = emptyList()): String {
+    val trimmed = profileName.trim()
+    if (trimmed.isEmpty()) return ""
+    val sanitized = buildString {
+        trimmed.codePoints().forEach { if (Character.isLetterOrDigit(it) || it == '-'.code || it == '_'.code || it == '.'.code)
+            appendCodePoint(it) else append('_') }
+    }
+    fun bounded(value: String, limit: Int): String =
+        if (value.length <= limit) value else value.take(limit).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+    val base = bounded("env-$sanitized", StorageRegistry.MAX_NAME_LENGTH)
+    val occupied = existingNames.toHashSet()
+    var candidate = base
+    var number = 2
+    while (candidate in occupied) {
+        val suffix = "_${number++}"
+        candidate = bounded(base, StorageRegistry.MAX_NAME_LENGTH - suffix.length) + suffix
+    }
+    return candidate
+}

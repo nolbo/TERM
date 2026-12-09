@@ -28,7 +28,7 @@ class ProfileEnvironmentSelectionTest {
         val originalProfiles = store.all().map { it.id }.toSet()
         val originalEnvironments = store.environments().map { it.id }.toSet()
         val expected = EnvironmentRegistry.defaultName("Native", store.all().map { it.name })
-        val expectedEnvironment = EnvironmentRegistry.defaultName(context.getString(R.string.profile_env_default_name, expected), store.environments().map { it.name })
+        val expectedEnvironment = defaultEnvironmentName(expected, store.environments().map { it.name })
         var saved: SessionProfile? = null
         try {
             ActivityScenario.launch(ProfileEditActivity::class.java).use { activity ->
@@ -70,10 +70,10 @@ class ProfileEnvironmentSelectionTest {
         try {
             ActivityScenario.launch(ProfileEditActivity::class.java).use { activity ->
                 setField(R.string.profile_name, name)
-                assertChoice(R.string.profile_storage_name, context.getString(R.string.profile_env_default_name, name))
+                assertChoice(R.string.profile_storage_name, defaultEnvironmentName(name))
                 setField(R.string.profile_name, "$name renamed")
                 activity.recreate()
-                assertChoice(R.string.profile_storage_name, context.getString(R.string.profile_env_default_name, "$name renamed"))
+                assertChoice(R.string.profile_storage_name, defaultEnvironmentName("$name renamed"))
                 setField(R.string.profile_storage_name, customEnvironmentName)
                 setField(R.string.profile_name, name)
                 activity.recreate()

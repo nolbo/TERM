@@ -34,7 +34,6 @@
     <string name="profile_environments_loading">Loading environments…</string>
     <string name="profile_environments_failed">Could not load the environments.</string>
     <string name="profile_ssh_port_default">22 (default)</string>
-    <string name="profile_env_default_name">%1$s environment</string>
     <string name="profile_icon_filter">Search icons</string>
     <string name="profile_icon_no_results">No matching icons.</string>
     <string name="profile_icon_delete_title">Delete imported icon?</string>

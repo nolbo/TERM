@@ -1,6 +1,7 @@
 package dev.terminal.app
 
 import dev.terminal.app.ui.matchesListFilter
+import dev.terminal.runtime.session.StorageRegistry
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -124,11 +125,16 @@ class ProfileInputTest {
         assertNull(launchCommandField(valid.copy(arguments = "-l -i")))
     }
 
-    @Test fun localizedEnvironmentNamesAreUniqueAndBlankForBlankProfiles() {
-        val format = { name: String -> "$name 환경" }
-        assertEquals("", localizedEnvironmentName(format, " "))
-        assertEquals("Debian 환경", localizedEnvironmentName(format, " Debian "))
-        assertEquals("Debian 환경 (2)", localizedEnvironmentName(format, "Debian", listOf("Debian 환경")))
+    @Test fun defaultEnvironmentNamesUseEnvPrefixReplaceSymbolsAndStayUnique() {
+        assertEquals("", defaultEnvironmentName(" "))
+        assertEquals("env-Debian", defaultEnvironmentName(" Debian "))
+        assertEquals("env-My_dev_box__1_", defaultEnvironmentName("My dev\tbox (1)"))
+        assertEquals("env-내_프로필_24.04-a_b", defaultEnvironmentName("내 프로필/24.04-a_b"))
+        assertEquals("env-x_y", defaultEnvironmentName("x\uD83D\uDE00y"))
+        assertEquals("env-Debian_3", defaultEnvironmentName("Debian", listOf("env-Debian", "env-Debian_2")))
+        val long = defaultEnvironmentName("a".repeat(200), listOf("env-" + "a".repeat(116)))
+        assertEquals(StorageRegistry.MAX_NAME_LENGTH, long.length)
+        assertTrue(long.endsWith("a_2"))
     }
 
     @Test fun listFilterMatchesEveryTermIgnoringCase() {
