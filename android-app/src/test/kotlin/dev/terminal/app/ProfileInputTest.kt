@@ -128,9 +128,9 @@ class ProfileInputTest {
     @Test fun defaultEnvironmentNamesUseEnvPrefixReplaceSymbolsAndStayUnique() {
         assertEquals("", defaultEnvironmentName(" "))
         assertEquals("env-Debian", defaultEnvironmentName(" Debian "))
-        assertEquals("env-My_dev_box__1_", defaultEnvironmentName("My dev\tbox (1)"))
+        assertEquals("env-My_dev_box_1_", defaultEnvironmentName("My dev\t box (1)"))
         assertEquals("env-내_프로필_24.04-a_b", defaultEnvironmentName("내 프로필/24.04-a_b"))
-        assertEquals("env-x_y", defaultEnvironmentName("x\uD83D\uDE00y"))
+        assertEquals("env-x_y", defaultEnvironmentName("x\uD83D\uDE00 y"))
         assertEquals("env-Debian_3", defaultEnvironmentName("Debian", listOf("env-Debian", "env-Debian_2")))
         val long = defaultEnvironmentName("a".repeat(200), listOf("env-" + "a".repeat(116)))
         assertEquals(StorageRegistry.MAX_NAME_LENGTH, long.length)

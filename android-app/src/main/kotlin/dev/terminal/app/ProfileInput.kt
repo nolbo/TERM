@@ -316,15 +316,20 @@ internal fun Context.profileInputMessage(error: ProfileInputError): String = whe
 
 /**
  * Default name of a profile's new Environment: `env-{profile name}`. Characters other than
- * letters, digits, `-`, `_` and `.` (whitespace, parentheses and other symbols) become `_`.
+ * letters, digits, `-`, `_` and `.` (whitespace, parentheses and other symbols) become `_`; a run of
+ * consecutive such characters becomes a single `_`.
  * A taken name gets `_2`, `_3`, ... within the storage name limit. Blank when [profileName] is blank.
  */
 internal fun defaultEnvironmentName(profileName: String, existingNames: Collection<String> = emptyList()): String {
     val trimmed = profileName.trim()
     if (trimmed.isEmpty()) return ""
     val sanitized = buildString {
-        trimmed.codePoints().forEach { if (Character.isLetterOrDigit(it) || it == '-'.code || it == '_'.code || it == '.'.code)
-            appendCodePoint(it) else append('_') }
+        var replacing = false
+        trimmed.codePoints().forEach {
+            val kept = Character.isLetterOrDigit(it) || it == '-'.code || it == '_'.code || it == '.'.code
+            if (kept) appendCodePoint(it) else if (!replacing) append('_')
+            replacing = !kept
+        }
     }
     fun bounded(value: String, limit: Int): String =
         if (value.length <= limit) value else value.take(limit).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
