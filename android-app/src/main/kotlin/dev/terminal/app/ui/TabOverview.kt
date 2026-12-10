@@ -238,9 +238,9 @@ private fun TabOverviewTopBar(
 }
 
 /**
- * Tab actions float at the bottom center: new tab, the Workspace's launch configurations (shown for
- * a permanent Workspace that has startup launches, usable while it has no sessions) and, after a
- * separator, closing every session of the current filter.
+ * Tab actions float at the bottom center: new tab, a separator, then one trailing slot. In a
+ * permanent Workspace with no open sessions and designated startup launch configurations, that
+ * slot runs them; otherwise it closes every session of the current filter (destructive).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -252,17 +252,17 @@ private fun TabOverviewToolbar(
 ) {
     val haptics = LocalTerminalHaptics.current
     val selected = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
-    val hasStartups = selected != null && !selected.temporary && workspaceState.startupLaunches().isNotEmpty()
+    val runStartups = selected != null && !selected.temporary && sessions.isEmpty() &&
+        workspaceState.startupLaunches().isNotEmpty()
     val closable = sessions.any { it.id !in terminatingSessionIds && (!it.pendingLaunch || it.launchError != null) }
     HorizontalFloatingToolbar(expanded = true, modifier = modifier) {
         FloatingToolbarAction(stringResource(R.string.new_session), R.drawable.ic_material_symbol_add_24,
             enabled = active, onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onNew() })
-        if (hasStartups) FloatingToolbarAction(stringResource(R.string.workspace_run_default_sessions),
-            R.drawable.ic_material_symbol_play_arrow_24,
-            enabled = active && workspaceSessionStateKnown && sessions.isEmpty(),
-            onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onRunWorkspaceStartups() })
         FloatingToolbarSeparator()
-        FloatingToolbarAction(stringResource(R.string.workspace_close_sessions_description, workspaceFilterName(workspaceState)),
+        if (runStartups) FloatingToolbarAction(stringResource(R.string.workspace_run_default_sessions),
+            R.drawable.ic_material_symbol_play_arrow_24, enabled = active && workspaceSessionStateKnown,
+            onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onRunWorkspaceStartups() })
+        else FloatingToolbarAction(stringResource(R.string.workspace_close_sessions_description, workspaceFilterName(workspaceState)),
             R.drawable.ic_material_symbol_close_24, enabled = active && closable, destructive = true,
             onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onCloseWorkspaceSessions() })
     }
