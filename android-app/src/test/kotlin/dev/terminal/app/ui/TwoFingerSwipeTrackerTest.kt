@@ -3,10 +3,12 @@ package dev.terminal.app.ui
 import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TwoFingerSwipeTrackerTest {
-    private fun tracker() = TwoFingerSwipeTracker(distance = 100f, spanSlop = 50f)
+    private fun tracker() = TwoFingerSwipeTracker(distance = 100f, claimSlop = 16f)
     private fun two(y0: Float, y1: Float = y0, x0: Float = 100f, x1: Float = 300f) =
         mapOf(1L to Offset(x0, y0), 2L to Offset(x1, y1))
 
@@ -20,6 +22,28 @@ class TwoFingerSwipeTrackerTest {
         val up = tracker()
         up.update(two(500f))
         assertEquals(TwoFingerSwipe.Up, up.update(two(380f, 390f)))
+    }
+
+    @Test fun parallelMovementIsClaimedBeforeTheSwipeDistanceDespiteSpanDrift() {
+        val tracker = tracker()
+        tracker.update(two(500f))
+        // 20 px down together while the fingers drift 6 px closer: claimed long before 100 px.
+        assertNull(tracker.update(two(520f, x0 = 103f, x1 = 297f)))
+        assertTrue(tracker.claimed)
+        // After the claim, further drift no longer turns the gesture into a pinch.
+        assertEquals(TwoFingerSwipe.Down, tracker.update(two(620f, x0 = 130f, x1 = 270f)))
+        tracker.update(emptyMap())
+        assertFalse(tracker.claimed)
+    }
+
+    @Test fun aPinchIsNeverClaimed() {
+        val tracker = tracker()
+        tracker.update(two(500f))
+        // Span grows 40 px while the fingers move only 10 px down together.
+        assertNull(tracker.update(two(510f, x0 = 80f, x1 = 320f)))
+        assertFalse(tracker.claimed)
+        assertNull(tracker.update(two(700f)))
+        assertFalse(tracker.claimed)
     }
 
     @Test fun pinchHorizontalMovementAndThirdFingerAreNotSwipes() {

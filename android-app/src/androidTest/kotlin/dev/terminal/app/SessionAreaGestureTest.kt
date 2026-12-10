@@ -35,6 +35,15 @@ class SessionAreaGestureTest {
         assertEquals("A swipe must not reach a mouse-reporting program", 0, bytes.size())
     }
 
+    @Test fun swipeWithDriftingFingersNeverZoomsTheTerminal() = withTerminal { view, swipes, scales, _ ->
+        // Real swipes are not perfectly parallel: the fingers close in by 90dp on the way,
+        // which starts the pinch detector well before the 48dp swipe distance.
+        gesture(view, dy = 160f, drift = -90f)
+        gesture(view, dy = -160f, drift = 90f)
+        assertEquals(listOf(TwoFingerSwipe.Down, TwoFingerSwipe.Up), swipes)
+        assertTrue("A swipe must not zoom the terminal, got $scales", scales.all { kotlin.math.abs(it - 1f) < 0.001f })
+    }
+
     @Test fun pinchAndOneFingerScrollStillReachTheTerminal() = withTerminal { view, swipes, scales, _ ->
         gesture(view, dy = 0f, pinch = true)
         assertTrue("Pinch keeps zooming the terminal", scales.any { kotlin.math.abs(it - 1f) > 0.01f })
@@ -78,7 +87,8 @@ class SessionAreaGestureTest {
     }
 
     /** Injects a real touch stream at screen coordinates so Compose dispatch runs end to end. */
-    private fun gesture(view: TerminalView, dy: Float, dx: Float = 0f, pinch: Boolean = false, fingers: Int = 2) {
+    private fun gesture(view: TerminalView, dy: Float, dx: Float = 0f, pinch: Boolean = false, fingers: Int = 2,
+                        drift: Float = 0f) {
         val location = IntArray(2)
         instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
         val density = view.resources.displayMetrics.density
@@ -92,7 +102,8 @@ class SessionAreaGestureTest {
             } }
             val coordinates = Array(count) { index -> MotionEvent.PointerCoords().apply {
                 x = originX + index * 120f * density + dx * density * fraction +
-                    (if (pinch) (if (index == 0) -60f else 60f) * density * fraction else 0f)
+                    (if (pinch) (if (index == 0) -60f else 60f) * density * fraction else 0f) +
+                    (if (index == 0) -drift / 2f else drift / 2f) * density * fraction
                 y = originY + dy * density * fraction
                 pressure = 1f; size = 1f
             } }

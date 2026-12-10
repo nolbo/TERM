@@ -20,7 +20,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -32,17 +31,26 @@ internal val LocalToolbarSurface = staticCompositionLocalOf<Color?> { null }
 internal enum class TwoFingerSwipe { Up, Down }
 
 /**
- * Recognizes two fingers moving together vertically. A pinch (changing span), a horizontal
- * movement, a third finger or a lifted finger ends the gesture without a result. At most one
- * result is reported until every finger lifts. Positions are keyed by pointer ID.
+ * Recognizes two fingers moving together vertically, and claims such a gesture early: as soon as
+ * both fingers travel [claimSlop] the same vertical way with the shared movement larger
+ * than the change of their span, [claimed] turns true so the caller can take the gesture from the
+ * terminal before its pinch detector starts zooming (it waits for a larger span change). A swipe
+ * is reported once the fingers travel [distance]. A span change that leads (a pinch), a horizontal
+ * movement, a third finger or a lifted finger before the claim ends the gesture without a result;
+ * after the claim only the swipe itself can be reported. At most one result is reported until
+ * every finger lifts. Positions are keyed by pointer ID.
  */
-internal class TwoFingerSwipeTracker(private val distance: Float, private val spanSlop: Float) {
+internal class TwoFingerSwipeTracker(private val distance: Float, private val claimSlop: Float) {
     private var origin: Map<Long, Offset>? = null
     private var decided = false
+    /** The gesture is a vertical two-finger translation and belongs to the session controls. */
+    var claimed = false
+        private set
 
     fun reset() {
         origin = null
         decided = false
+        claimed = false
     }
 
     fun update(pointers: Map<Long, Offset>): TwoFingerSwipe? {
@@ -60,37 +68,40 @@ internal class TwoFingerSwipeTracker(private val distance: Float, private val sp
             val a = points.getValue(ids[0]); val b = points.getValue(ids[1])
             return hypot(a.x - b.x, a.y - b.y)
         }
-        if (abs(span(pointers) - span(start)) > spanSlop) { decided = true; return null }
+        val spanChange = abs(span(pointers) - span(start))
         val moves = ids.map { pointers.getValue(it) - start.getValue(it) }
-        if (moves.any { abs(it.x) > distance }) { decided = true; return null }
-        val vertical = moves.all { abs(it.y) >= distance && abs(it.y) > abs(it.x) }
-        if (!vertical || (moves[0].y > 0) != (moves[1].y > 0)) return null
+        val shared = abs(moves[0].y + moves[1].y) / 2f
+        val sameDirection = (moves[0].y > 0) == (moves[1].y > 0)
+        if (!claimed) {
+            // A leading span change is a pinch, and sideways travel has no session meaning.
+            if (spanChange > claimSlop && spanChange >= shared) { decided = true; return null }
+            if (moves.any { abs(it.x) > claimSlop && abs(it.x) > abs(it.y) }) { decided = true; return null }
+            if (sameDirection && moves.all { abs(it.y) >= claimSlop && abs(it.y) > abs(it.x) } &&
+                shared > spanChange) claimed = true
+        }
+        if (!claimed || !sameDirection || moves.any { abs(it.y) < distance }) return null
         decided = true
         return if (moves[0].y > 0) TwoFingerSwipe.Down else TwoFingerSwipe.Up
     }
 }
 
 /**
- * Observes two-finger vertical swipes over this element before its children. Once recognized,
- * the remaining gesture is consumed, so the terminal View below receives a cancel and never
- * scrolls, selects or zooms with it. Other gestures, including pinch, pass through unchanged.
+ * Observes two-finger vertical swipes over this element before its children. As soon as the
+ * tracker claims a gesture, the rest of it is consumed, so the terminal View below receives a
+ * cancel before it scrolls, selects or zooms. Other gestures, including pinch, pass through.
  */
 internal fun Modifier.twoFingerVerticalSwipe(enabled: Boolean, onSwipe: (TwoFingerSwipe) -> Unit): Modifier =
     this.then(Modifier.pointerInput(enabled) {
         if (!enabled) return@pointerInput
-        val tracker = TwoFingerSwipeTracker(48.dp.toPx(), 32.dp.toPx())
+        val tracker = TwoFingerSwipeTracker(48.dp.toPx(), viewConfiguration.touchSlop)
         awaitPointerEventScope {
-            var captured = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (captured) event.changes.forEach { if (it.positionChanged()) it.consume() }
                 val pressed = event.changes.filter { it.pressed }.associate { it.id.value to it.position }
-                tracker.update(pressed)?.let { swipe ->
-                    captured = true
-                    event.changes.forEach { it.consume() }
-                    onSwipe(swipe)
-                }
-                if (pressed.isEmpty()) captured = false
+                val swipe = tracker.update(pressed)
+                // Keep consuming after the claim until every finger lifts, then start over.
+                if (tracker.claimed) event.changes.forEach { it.consume() }
+                swipe?.let(onSwipe)
             }
         }
     })
