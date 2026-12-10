@@ -20,17 +20,22 @@ import androidx.compose.ui.unit.dp
 import dev.terminal.app.*
 import dev.terminal.app.R
 
-/** Settings of a toolbar tool that has its own preferences (currently only the sessions tool). */
+/** Settings of a toolbar tool or the top session area when it has its own preferences. */
 @Composable
 internal fun ToolbarToolSettings(screen: String, preferences: SharedPreferences, onBack: () -> Unit) {
-    val tool = toolbarTools.first { it.settings == screen }
+    val tool = (toolbarTools + sessionAreaTool).first { it.settings == screen }
     var skipCloseConfirmation by remember {
         mutableStateOf(preferences.getBoolean(KEY_SKIP_SESSION_CLOSE_CONFIRMATION, false))
     }
+    var pinned by remember { mutableStateOf(preferences.getBoolean(KEY_SESSION_AREA_PINNED, false)) }
     SettingsPageScaffold(stringResource(tool.title), onBack) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (tool.id == SESSIONS_TOOL) SettingsGroup {
+                ToolSwitchRow(pinned, R.string.session_area_pinned, R.string.session_area_pinned_summary) {
+                    pinned = !pinned
+                    preferences.edit().putBoolean(KEY_SESSION_AREA_PINNED, pinned).apply()
+                }
                 ListItem(onClick = {
                     skipCloseConfirmation = !skipCloseConfirmation
                     preferences.edit().putBoolean(KEY_SKIP_SESSION_CLOSE_CONFIRMATION, skipCloseConfirmation).apply()
@@ -46,5 +51,19 @@ internal fun ToolbarToolSettings(screen: String, preferences: SharedPreferences,
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ToolSwitchRow(checked: Boolean, title: Int, summary: Int, onToggle: () -> Unit) {
+    ListItem(onClick = onToggle, supportingContent = { Text(stringResource(summary)) },
+        trailingContent = { Switch(checked, onCheckedChange = null) },
+        modifier = Modifier.fillMaxWidth().semantics {
+            role = Role.Switch
+            toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+        },
+        colors = ListItemDefaults.colors(containerColor = settingsItemContainerColor()),
+        verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes()) {
+        Text(stringResource(title))
     }
 }

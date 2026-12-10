@@ -68,6 +68,7 @@ class SettingsSearchTest {
         assertEquals(SettingsSearchTarget("terminal", 9), target(R.string.android_permissions))
         assertEquals(SettingsSearchTarget("hotkeys"), target(R.string.hotkey_columns))
         assertEquals(SettingsSearchTarget("toolbar-sessions"), target(R.string.session_skip_close_confirmation))
+        assertEquals(SettingsSearchTarget("toolbar-sessions"), target(R.string.session_area_pinned))
         assertEquals(SettingsSearchTarget("palette", 2), target(R.string.palette_cursor))
         assertEquals(SettingsSearchTarget("palette", 3), target(R.string.palette_standard_colors))
         assertEquals(SettingsSearchTarget("palette", 4), target(R.string.palette_bright_colors))

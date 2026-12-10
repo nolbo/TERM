@@ -663,7 +663,7 @@ class ToolbarUiTest {
         }
     }
 
-    @Test fun settingsCannotRemoveSessionTool() {
+    @Test fun sessionAreaSettingsAreSeparateFromBottomTools() {
         val prefs = context.getSharedPreferences("toolbar-mandatory-test", 0)
         prefs.edit().clear().commit()
         var opened: String? = null
@@ -673,15 +673,16 @@ class ToolbarUiTest {
                     DroidTheme { TerminalHapticFeedbackProvider { ToolbarSettings(prefs, {}) { opened = it } } }
                 } }
                 settle()
-                text(label(R.string.toolbar_sessions))
-                click(text(label(R.string.toolbar_sessions)))
+                click(text(label(R.string.session_area)))
                 assertEquals("toolbar-sessions", opened)
                 click(description(label(R.string.toolbar_edit)))
-                description(context.getString(R.string.toolbar_move, label(R.string.toolbar_sessions)))
+                // The session area is not a bottom tool: it can be neither moved nor removed.
                 assertNull(find { it.contentDescription?.toString() ==
-                    context.getString(R.string.toolbar_remove, label(R.string.toolbar_sessions)) })
+                    context.getString(R.string.toolbar_move, label(R.string.session_area)) })
+                assertNull(find { it.contentDescription?.toString() ==
+                    context.getString(R.string.toolbar_remove, label(R.string.session_area)) })
                 click(description(context.getString(R.string.toolbar_remove, label(R.string.settings_hotkeys_title))))
-                assertEquals(listOf(SESSIONS_TOOL), readToolbarConfig(prefs).tools)
+                assertEquals(emptyList<String>(), readToolbarConfig(prefs).tools)
             }
         } finally { prefs.edit().clear().commit() }
     }
@@ -1694,46 +1695,34 @@ class ToolbarUiTest {
         }
     }
 
-    @Test fun emptyWorkspaceForcesSessionsToolAndRestoresPagingWhenOccupied() {
-        val sessionsEmpty = mutableStateOf(false)
+    @Test fun bottomToolbarHidesWithoutAnOpenSessionAndKeepsItsTools() {
+        val sessionOpen = mutableStateOf(true)
         val mode = mutableStateOf(ToolbarSheetMode.Default)
-        val savedConfig = ToolbarConfig(tools = listOf(SESSIONS_TOOL, HISTORY_TOOL))
+        val savedConfig = ToolbarConfig(tools = listOf(HOTKEY_TOOL, HISTORY_TOOL))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent {
                 DroidTheme { TerminalHapticFeedbackProvider {
                     Column(Modifier.fillMaxSize()) {
                         Spacer(Modifier.weight(1f))
-                        TerminalToolbar(savedConfig.visibleConfig(sessionsOnly = sessionsEmpty.value),
-                            mode.value, { mode.value = it }, 400.dp, TerminalChromeColors(Color.Black),
-                            pageNavigationEnabled = !sessionsEmpty.value) { id, _ ->
+                        TerminalToolbar(savedConfig.visibleConfig(sessionOpen = sessionOpen.value),
+                            mode.value, { mode.value = it }, 400.dp, TerminalChromeColors(Color.Black)) { id, _ ->
                             Text("$id page", Modifier.fillMaxSize())
                         }
                     }
                 } }
             } }
             settle()
-            val page = bounds(text("$SESSIONS_TOOL page"))
-            fun nextTool() = swipe(page.left + page.width() * 0.8f,
-                page.exactCenterY(), -page.width() * 0.65f)
-            nextTool()
-            text("$HISTORY_TOOL page")
-            scenario.onActivity { sessionsEmpty.value = true }
+            text("$HOTKEY_TOOL page")
+            description(label(R.string.toolbar_handle))
+            scenario.onActivity { sessionOpen.value = false }
             settle()
-            text("$SESSIONS_TOOL page")
-            for (size in listOf(R.string.toolbar_default, R.string.toolbar_expand)) {
-                action(label(size))
-                nextTool()
-                assertNull("An empty Workspace must not expose other tools",
-                    find { it.text?.toString() == "$HISTORY_TOOL page" })
-                text("$SESSIONS_TOOL page")
-            }
-            assertEquals("The restriction preserves the saved tool list",
-                listOf(SESSIONS_TOOL, HISTORY_TOOL), savedConfig.tools)
-            action(label(R.string.toolbar_default))
-            scenario.onActivity { sessionsEmpty.value = false }
+            assertNull("Without an open session the toolbar is not shown",
+                find { it.text?.toString() == "$HOTKEY_TOOL page" })
+            assertNull(find { it.contentDescription?.toString() == label(R.string.toolbar_handle) })
+            assertEquals("Hiding preserves the saved tool list", listOf(HOTKEY_TOOL, HISTORY_TOOL), savedConfig.tools)
+            scenario.onActivity { sessionOpen.value = true }
             settle()
-            nextTool()
-            text("$HISTORY_TOOL page")
+            text("$HOTKEY_TOOL page")
         }
     }
 
@@ -1907,7 +1896,7 @@ class ToolbarUiTest {
     @Test fun removedCommandSetsAreAbsentFromToolbarSettingsAndSearch() {
         val prefs = context.getSharedPreferences("removed-command-tool-test", 0)
         val legacy = ToolbarConfig(false, listOf("memory", "commands", HISTORY_TOOL, SESSIONS_TOOL, HOTKEY_TOOL))
-        val expected = legacy.copy(tools = listOf(HISTORY_TOOL, SESSIONS_TOOL, HOTKEY_TOOL))
+        val expected = legacy.copy(tools = listOf(HISTORY_TOOL, HOTKEY_TOOL))
         prefs.edit().clear().putString(KEY_TOOLBAR, serializeToolbarConfig(legacy))
             .putString("toolbar-commands-v1", "legacy command data").commit()
         try {
@@ -1922,7 +1911,7 @@ class ToolbarUiTest {
                 } }
                 settle()
                 text(label(R.string.toolbar_history))
-                text(label(R.string.toolbar_sessions))
+                text(label(R.string.session_area))
                 text(label(R.string.settings_hotkeys_title))
                 click(description(label(R.string.toolbar_edit)))
                 description(context.getString(R.string.toolbar_remove, label(R.string.toolbar_history)))

@@ -74,6 +74,13 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.terminal.view.TerminalView
 import dev.terminal.app.ui.TerminalToolbar
+import dev.terminal.app.ui.TerminalSessionArea
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.onSizeChanged
+import dev.terminal.app.ui.TwoFingerSwipe
+import dev.terminal.app.ui.sessionAreaReservedHeight
+import dev.terminal.app.ui.twoFingerVerticalSwipe
 import dev.terminal.app.ui.TerminalToolbarLayout
 import dev.terminal.app.ui.ToolbarHotkeys
 import dev.terminal.app.ui.ToolbarHistoryTool
@@ -450,6 +457,9 @@ class MainActivity : TerminalActivity() {
     private var terminalPaddingDp by mutableStateOf(TerminalAppearance.DEFAULT_PADDING_DP)
     private var applicationTerminalTitles by mutableStateOf(emptyMap<String, String>())
     private var toolbarSheetMode by mutableStateOf(ToolbarSheetMode.Default)
+    /** The top session area: Hidden only while it floats over an open session. */
+    private var sessionAreaMode by mutableStateOf(ToolbarSheetMode.Default)
+    private var sessionAreaPinned by mutableStateOf(false)
 
     @Volatile private var runtime: IRuntimeService? = null
     private var bound = false
@@ -697,6 +707,7 @@ class MainActivity : TerminalActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("terminal-toolbar-mode", toolbarSheetMode.name)
+        outState.putString("session-area-mode", sessionAreaMode.name)
         rememberWorkspaceLayout()
         outState.putString(KEY_TERMINAL_LAYOUTS, encodeTerminalLayouts(workspaceLayouts))
         activeSessionId?.let { outState.putString("active-session", it) }
@@ -835,6 +846,9 @@ class MainActivity : TerminalActivity() {
         toolbarSheetMode = savedInstanceState?.getString("terminal-toolbar-mode")?.let { name ->
             ToolbarSheetMode.entries.firstOrNull { it.name == name }
         } ?: ToolbarSheetMode.Default
+        sessionAreaMode = savedInstanceState?.getString("session-area-mode")?.let { name ->
+            ToolbarSheetMode.entries.firstOrNull { it.name == name }
+        } ?: ToolbarSheetMode.Default
         notificationSessionId = savedInstanceState?.getString("notification-target")
         workspaceMoveSession = savedInstanceState?.getString("workspace-move-session")?.let { id ->
             SessionUi(id, "", savedInstanceState.getString("workspace-move-title").orEmpty(), "UNKNOWN")
@@ -913,6 +927,7 @@ class MainActivity : TerminalActivity() {
         followTuiBackground = preferences.getBoolean(TerminalAppearance.KEY_FOLLOW_TUI_BACKGROUND, false)
         hotkeyLayout = readHotkeyLayout(preferences)
         toolbarConfig = readToolbarConfig(preferences)
+        sessionAreaPinned = preferences.getBoolean(KEY_SESSION_AREA_PINNED, false)
         // Profiles (palettes) and workspaces load off the main thread and are applied on arrival.
         refreshProfiles { applyProfilePalettes() }
         refreshWorkspacesAsync { selectVisibleWorkspaceSession() }
@@ -1012,7 +1027,12 @@ class MainActivity : TerminalActivity() {
         val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
         // Landscape cutouts and side navigation bars must not cover terminal text.
         val sideInsets = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
-        val terminalTopInset = if (edgeToEdgeTerminal) topInsets.getTop(LocalDensity.current) else 0
+        // The session area floats over an open session unless pinned. Pinned, or without an open
+        // session, it is always shown and the terminal (or empty state) starts below it.
+        val sessionAreaFloating = edgeToEdgeTerminal && !sessionAreaPinned
+        val sessionAreaReserved = if (sessionAreaFloating) 0.dp
+            else sessionAreaReservedHeight() + with(LocalDensity.current) { topInsets.getTop(this).toDp() }
+        val terminalTopInset = if (sessionAreaFloating) topInsets.getTop(LocalDensity.current) else 0
         val terminalPaddingPixels = with(LocalDensity.current) { terminalPaddingDp.dp.roundToPx() }
         val screenBackgroundColor = if (activeSessionId == null) {
             MaterialTheme.colorScheme.background
@@ -1032,6 +1052,20 @@ class MainActivity : TerminalActivity() {
         }
         // Overlays (snackbars, empty state, status) stay above the toolbar sheet and the keyboard.
         val toolbarHeight = remember { mutableIntStateOf(0) }
+        val sessionAreaHeight = remember { mutableIntStateOf(0) }
+        val chromeColors = if (activeSessionId == null) TerminalChromeColors(screenBackgroundColor) else terminalChromeColors
+        val bottomToolbar = toolbarConfig.visibleConfig(sessionOpen = activeSessionId != null)
+        val openTaskCompletion: (ToolbarTaskCompletion) -> Unit = { completion ->
+            safeRuntimeCall { it.acknowledgeSessionTaskCompletion(completion.id) }
+            completion.sessionId?.let { id ->
+                if (sessions.any { it.id == id }) {
+                    // Workspace mutations finish asynchronously; attach once the group is selected.
+                    if (!workspaceState.includes(id)) workspaceMutation(onSuccess = { attach(id) }) {
+                        it.selectWorkspace(workspaceState.memberships[id] ?: WorkspaceRegistry.UNASSIGNED)
+                    } else attach(id)
+                } else feedbackMessage = getString(R.string.session_task_session_missing)
+            }
+        }
         val launchPreparing = profileLaunchToCheck != null || profileInstallationToLaunch != null
         val connectionStatus = when {
             runtimeConnection == RuntimeConnection.Reconnecting -> stringResource(R.string.term_runtime_reconnecting)
@@ -1140,9 +1174,19 @@ class MainActivity : TerminalActivity() {
                 // also come out of the terminal's share.
                 val toolbarTerminalInsets = with(LocalDensity.current) {
                     (WindowInsets.navigationBars.exclude(WindowInsets.ime).getBottom(this) + terminalTopInset).toDp()
-                }
+                } + sessionAreaReserved
                 TerminalToolbarLayout(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().padding(top = sessionAreaReserved)
+                        .twoFingerVerticalSwipe(sessionAreaFloating) { swipe ->
+                            when (swipe) {
+                                TwoFingerSwipe.Down -> if (sessionAreaMode == ToolbarSheetMode.Hidden)
+                                    sessionAreaMode = ToolbarSheetMode.Default
+                                TwoFingerSwipe.Up -> {
+                                    sessionProfilePickerVisible = false
+                                    sessionAreaMode = ToolbarSheetMode.Hidden
+                                }
+                            }
+                        }) {
                         AvfImageInstallationUi(avfImageInstallations)
                         if (activeSessionId == null) {
                             // The empty state is drawn above the toolbar sheet; see below.
@@ -1154,7 +1198,8 @@ class MainActivity : TerminalActivity() {
                                 onCancel = { terminate(loadingSession.id) },
                                 onRetry = { retryAvfLaunch(loadingSession) },
                                 onClose = { terminate(loadingSession.id) },
-                                modifier = Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets)
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                                    .then(if (sessionAreaFloating) Modifier.windowInsetsPadding(topInsets) else Modifier)
                                     .windowInsetsPadding(sideInsets))
                         } else {
                             val paneComposition = rememberCompositionContext()
@@ -1192,89 +1237,22 @@ class MainActivity : TerminalActivity() {
                     val toolbarSessionId = activeSessionId
                     ToolbarHeightReporter(onHeight = { toolbarHeight.intValue = it }) {
                     TerminalToolbar(
-                        config = toolbarConfig.visibleConfig(sessionsOnly = visibleSessions.isEmpty()),
+                        config = bottomToolbar,
                         mode = toolbarSheetMode,
-                        onModeChange = {
-                            toolbarSheetMode = it
-                            if (it == ToolbarSheetMode.Hidden) sessionProfilePickerVisible = false
-                        },
+                        onModeChange = { toolbarSheetMode = it },
                         maxHeight = toolbarMaxHeight,
                         availableHeight = toolbarAvailableHeight,
                         terminalInsetsHeight = toolbarTerminalInsets,
-                        colors = if (activeSessionId == null) TerminalChromeColors(screenBackgroundColor) else terminalChromeColors,
+                        colors = chromeColors,
                         cornerColors = terminalSheetBackdrop.colors(screenBackgroundColor),
-                        pageNavigationEnabled = visibleSessions.isNotEmpty() && !sessionProfilePickerVisible,
                         taskCompletion = taskCompletions.firstOrNull().takeIf { taskCompletionVisible },
                         onTaskCompletionShown = { id -> safeRuntimeCall { it.acknowledgeSessionTaskCompletion(id) } },
-                        onTaskCompletionClick = { completion ->
-                            safeRuntimeCall { it.acknowledgeSessionTaskCompletion(completion.id) }
-                            completion.sessionId?.let { id ->
-                                if (sessions.any { it.id == id }) {
-                                    // Workspace mutations finish asynchronously; attach once the group is selected.
-                                    if (!workspaceState.includes(id)) workspaceMutation(onSuccess = { attach(id) }) {
-                                        it.selectWorkspace(workspaceState.memberships[id] ?: WorkspaceRegistry.UNASSIGNED)
-                                    } else attach(id)
-                                } else feedbackMessage = getString(R.string.session_task_session_missing)
-                            }
-                        },
-                        onBackDismiss = if (sessionProfilePickerVisible) ({ sessionProfilePickerVisible = false }) else null,
+                        onTaskCompletionClick = openTaskCompletion,
                     ) { tool, interactive ->
-                        // Session navigation keeps its scroll position across tab switches.
-                        androidx.compose.runtime.key(if (tool == SESSIONS_TOOL) SESSIONS_TOOL else toolbarSessionId, tool) {
+                        androidx.compose.runtime.key(toolbarSessionId, tool) {
                             val active = toolbarInputActive && interactive
                             val selected = visibleSessions.firstOrNull { it.id == toolbarSessionId }
                             when (tool) {
-                                SESSIONS_TOOL -> ToolbarSessionsTool(
-                                    sessions = visibleSessions, activeSessionId = activeSessionId, active = active,
-                                    terminatingSessionIds = terminatingSessionIds, profiles = profiles,
-                                    onSelectProfile = { profile ->
-                                        selectProfile(profile)
-                                        toolbarSheetMode = sessionProfilePickerReturnMode
-                                    }, onAddProfile = {
-                                        toolbarSheetMode = ToolbarSheetMode.Hidden
-                                        addProfile()
-                                    },
-                                    profileEnvironments = profileEnvironments,
-                                    profileInstallationStatuses = profileInstallationStatuses,
-                                    profilePickerVisible = sessionProfilePickerVisible,
-                                    onSelect = { id ->
-                                        attach(id)
-                                        if (sessions.none { it.id == id && it.pendingLaunch }) requestTerminalKeyboard()
-                                    },
-                                    onRename = { pendingRename = it },
-                                    onMove = { workspaceMoveSession = it }, onTerminate = {
-                                        if (it.pendingLaunch || terminalPreferences().getBoolean(KEY_SKIP_SESSION_CLOSE_CONFIRMATION, false)) {
-                                            terminate(it.id)
-                                        } else {
-                                            pendingTermination = it
-                                        }
-                                    },
-                                    onNew = ::showSessionProfilePicker,
-                                    onDismissProfilePicker = { sessionProfilePickerVisible = false },
-                                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                                    onReorder = ::reorderSessionTabs,
-                                    workspaceState = workspaceState,
-                                    onSelectWorkspace = ::selectWorkspaceFilter,
-                                    onCreateWorkspace = { name ->
-                                        val workspace = Workspace(UUID.randomUUID().toString(), name, true)
-                                        workspaceMutation { service -> service.saveWorkspace(workspace.json().toString()).ifEmpty { service.selectWorkspace(workspace.id) } }
-                                    },
-                                    onLaunchWorkspace = ::selectWorkspaceLaunch,
-                                    onCloseWorkspaceSessions = ::requestWorkspaceSessionTermination,
-                                    onDeleteEmptyTemporaryWorkspace = ::deleteEmptyTemporaryWorkspace,
-                                    workspaceSessionStateKnown = runtime != null && workspaceSessionStateKnown,
-                                    onRunWorkspaceStartups = ::runWorkspaceStartups,
-                                    onInfo = { startActivity(SessionInfoActivity.intent(this@MainActivity, it.id, it.title)) },
-                                    paneState = paneState,
-                                    canSplit = { paneState.canSplitWith(it.id, visibleSessions, workspaceState.memberships) },
-                                    onSplit = { openSplit(it.id) },
-                                    canPair = { source, target -> workspaceSessionStateKnown &&
-                                        source !in terminatingSessionIds && target !in terminatingSessionIds &&
-                                        TerminalPaneState(target).canSplitWith(source, visibleSessions, workspaceState.memberships) },
-                                    onPair = ::pairSessions,
-                                    onUnsplit = { applyPaneState(paneState.unsplit()) },
-                                    onSplitDirection = { applyPaneState(paneState.copy(direction = it)) },
-                                )
                                 HISTORY_TOOL -> ToolbarHistoryTool(active, onReturnToTerminal = ::requestTerminalKeyboard, terminal = {
                                     terminalView?.takeIf {
                                         activeSessionId == toolbarSessionId &&
@@ -1283,7 +1261,7 @@ class MainActivity : TerminalActivity() {
                                 })
                                 HOTKEY_TOOL -> ToolbarHotkeys(
                                     layout = hotkeyLayout, control = controlPressed, alt = altPressed, shift = shiftPressed,
-                                    colors = if (activeSessionId == null) TerminalChromeColors(screenBackgroundColor) else terminalChromeColors,
+                                    colors = chromeColors,
                                     enabled = toolbarInputActive && interactive && selected?.pendingLaunch != true,
                                     onKey = { key ->
                                         if (activeSessionId == toolbarSessionId) sendToolbarKey(key)
@@ -1298,16 +1276,17 @@ class MainActivity : TerminalActivity() {
             if (activeSessionId == null) {
                 TerminalEmptyState(connectionStatus, runtimeError, onNewSession = ::showSessionProfilePicker,
                     modifier = Modifier.fillMaxSize().aboveBottomInset { toolbarHeight.intValue }
-                        .windowInsetsPadding(topInsets).windowInsetsPadding(sideInsets))
+                        .padding(top = sessionAreaReserved).windowInsetsPadding(sideInsets))
             }
             Box(Modifier.fillMaxSize().aboveBottomInset { toolbarHeight.intValue }.windowInsetsPadding(sideInsets)) {
                 if (activeSessionId != null && statusChipVisible && connectionStatus != null) {
+                    // Below the session area (or the status bar while it is hidden).
                     TerminalStatusChip(connectionStatus, Modifier.align(Alignment.TopCenter)
-                        .windowInsetsPadding(topInsets).padding(top = 8.dp))
+                        .offset { IntOffset(0, sessionAreaHeight.intValue) }.padding(top = 8.dp))
                 }
                 SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter))
             }
-            if (edgeToEdgeTerminal) {
+            if (sessionAreaFloating) {
                 Spacer(
                     Modifier.fillMaxWidth().windowInsetsTopHeight(topInsets)
                         .background(Brush.verticalGradient(listOf(
@@ -1316,6 +1295,80 @@ class MainActivity : TerminalActivity() {
                             terminalChromeColors.background.copy(alpha = 0f),
                         ))),
                 )
+            }
+            // Drawn last so the expanded list and profile picker cover the empty state and overlays.
+            // The full-size wrapper has no input of its own; touches outside the area pass below.
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                    TerminalSessionArea(
+                        mode = sessionAreaMode,
+                        onModeChange = {
+                            sessionAreaMode = it
+                            if (it == ToolbarSheetMode.Hidden) sessionProfilePickerVisible = false
+                        },
+                        hideable = sessionAreaFloating,
+                        pinned = sessionAreaPinned,
+                        onPinnedChange = ::saveSessionAreaPinned,
+                        colors = chromeColors,
+                        maxHeight = (maxHeight * 0.6f).coerceAtMost(480.dp),
+                        modifier = Modifier.onSizeChanged { sessionAreaHeight.intValue = it.height },
+                        onBackDismiss = if (sessionProfilePickerVisible) ({ sessionProfilePickerVisible = false }) else null,
+                        // Without the bottom toolbar, session notices appear under the session header.
+                        taskCompletion = taskCompletions.firstOrNull().takeIf { taskCompletionVisible && !bottomToolbar.enabled },
+                        onTaskCompletionClick = openTaskCompletion,
+                    ) {
+                        ToolbarSessionsTool(
+                            sessions = visibleSessions, activeSessionId = activeSessionId,
+                            active = toolbarInputActive && sessionAreaMode != ToolbarSheetMode.Hidden,
+                            terminatingSessionIds = terminatingSessionIds, profiles = profiles,
+                            onSelectProfile = { profile ->
+                                selectProfile(profile)
+                                sessionAreaMode = sessionProfilePickerReturnMode
+                            }, onAddProfile = {
+                                sessionAreaMode = sessionProfilePickerReturnMode
+                                addProfile()
+                            },
+                            profileEnvironments = profileEnvironments,
+                            profileInstallationStatuses = profileInstallationStatuses,
+                            profilePickerVisible = sessionProfilePickerVisible,
+                            onSelect = { id ->
+                                attach(id)
+                                if (sessions.none { it.id == id && it.pendingLaunch }) requestTerminalKeyboard()
+                            },
+                            onRename = { pendingRename = it },
+                            onMove = { workspaceMoveSession = it }, onTerminate = {
+                                if (it.pendingLaunch || terminalPreferences().getBoolean(KEY_SKIP_SESSION_CLOSE_CONFIRMATION, false)) {
+                                    terminate(it.id)
+                                } else {
+                                    pendingTermination = it
+                                }
+                            },
+                            onNew = ::showSessionProfilePicker,
+                            onDismissProfilePicker = { sessionProfilePickerVisible = false },
+                            onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
+                            onReorder = ::reorderSessionTabs,
+                            workspaceState = workspaceState,
+                            onSelectWorkspace = ::selectWorkspaceFilter,
+                            onCreateWorkspace = { name ->
+                                val workspace = Workspace(UUID.randomUUID().toString(), name, true)
+                                workspaceMutation { service -> service.saveWorkspace(workspace.json().toString()).ifEmpty { service.selectWorkspace(workspace.id) } }
+                            },
+                            onLaunchWorkspace = ::selectWorkspaceLaunch,
+                            onCloseWorkspaceSessions = ::requestWorkspaceSessionTermination,
+                            onDeleteEmptyTemporaryWorkspace = ::deleteEmptyTemporaryWorkspace,
+                            workspaceSessionStateKnown = runtime != null && workspaceSessionStateKnown,
+                            onRunWorkspaceStartups = ::runWorkspaceStartups,
+                            onInfo = { startActivity(SessionInfoActivity.intent(this@MainActivity, it.id, it.title)) },
+                            paneState = paneState,
+                            canSplit = { paneState.canSplitWith(it.id, visibleSessions, workspaceState.memberships) },
+                            onSplit = { openSplit(it.id) },
+                            canPair = { source, target -> workspaceSessionStateKnown &&
+                                source !in terminatingSessionIds && target !in terminatingSessionIds &&
+                                TerminalPaneState(target).canSplitWith(source, visibleSessions, workspaceState.memberships) },
+                            onPair = ::pairSessions,
+                            onUnsplit = { applyPaneState(paneState.unsplit()) },
+                            onSplitDirection = { applyPaneState(paneState.copy(direction = it)) },
+                        )
+                    }
             }
         } }
         }
@@ -1972,12 +2025,19 @@ class MainActivity : TerminalActivity() {
 
     private fun showSessionProfilePicker() {
         if (!refreshRuntimeChoicesForNewSession()) return
-        sessionProfilePickerReturnMode = toolbarSheetMode
+        // Hidden only floats away; the picker returns to the visible session header.
+        sessionProfilePickerReturnMode = sessionAreaMode.takeUnless { it == ToolbarSheetMode.Hidden }
+            ?: ToolbarSheetMode.Default
         sessionProfilePickerVisible = true
         terminalView?.let { view ->
             getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
         }
-        toolbarSheetMode = ToolbarSheetMode.Expanded
+        sessionAreaMode = ToolbarSheetMode.Expanded
+    }
+
+    private fun saveSessionAreaPinned(pinned: Boolean) {
+        sessionAreaPinned = pinned
+        terminalPreferences().edit().putBoolean(KEY_SESSION_AREA_PINNED, pinned).apply()
     }
 
     private fun beginRootlessInstall(installationApproved: Boolean = false) {

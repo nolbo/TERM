@@ -119,6 +119,8 @@ internal fun ToolbarSessionsTool(
     onSplitDirection: (SplitDirection) -> Unit = {},
 ) {
     val haptics = LocalTerminalHaptics.current
+    // The top session area shows the terminal canvas behind its tabs instead of the sheet surface.
+    val surface = LocalToolbarSurface.current ?: colors.sheetBackground
     val presentation = rememberSessionTabPresentation(sessions, paneState.splitSessionIds, workspaceState.selected)
     val tabExits = sessionTabExits(presentation)
     val displayedSessions = presentation.displayed
@@ -265,12 +267,12 @@ internal fun ToolbarSessionsTool(
                                     compactExpansion = expansion, inactiveSplitGroup = !paneState.split && segment != null)
                             }
                             ScrollEdgeFade(headerTabScroll.canScrollBackward,
-                                Brush.horizontalGradient(if (rtl) listOf(colors.sheetBackground.copy(alpha = 0f), colors.sheetBackground)
-                                    else listOf(colors.sheetBackground, colors.sheetBackground.copy(alpha = 0f))),
+                                Brush.horizontalGradient(if (rtl) listOf(surface.copy(alpha = 0f), surface)
+                                    else listOf(surface, surface.copy(alpha = 0f))),
                                 Modifier.align(Alignment.CenterStart).fillMaxHeight().width(20.dp))
                             ScrollEdgeFade(headerTabScroll.canScrollForward,
-                                Brush.horizontalGradient(if (rtl) listOf(colors.sheetBackground, colors.sheetBackground.copy(alpha = 0f))
-                                    else listOf(colors.sheetBackground.copy(alpha = 0f), colors.sheetBackground)),
+                                Brush.horizontalGradient(if (rtl) listOf(surface, surface.copy(alpha = 0f))
+                                    else listOf(surface.copy(alpha = 0f), surface)),
                                 Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(20.dp))
                         }
                     }
@@ -596,7 +598,8 @@ private fun SessionToolTab(
                                 ?: session.subtitle?.ifBlank { stringResource(R.string.shell_default_title) }
                             if (supporting != null) {
                                 val supportingColor = if (selected) colors.selectedTabSupporting else unfocusedContent
-                                val surface = if (targetContainer == Color.Transparent) colors.sheetBackground else targetContainer
+                                val surface = if (targetContainer == Color.Transparent)
+                                    LocalToolbarSurface.current ?: colors.sheetBackground else targetContainer
                                 Text(supporting, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (statusLabel != null) FontWeight.Medium else null,

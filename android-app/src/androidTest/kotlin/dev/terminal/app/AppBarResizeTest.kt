@@ -56,7 +56,7 @@ class AppBarResizeTest {
                                     attachSession(session)
                                 }
                             }, modifier = Modifier.fillMaxSize())
-                            TerminalToolbar(ToolbarConfig().visibleConfig(),
+                            TerminalToolbar(ToolbarConfig().visibleConfig(sessionOpen = true),
                                 if (visible.value) ToolbarSheetMode.Default else ToolbarSheetMode.Hidden,
                                 { visible.value = it != ToolbarSheetMode.Hidden }, 400.dp,
                                 TerminalChromeColors(Color.Black)) { _, _ -> Text("Session tool") }

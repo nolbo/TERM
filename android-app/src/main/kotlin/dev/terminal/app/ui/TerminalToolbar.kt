@@ -292,7 +292,7 @@ internal fun TerminalToolbar(
 }
 
 @Composable
-private fun ToolbarCompletionMessage(completion: ToolbarTaskCompletion?, colors: TerminalChromeColors,
+internal fun ToolbarCompletionMessage(completion: ToolbarTaskCompletion?, colors: TerminalChromeColors,
     onClick: (ToolbarTaskCompletion) -> Unit) {
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
@@ -443,7 +443,8 @@ private fun ColumnScope.ToolbarPages(tools: List<String>, pager: PagerState, int
 /** Only fade edges with more content beyond them; overlays never intercept gestures. */
 @Composable
 internal fun ToolbarScrollEdges(backward: Boolean, forward: Boolean, modifier: Modifier = Modifier,
-    background: Color = LocalToolbarColors.current.sheetBackground, content: @Composable () -> Unit) {
+    background: Color = LocalToolbarSurface.current ?: LocalToolbarColors.current.sheetBackground,
+    content: @Composable () -> Unit) {
     Box(modifier.clipToBounds()) {
         content()
         ScrollEdgeFade(backward, Brush.verticalGradient(listOf(background, background.copy(alpha = 0f))),

@@ -75,6 +75,14 @@ internal fun ToolbarSettings(preferences: SharedPreferences, onBack: () -> Unit,
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Text(stringResource(R.string.toolbar_enabled))
             }
+            // The top session area is not a pager tool; its own settings stay one tap away.
+            ListItem(onClick = { sessionAreaTool.settings?.let(onOpenTool) },
+                supportingContent = { Text(stringResource(R.string.session_area_summary)) },
+                trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) },
+                verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Text(stringResource(sessionAreaTool.title))
+            }
             Column(Modifier.fillMaxWidth()) {
                 SettingsSectionTitle(R.string.toolbar_tools)
                 if (config.tools.isEmpty() && !editing) Text(stringResource(R.string.toolbar_empty))
