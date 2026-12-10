@@ -168,68 +168,9 @@ internal fun ToolbarSessionsTool(
                 val viewport = if (expandedHeight != null) Modifier.fillMaxWidth()
                     .wrapContentHeight(Alignment.Top, unbounded = true).height(expandedHeight)
                     else Modifier.fillMaxSize()
-                Column(viewport) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                            onDismissProfilePicker()
-                        }, enabled = active && profilePickerVisible, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
-                                stringResource(R.string.back), tint = colors.appBarIcon)
-                        }
-                        Text(stringResource(R.string.new_session), style = MaterialTheme.typography.titleMedium,
-                            color = colors.foreground)
-                    }
-                    ToolbarScrollEdges(profileScroll.canScrollBackward, profileScroll.canScrollForward,
-                        Modifier.weight(1f).fillMaxWidth()) {
-                        LazyColumn(Modifier.fillMaxSize(), state = profileScroll,
-                            contentPadding = PaddingValues(bottom = 8.dp)) {
-                            val workspace = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
-                            workspaceLaunchItems(workspace, profiles, profileInstallationStatuses,
-                                enabled = active && profilePickerVisible, accent = colors.accent,
-                                foreground = colors.foreground, supporting = colors.unselectedTabContent,
-                                onSelect = { launch ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    onLaunchWorkspace(launch)
-                                })
-                            item {
-                                Text(stringResource(if (workspace?.launches?.isNotEmpty() == true) R.string.profiles else R.string.select_profile),
-                                    Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                                    style = MaterialTheme.typography.labelLarge, color = colors.foreground)
-                            }
-                            items(profiles, key = { it.id }) { profile ->
-                                ListItem(onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    onSelectProfile(profile)
-                                }, enabled = active && profilePickerVisible,
-                                    leadingContent = {
-                                        ProfilePickerIcon(profile, profileInstallationStatuses, tint = colors.accent)
-                                    }, supportingContent = {
-                                        ProfileSupportingContent(profile, profileEnvironments)
-                                    }, verticalAlignment = Alignment.CenterVertically,
-                                    shapes = terminalListItemShapes(),
-                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent,
-                                        contentColor = colors.foreground, supportingContentColor = colors.unselectedTabContent,
-                                        leadingContentColor = colors.accent),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(profile.name) }
-                            }
-                            item {
-                                TextButton(onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                                    onAddProfile()
-                                }, enabled = active && profilePickerVisible, shapes = ButtonDefaults.shapes(),
-                                    colors = ButtonDefaults.textButtonColors(contentColor = colors.foreground),
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                                    Icon(painterResource(R.drawable.ic_material_symbol_add_24), null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(stringResource(R.string.create_profile))
-                                }
-                            }
-                        }
-                    }
-                }
+                SessionProfilePicker(viewport, active && profilePickerVisible, colors, profileScroll, workspaceState,
+                    profiles, profileEnvironments, profileInstallationStatuses, onSelectProfile, onAddProfile,
+                    onLaunchWorkspace, onDismissProfilePicker)
             } else Spacer(Modifier.fillMaxSize())
         }
         // Keep the session page ready for Back, including its compact header after a handle drag.
@@ -484,6 +425,87 @@ internal fun TabSwitcherButton(count: Int, enabled: Boolean, tint: Color, onClic
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold,
                     fontSize = if (count > 9) 10.sp else 12.sp, lineHeight = 12.sp),
                 modifier = Modifier.clearAndSetSemantics { })
+        }
+    }
+}
+
+/** The new-session page: Workspace launch configurations, then profiles and profile creation. */
+@Composable
+internal fun SessionProfilePicker(
+    modifier: Modifier,
+    enabled: Boolean,
+    colors: TerminalChromeColors,
+    profileScroll: androidx.compose.foundation.lazy.LazyListState,
+    workspaceState: dev.terminal.runtime.workspace.WorkspaceRegistry.State,
+    profiles: List<SessionProfile>,
+    profileEnvironments: Map<EnvironmentId, dev.terminal.runtime.session.Environment>,
+    profileInstallationStatuses: Map<EnvironmentId, ProfileInstallationStatus>,
+    onSelectProfile: (SessionProfile) -> Unit,
+    onAddProfile: () -> Unit,
+    onLaunchWorkspace: (dev.terminal.runtime.workspace.WorkspaceLaunch) -> Unit,
+    onDismissProfilePicker: () -> Unit,
+) {
+    val haptics = LocalTerminalHaptics.current
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                onDismissProfilePicker()
+            }, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
+                    stringResource(R.string.back), tint = colors.appBarIcon)
+            }
+            Text(stringResource(R.string.new_session), style = MaterialTheme.typography.titleMedium,
+                color = colors.foreground)
+        }
+        ToolbarScrollEdges(profileScroll.canScrollBackward, profileScroll.canScrollForward,
+            Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = profileScroll,
+                contentPadding = PaddingValues(bottom = 8.dp)) {
+                val workspace = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
+                workspaceLaunchItems(workspace, profiles, profileInstallationStatuses,
+                    enabled = enabled, accent = colors.accent,
+                    foreground = colors.foreground, supporting = colors.unselectedTabContent,
+                    onSelect = { launch ->
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onLaunchWorkspace(launch)
+                    })
+                item {
+                    Text(stringResource(if (workspace?.launches?.isNotEmpty() == true) R.string.profiles else R.string.select_profile),
+                        Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelLarge, color = colors.foreground)
+                }
+                items(profiles, key = { it.id }) { profile ->
+                    ListItem(onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onSelectProfile(profile)
+                    }, enabled = enabled,
+                        leadingContent = {
+                            ProfilePickerIcon(profile, profileInstallationStatuses, tint = colors.accent)
+                        }, supportingContent = {
+                            ProfileSupportingContent(profile, profileEnvironments)
+                        }, verticalAlignment = Alignment.CenterVertically,
+                        shapes = terminalListItemShapes(),
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent,
+                            contentColor = colors.foreground, supportingContentColor = colors.unselectedTabContent,
+                            leadingContentColor = colors.accent),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(profile.name) }
+                }
+                item {
+                    TextButton(onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                        onAddProfile()
+                    }, enabled = enabled, shapes = ButtonDefaults.shapes(),
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.foreground),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        Icon(painterResource(R.drawable.ic_material_symbol_add_24), null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.create_profile))
+                    }
+                }
+            }
         }
     }
 }
@@ -858,7 +880,7 @@ private fun SplitTabActions(session: SessionUi, modifier: Modifier, enabled: Boo
 }
 
 @Composable
-private fun SplitSessionMenu(session: SessionUi, state: TerminalPaneState, canSplit: Boolean,
+internal fun SplitSessionMenu(session: SessionUi, state: TerminalPaneState, canSplit: Boolean,
     onSplit: () -> Unit, onUnsplit: () -> Unit, onDirection: (SplitDirection) -> Unit) {
     val showing = session.id in state.splitSessionIds
     DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 2), modifier = Modifier.fillMaxWidth()) {

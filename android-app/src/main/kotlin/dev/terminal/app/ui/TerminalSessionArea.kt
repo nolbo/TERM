@@ -161,7 +161,8 @@ internal fun TabSwitcherScreen(
     AnimatedVisibility(visible, enter = fadeIn(effects) + scaleIn(effects, initialScale = 0.94f),
         exit = fadeOut(effects) + scaleOut(effects, targetScale = 0.94f)) {
         MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
-            Surface(Modifier.fillMaxSize(), color = colors.sheetBackground, contentColor = colors.foreground) {
+            // The terminal canvas color, so cards on the lighter sheet surface stand out as in a browser.
+            Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.foreground) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 8.dp)) {
                     CompositionLocalProvider(
                         LocalToolbarColors provides colors,

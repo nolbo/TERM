@@ -76,6 +76,8 @@ import dev.terminal.view.TerminalView
 import dev.terminal.app.ui.TerminalToolbar
 import dev.terminal.app.ui.TerminalSessionBar
 import dev.terminal.app.ui.TabSwitcherScreen
+import dev.terminal.app.ui.TabOverview
+import dev.terminal.app.ui.TabPreview
 import dev.terminal.app.ui.FloatingSessionBar
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
@@ -1339,48 +1341,50 @@ class MainActivity : TerminalActivity() {
                 onClose = { tabSwitcherVisible = false },
                 onBackDismiss = if (sessionProfilePickerVisible) ({ sessionProfilePickerVisible = false }) else null,
             ) {
-                ToolbarSessionsTool(
+                TabOverview(
                     sessions = visibleSessions, activeSessionId = activeSessionId,
                     active = toolbarInputActive && tabSwitcherVisible,
-                    terminatingSessionIds = terminatingSessionIds, profiles = profiles,
-                    onSelectProfile = { profile ->
-                        // A new tab opens in front, as when a browser tab is added.
-                        tabSwitcherVisible = false
-                        selectProfile(profile)
-                    }, onAddProfile = ::addProfile,
+                    terminatingSessionIds = terminatingSessionIds,
+                    preview = ::tabPreview,
+                    colors = chromeColors,
+                    paneState = paneState,
+                    workspaceState = workspaceState,
+                    workspaceSessionStateKnown = runtime != null && workspaceSessionStateKnown,
+                    profilePickerVisible = sessionProfilePickerVisible,
+                    profiles = profiles,
                     profileEnvironments = profileEnvironments,
                     profileInstallationStatuses = profileInstallationStatuses,
-                    profilePickerVisible = sessionProfilePickerVisible,
                     onSelect = { id ->
                         tabSwitcherVisible = false
                         attach(id)
                         if (sessions.none { it.id == id && it.pendingLaunch }) requestTerminalKeyboard()
                     },
+                    onTerminate = ::requestSessionTermination,
                     onRename = { pendingRename = it },
-                    onMove = { workspaceMoveSession = it }, onTerminate = ::requestSessionTermination,
-                    onNew = ::showSessionProfilePicker,
-                    onDismissProfilePicker = { sessionProfilePickerVisible = false },
-                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                    onReorder = ::reorderSessionTabs,
-                    workspaceState = workspaceState,
-                    onSelectWorkspace = ::selectWorkspaceFilter,
-                    onCreateWorkspace = ::createTemporaryWorkspace,
-                    onLaunchWorkspace = { tabSwitcherVisible = false; selectWorkspaceLaunch(it) },
-                    onCloseWorkspaceSessions = ::requestWorkspaceSessionTermination,
-                    onDeleteEmptyTemporaryWorkspace = ::deleteEmptyTemporaryWorkspace,
-                    workspaceSessionStateKnown = runtime != null && workspaceSessionStateKnown,
-                    onRunWorkspaceStartups = ::runWorkspaceStartups,
+                    onMove = { workspaceMoveSession = it },
                     onInfo = { startActivity(SessionInfoActivity.intent(this@MainActivity, it.id, it.title)) },
-                    paneState = paneState,
+                    onReorder = ::reorderSessionTabs,
                     canSplit = { paneState.canSplitWith(it.id, visibleSessions, workspaceState.memberships) },
-                    onSplit = { openSplit(it.id) },
-                    canPair = { source, target -> workspaceSessionStateKnown &&
-                        source !in terminatingSessionIds && target !in terminatingSessionIds &&
-                        TerminalPaneState(target).canSplitWith(source, visibleSessions, workspaceState.memberships) },
-                    onPair = ::pairSessions,
+                    // Show the new split right away, as opening a tab does.
+                    onSplit = { tabSwitcherVisible = false; openSplit(it.id) },
                     onUnsplit = { applyPaneState(paneState.unsplit()) },
                     onSplitDirection = { applyPaneState(paneState.copy(direction = it)) },
+                    onSelectWorkspace = ::selectWorkspaceFilter,
+                    onCreateWorkspace = ::createTemporaryWorkspace,
+                    onCloseWorkspaceSessions = ::requestWorkspaceSessionTermination,
+                    onDeleteEmptyTemporaryWorkspace = ::deleteEmptyTemporaryWorkspace,
+                    onRunWorkspaceStartups = ::runWorkspaceStartups,
+                    onNew = ::showSessionProfilePicker,
+                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
                     onClose = { tabSwitcherVisible = false },
+                    onSelectProfile = { profile ->
+                        // A new tab opens in front, as when a browser tab is added.
+                        tabSwitcherVisible = false
+                        selectProfile(profile)
+                    },
+                    onAddProfile = ::addProfile,
+                    onLaunchWorkspace = { tabSwitcherVisible = false; selectWorkspaceLaunch(it) },
+                    onDismissProfilePicker = { sessionProfilePickerVisible = false },
                 )
             }
         } }
@@ -2041,6 +2045,12 @@ class MainActivity : TerminalActivity() {
         sessionProfilePickerVisible = true
         showTabSwitcher()
     }
+
+    /** The visible screen text of a mirrored session, read when the tab overview composes. */
+    private fun tabPreview(id: String): TabPreview? = runCatching {
+        val emulator = terminalSessions[id]?.emulator ?: return null
+        TabPreview(emulator.screen.getSelectedText(0, 0, emulator.mColumns, emulator.mRows - 1).trimEnd())
+    }.getOrNull()
 
     /** Opens the full-screen tab overview over the terminal and closes the keyboard. */
     private fun showTabSwitcher() {
