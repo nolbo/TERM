@@ -58,6 +58,14 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
     // False while tabs animate out: no new drag starts, but a drag in progress continues.
     canStart: Boolean = true,
     splitActions: @Composable (Modifier, Boolean, Boolean) -> Unit = { _, _, _ -> },
+    // Space around the rows inside the scroll; also where drag auto-scrolling starts.
+    contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    // Fade content at the viewport edges with the toolbar surface (off for edge-to-edge pages).
+    fadeEdges: Boolean = true,
+    // Trailing buttons of an unpaired row that must not start a drag; null keeps the sheet's layout.
+    singleRowButtons: Int? = null,
+    // Shape of a lifted tab's shadow.
+    itemShape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp),
     content: @Composable (SessionUi, Modifier, Boolean, Boolean, Int?, Boolean) -> Unit) {
     val ids = sessions.map { it.id }
     val rows = sessionTabRows(ids, displayPair)
@@ -91,7 +99,8 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
     val visualRows = dragging?.let { source -> splitPreview?.let {
         splitTabPreviewRows(order, source, it.target, it.sourceFirst)
     } } ?: order
-    fun rowFraction(row: List<String>) = row.maxOf { tabExits[it]?.fraction ?: 1f }
+    // A split preview leaves the source's slot empty until the drop; it keeps a full row meanwhile.
+    fun rowFraction(row: List<String>) = row.maxOfOrNull { tabExits[it]?.fraction ?: 1f } ?: 1f
     fun rowTop(index: Int) = visualRows.take(index).sumOf { rowFraction(it).toDouble() }.toFloat() * stepPx
     val closing = tabExits.values.any { it.fraction < 1f }
     fun showActions(row: List<String>): Boolean = row.size == 2 &&
@@ -125,7 +134,7 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
             row[column]
         }
         if (starting) {
-            val bodyEnd = if (row.size == 1) grid.width - insetPx - buttonPx * if (id == activeSessionId) 2 else 1
+            val bodyEnd = if (row.size == 1) grid.width - insetPx - buttonPx * (singleRowButtons ?: if (id == activeSessionId) 2 else 1)
                 else insetPx + row.indexOf(id) * (tabWidth + gapPx) + tabWidth - buttonPx
             if (logicalX >= bodyEnd) return null
         }
@@ -211,12 +220,14 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
             val seconds = ((now - previous) / 1_000_000_000f).coerceAtMost(0.05f)
             previous = now
             val edge = minOf(with(density) { 48.dp.toPx() }, viewport.height / 3)
+            val topZone = with(density) { contentPadding.calculateTopPadding().toPx() } + edge
+            val bottomZone = with(density) { contentPadding.calculateBottomPadding().toPx() } + edge
             updateDragNow()
             val direction = when {
                 hover.target != null -> 0f
                 !viewport.contains(pointer) -> 0f
-                pointer.y < viewport.top + edge -> -1f
-                pointer.y > viewport.bottom - edge -> 1f
+                pointer.y < viewport.top + topZone -> -1f
+                pointer.y > viewport.bottom - bottomZone -> 1f
                 else -> 0f
             }
             if (direction != 0f) {
@@ -224,9 +235,9 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
             }
         }
     }
-    ToolbarScrollEdges(scroll.canScrollBackward, scroll.canScrollForward, modifier) {
+    ToolbarScrollEdges(fadeEdges && scroll.canScrollBackward, fadeEdges && scroll.canScrollForward, modifier) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { viewport = it.boundsInRoot() }
-            .verticalScroll(scroll).padding(horizontal = 8.dp, vertical = 4.dp)) {
+            .verticalScroll(scroll).padding(contentPadding)) {
             Box(Modifier.fillMaxWidth().height((step * rows.sumOf { rowFraction(it).toDouble() }.toFloat() - 4.dp).coerceAtLeast(0.dp))
                 .onGloballyPositioned {
                     // Hit testing uses the full scrolled content, rather than its clipped visible bounds.
@@ -296,7 +307,7 @@ internal fun ReorderableSessionTabs(sessions: List<SessionUi>, activeSessionId: 
                             scaleX = if (lifted && segment == null) 1.02f else 1f
                             scaleY = if (lifted && segment == null) 1.02f else 1f
                             shadowElevation = if (lifted) 3.dp.toPx() else 0f
-                            shape = RoundedCornerShape(20.dp)
+                            shape = itemShape
                             // The tab owns clipping; scaling must not clip a second, wider capsule.
                             clip = false
                         }

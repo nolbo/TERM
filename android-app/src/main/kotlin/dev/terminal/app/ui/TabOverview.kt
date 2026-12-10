@@ -27,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,12 +64,14 @@ private val TabOverviewToolbarSpace = 96.dp
 private val TabOverviewHeaderHeight = 64.dp
 
 /**
- * Full-screen tab overview in the manner of a mobile browser's tab switcher: a grid of tab cards
- * with a snapshot of each terminal, opened from the floating tab switcher button. Tapping a card
- * opens it; long-press then drag reorders (a split pair moves as one full-width card), long-press
- * without moving opens the tab menu. The top bar holds Back, the Workspace selector, deleting an
- * empty temporary Workspace and settings; new tab, the Workspace's launch configurations and close
- * all float in a bottom toolbar. New session switches to the profile picker page in place.
+ * Full-screen tab overview in the manner of a mobile browser's tab switcher, opened from the
+ * floating tab switcher button. Tabs are horizontal pill bars in [ReorderableSessionTabs]: tapping
+ * a bar opens it, its kebab button opens the tab menu, and long-press then drag reorders; holding
+ * a dragged tab over another tab's center pairs them as a split (a split pair is one bar with two
+ * segments and a shared menu while focused). The floating top controls hold Back, the Workspace
+ * selector, deleting an empty temporary Workspace and settings; new tab and close all (or the
+ * Workspace's launch configurations) float in a bottom toolbar. New session switches to the
+ * profile picker page in place.
  */
 @Composable
 internal fun TabOverview(
@@ -92,6 +95,8 @@ internal fun TabOverview(
     onReorder: (List<String>) -> Unit,
     canSplit: (SessionUi) -> Boolean,
     onSplit: (SessionUi) -> Unit,
+    canPair: (String, String) -> Boolean,
+    onPair: (String, String, Boolean) -> Unit,
     onUnsplit: () -> Unit,
     onSplitDirection: (SplitDirection) -> Unit,
     onSelectWorkspace: (String) -> Unit,
@@ -127,10 +132,11 @@ internal fun TabOverview(
             val footer = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() } + TabOverviewToolbarSpace
             if (sessions.isEmpty()) TabOverviewEmpty(colors,
                 Modifier.fillMaxSize().padding(top = header, bottom = footer))
-            else TabGrid(sessions, activeSessionId, active, terminatingSessionIds, colors, paneState,
-                onSelect, onTerminate, onRename, onMove, onInfo, onReorder, canSplit, onSplit, onUnsplit,
-                onSplitDirection, Modifier.fillMaxSize().windowInsetsPadding(sideInsets),
-                contentTop = header + 8.dp, contentBottom = footer)
+            else TabBarList(sessions, activeSessionId, active, terminatingSessionIds, colors, paneState,
+                workspaceState.selected, onSelect, onTerminate, onRename, onMove, onInfo, onReorder, canSplit,
+                onSplit, canPair, onPair, onUnsplit, onSplitDirection,
+                Modifier.fillMaxSize().windowInsetsPadding(sideInsets),
+                PaddingValues(start = 16.dp, end = 16.dp, top = header + 8.dp, bottom = footer))
             Box(Modifier.fillMaxWidth().height(header + 8.dp).background(Brush.verticalGradient(
                 0f to colors.background,
                 0.2f to colors.background.copy(alpha = 0.9f),
@@ -309,175 +315,67 @@ private fun TabOverviewEmpty(colors: TerminalChromeColors, modifier: Modifier) {
     }
 }
 
-/** Drag state of the grid: card units keep fixed keys while the preview order changes. */
-private class TabGridDrag {
-    var key by mutableStateOf<String?>(null)
-    var origin by mutableStateOf(Rect.Zero)
-    var delta by mutableStateOf(Offset.Zero)
-    var order by mutableStateOf<List<List<String>>?>(null)
-    val bounds = mutableStateMapOf<String, Rect>()
-    val pointer get() = origin.center + delta
-}
-
+/** Bars grow with the font scale so the title and status line are never clipped. */
 @Composable
-private fun TabGrid(
+private fun tabBarHeight(): Dp = maxOf(64.dp, sessionTabHeight() + 16.dp)
+
+/**
+ * The tab bars in the shared reorderable session list, which owns long-press dragging, live
+ * reordering, hover-to-split pairing, closing animations and auto-scroll. Bars only handle taps
+ * and their buttons; the list starts drags on the body, never on the trailing buttons.
+ */
+@Composable
+private fun TabBarList(
     sessions: List<SessionUi>, activeSessionId: String?, active: Boolean, terminatingSessionIds: Set<String>,
-    colors: TerminalChromeColors, paneState: TerminalPaneState,
+    colors: TerminalChromeColors, paneState: TerminalPaneState, workspace: String,
     onSelect: (String) -> Unit, onTerminate: (SessionUi) -> Unit, onRename: (SessionUi) -> Unit,
     onMove: (SessionUi) -> Unit, onInfo: (SessionUi) -> Unit, onReorder: (List<String>) -> Unit,
-    canSplit: (SessionUi) -> Boolean, onSplit: (SessionUi) -> Unit, onUnsplit: () -> Unit,
-    onSplitDirection: (SplitDirection) -> Unit, modifier: Modifier,
-    // Space covered by the floating controls at the top and the floating toolbar at the bottom.
-    contentTop: Dp, contentBottom: Dp,
+    canSplit: (SessionUi) -> Boolean, onSplit: (SessionUi) -> Unit, canPair: (String, String) -> Boolean,
+    onPair: (String, String, Boolean) -> Unit, onUnsplit: () -> Unit, onSplitDirection: (SplitDirection) -> Unit,
+    modifier: Modifier, contentPadding: PaddingValues,
 ) {
-    val byId = sessions.associateBy { it.id }
-    val units = sessionTabRows(sessions.map { it.id }, paneState.splitSessionIds)
-    val drag = remember { TabGridDrag() }
-    // A runtime update during a drag keeps the preview, minus removed tabs and plus new ones.
-    val shown = drag.order?.let { order -> drag.key?.let { reconcileSessionTabPreview(order, units, it) } } ?: units
-    val grid = rememberLazyGridState()
-    var viewport by remember { mutableStateOf(Rect.Zero) }
-    val density = LocalDensity.current
-    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val currentUnits by rememberUpdatedState(shown)
-    fun retarget() {
-        val key = drag.key ?: return
-        val current = drag.order ?: return
-        val target = drag.bounds.entries.firstOrNull { (other, rect) -> other != key && rect.contains(drag.pointer) }?.key
-            ?: return
-        val from = current.indexOfFirst { it.first() == key }
-        val to = current.indexOfFirst { it.first() == target }
-        if (from < 0 || to < 0 || from == to) return
-        drag.order = current.toMutableList().apply { add(to, removeAt(from)) }
-    }
-    fun endDrag(commit: Boolean) {
-        val order = drag.order
-        if (commit && order != null && order != units) onReorder(order.flatten())
-        drag.key = null
-        drag.order = null
-        drag.delta = Offset.Zero
-    }
-    // Scroll while a dragged card is held near the top or bottom edge.
-    LaunchedEffect(drag.key) {
-        if (drag.key == null) return@LaunchedEffect
-        var previous = withFrameNanos { it }
-        val edge = with(density) { 72.dp.toPx() }
-        val top = with(density) { contentTop.toPx() }
-        val bottom = with(density) { contentBottom.toPx() }
-        val speed = with(density) { 600.dp.toPx() }
-        while (isActive) {
-            val frame = withFrameNanos { it }
-            val seconds = ((frame - previous) / 1_000_000_000f).coerceAtMost(0.05f)
-            previous = frame
-            val y = drag.pointer.y
-            val direction = when {
-                y < viewport.top + top + edge / 2 -> -1f
-                y > viewport.bottom - bottom - edge / 2 -> 1f
-                else -> 0f
-            }
-            if (direction != 0f) { grid.scrollBy(direction * speed * seconds); retarget() }
-        }
-    }
-    // One column of horizontal bars; the grid keeps item placement animation and full-span pairs.
-    LazyVerticalGrid(GridCells.Fixed(1), modifier.onGloballyPositioned { viewport = it.boundsInRoot() },
-        state = grid, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = contentTop, bottom = contentBottom),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(shown, key = { it.first() }, span = { unit -> GridItemSpan(if (unit.size > 1) maxLineSpan else 1) }) { unit ->
-            val key = unit.first()
-            val dragging = drag.key == key
-            val lift by animateFloatAsState(if (dragging) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(),
-                label = "tabCardLift")
-            val members = unit.mapNotNull(byId::get)
-            val selected = activeSessionId in unit
-            val gestures = TabCardGestures(
-                enabled = active && drag.key.let { it == null || it == key },
-                onTap = { id -> onSelect(id) },
-                onDragStart = {
-                    drag.origin = drag.bounds[key] ?: Rect.Zero
-                    drag.delta = Offset.Zero
-                    drag.order = currentUnits
-                    drag.key = key
-                },
-                onDrag = { delta -> drag.delta += delta; retarget() },
-                onDragEnd = { commit -> endDrag(commit) },
-            )
-            Box(Modifier
-                .animateItem(fadeInSpec = effects, placementSpec = if (dragging) null else spatial, fadeOutSpec = effects)
-                .onGloballyPositioned { drag.bounds[key] = it.boundsInRoot() }
-                .zIndex(if (dragging) 1f else 0f)
-                .graphicsLayer {
-                    if (dragging) {
-                        val slot = drag.bounds[key] ?: drag.origin
-                        translationX = drag.origin.left + drag.delta.x - slot.left
-                        translationY = drag.origin.top + drag.delta.y - slot.top
-                    }
-                    val scale = 1f + 0.03f * lift
-                    scaleX = scale; scaleY = scale
-                    shadowElevation = 12.dp.toPx() * lift
-                    shape = TabBarShape
-                    clip = false
-                }) {
-                TabBar(members, activeSessionId, selected, active && drag.key == null, terminatingSessionIds,
-                    colors, paneState, gestures, canMoveEarlier = shown.firstOrNull()?.first() != key,
-                    canMoveLater = shown.lastOrNull()?.first() != key,
-                    onMoveBy = { offset ->
-                        val from = shown.indexOfFirst { it.first() == key }
-                        val to = (from + offset).coerceIn(0, shown.lastIndex)
-                        if (from >= 0 && to != from) onReorder(shown.toMutableList().apply { add(to, removeAt(from)) }.flatten())
-                    },
-                    onTerminate, onRename, onMove, onInfo, canSplit, onSplit, onUnsplit, onSplitDirection)
-            }
-        }
-    }
-}
-
-/** Tap opens a tab; long-press lifts its card, and lifting the finger without moving opens the menu. */
-private class TabCardGestures(
-    val enabled: Boolean,
-    val onTap: (String) -> Unit,
-    val onDragStart: () -> Unit,
-    val onDrag: (Offset) -> Unit,
-    val onDragEnd: (Boolean) -> Unit,
-)
-
-@Composable
-private fun TabBar(
-    members: List<SessionUi>, activeSessionId: String?, selected: Boolean, enabled: Boolean,
-    terminatingSessionIds: Set<String>, colors: TerminalChromeColors,
-    paneState: TerminalPaneState, gestures: TabCardGestures, canMoveEarlier: Boolean, canMoveLater: Boolean,
-    onMoveBy: (Int) -> Unit, onTerminate: (SessionUi) -> Unit, onRename: (SessionUi) -> Unit,
-    onMove: (SessionUi) -> Unit, onInfo: (SessionUi) -> Unit, canSplit: (SessionUi) -> Boolean,
-    onSplit: (SessionUi) -> Unit, onUnsplit: () -> Unit, onSplitDirection: (SplitDirection) -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        members.forEachIndexed { index, session ->
-            val shape = when {
-                members.size == 1 -> TabBarShape
-                index == 0 -> RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp,
-                    topEnd = TabBarInnerCorner, bottomEnd = TabBarInnerCorner)
-                else -> RoundedCornerShape(topStart = TabBarInnerCorner, bottomStart = TabBarInnerCorner,
-                    topEnd = 32.dp, bottomEnd = 32.dp)
-            }
-            TabBarSegment(session, focused = session.id == activeSessionId, barSelected = selected,
-                enabled = enabled, terminating = session.id in terminatingSessionIds, shape = shape,
-                colors = colors, paneState = paneState, gestures = gestures,
-                canMoveEarlier = canMoveEarlier, canMoveLater = canMoveLater, onMoveBy = onMoveBy,
-                onTerminate = onTerminate, onRename = onRename, onMove = onMove, onInfo = onInfo,
+    val presentation = rememberSessionTabPresentation(sessions, paneState.splitSessionIds, workspace)
+    val tabExits = sessionTabExits(presentation)
+    val exitingIds = presentation.exitingIds
+    val height = tabBarHeight()
+    CompositionLocalProvider(LocalToolbarColors provides colors) {
+        ReorderableSessionTabs(presentation.displayed, activeSessionId, active, onReorder, modifier,
+            scroll = rememberScrollState(), paneState = paneState, colors = colors, canPair = canPair, onPair = onPair,
+            displayPair = presentation.pair, tabExits = tabExits, rowHeight = height, canStart = exitingIds.isEmpty(),
+            contentPadding = contentPadding, fadeEdges = false, singleRowButtons = 2, itemShape = TabBarShape,
+            splitActions = { actionModifier, enabled, _ ->
+                sessions.firstOrNull { it.id == paneState.splitSessionIds.getOrNull(paneState.focus) }?.let { session ->
+                    TabBarSplitMenu(session, actionModifier, enabled && session.id !in terminatingSessionIds, colors,
+                        paneState, onRename, onMove, onInfo, onUnsplit, onSplitDirection)
+                }
+            }) { session, itemModifier, dragging, lifted, segment, inactiveGroup ->
+            TabBarItem(session, focused = session.id == activeSessionId,
+                inSelectedGroup = activeSessionId == session.id ||
+                    (segment != null && activeSessionId in paneState.splitSessionIds && session.id in paneState.splitSessionIds),
+                enabled = active && !dragging && session.id !in exitingIds,
+                terminating = session.id in terminatingSessionIds, segment = segment, groupEndsBar = inactiveGroup,
+                lifted = lifted, height = height, colors = colors, paneState = paneState,
+                modifier = itemModifier.sessionTabExit(tabExits[session.id], session.id in exitingIds),
+                onSelect = onSelect, onTerminate = onTerminate, onRename = onRename, onMove = onMove, onInfo = onInfo,
                 canSplit = canSplit(session), onSplit = onSplit, onUnsplit = onUnsplit,
-                onSplitDirection = onSplitDirection, modifier = Modifier.weight(1f))
+                onSplitDirection = onSplitDirection)
         }
     }
 }
 
+/**
+ * One tab bar, or one segment of a split pair. A single bar is a full pill with a kebab menu and
+ * close button; a segment keeps its close button, meets its partner with small inner corners and
+ * shares the pair's menu while the pair is focused ([groupEndsBar] is false then).
+ */
 @Composable
-private fun TabBarSegment(
-    session: SessionUi, focused: Boolean, barSelected: Boolean, enabled: Boolean, terminating: Boolean,
-    shape: androidx.compose.ui.graphics.Shape, colors: TerminalChromeColors, paneState: TerminalPaneState,
-    gestures: TabCardGestures, canMoveEarlier: Boolean, canMoveLater: Boolean, onMoveBy: (Int) -> Unit,
-    onTerminate: (SessionUi) -> Unit, onRename: (SessionUi) -> Unit, onMove: (SessionUi) -> Unit,
-    onInfo: (SessionUi) -> Unit, canSplit: Boolean, onSplit: (SessionUi) -> Unit, onUnsplit: () -> Unit,
-    onSplitDirection: (SplitDirection) -> Unit, modifier: Modifier,
+private fun TabBarItem(
+    session: SessionUi, focused: Boolean, inSelectedGroup: Boolean, enabled: Boolean, terminating: Boolean,
+    segment: Int?, groupEndsBar: Boolean, lifted: Boolean, height: Dp, colors: TerminalChromeColors,
+    paneState: TerminalPaneState, modifier: Modifier,
+    onSelect: (String) -> Unit, onTerminate: (SessionUi) -> Unit, onRename: (SessionUi) -> Unit,
+    onMove: (SessionUi) -> Unit, onInfo: (SessionUi) -> Unit, canSplit: Boolean, onSplit: (SessionUi) -> Unit,
+    onUnsplit: () -> Unit, onSplitDirection: (SplitDirection) -> Unit,
 ) {
     val haptics = LocalTerminalHaptics.current
     val title = session.title.ifBlank { stringResource(R.string.shell_default_title) }
@@ -490,99 +388,101 @@ private fun TabBarSegment(
         SessionTabStatus.Terminating -> stringResource(R.string.toolbar_session_terminating)
     }
     val subtitle = statusLabel ?: session.subtitle?.ifBlank { null }?.takeIf { it != title }
-    val container = if (barSelected) colors.selectedTabContainer else colors.sheetBackground
+    val container = when {
+        inSelectedGroup -> colors.selectedTabContainer
+        lifted -> colors.container
+        else -> colors.sheetBackground
+    }
     val foreground = when {
         focused -> colors.selectedTabContent
-        barSelected -> colors.unfocusedSplitTabContent
+        inSelectedGroup -> colors.unfocusedSplitTabContent
         else -> colors.foreground
     }
-    val supporting = if (barSelected) colors.selectedTabSupporting else colors.unselectedTabContent
+    val supporting = if (inSelectedGroup) colors.selectedTabSupporting else colors.unselectedTabContent
+    val pill = height / 2
+    val shape = when (segment) {
+        null -> TabBarShape
+        0 -> RoundedCornerShape(topStart = pill, bottomStart = pill, topEnd = TabBarInnerCorner, bottomEnd = TabBarInnerCorner)
+        else -> if (groupEndsBar) RoundedCornerShape(topStart = TabBarInnerCorner, bottomStart = TabBarInnerCorner,
+            topEnd = pill, bottomEnd = pill) else RoundedCornerShape(TabBarInnerCorner)
+    }
     val menuEnabled = enabled && !session.pendingLaunch && !terminating
     var menu by remember(session.id) { mutableStateOf(false) }
-    var pressed by remember { mutableStateOf(false) }
-    val press by animateFloatAsState(if (pressed) 0.98f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "tabBarPress")
+    LaunchedEffect(menuEnabled) { if (!menuEnabled) menu = false }
     val menuLabel = stringResource(R.string.workspace_session_menu, title)
-    val openLabel = stringResource(R.string.tab_overview_open)
     val closeLabel = stringResource(R.string.terminate_session_description, title)
-    val earlierLabel = stringResource(R.string.toolbar_move_up)
-    val laterLabel = stringResource(R.string.toolbar_move_down)
     val stateLabel = statusLabel ?: sessionStateLabel(session.state)
-    val currentGestures by rememberUpdatedState(gestures)
-    val currentMenuEnabled by rememberUpdatedState(menuEnabled)
-    Surface(modifier
-        .graphicsLayer { scaleX = press; scaleY = press }
-        .pointerInput(session.id) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = true)
-                if (!currentGestures.enabled) return@awaitEachGesture
-                pressed = true
-                val long = awaitLongPressOrCancellation(down.id)
-                if (long == null) {
-                    pressed = false
-                    val up = currentEvent.changes.firstOrNull { it.id == down.id }
-                    if (up != null && !up.pressed && !up.isConsumed) {
-                        up.consume()
-                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                        currentGestures.onTap(session.id)
-                    }
-                    return@awaitEachGesture
-                }
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                // Decide before lifting: the lifted bar disables its own actions until the drag ends.
-                val menuAvailable = currentMenuEnabled
-                currentGestures.onDragStart()
-                var moved = Offset.Zero
-                var dragging = false
-                val ended = drag(long.id) { change ->
-                    val delta = change.positionChange()
-                    moved += delta
-                    if (!dragging && moved.getDistance() > viewConfiguration.touchSlop) dragging = true
-                    currentGestures.onDrag(delta)
-                    change.consume()
-                }
-                pressed = false
-                currentGestures.onDragEnd(ended && dragging)
-                if (!dragging && ended && menuAvailable) menu = true
-            }
-        }
-        .semantics(mergeDescendants = true) {
-            contentDescription = listOfNotNull(title, subtitle).joinToString(", ")
-            stateDescription = stateLabel
-            selected = focused
-            if (enabled) onClick(openLabel) { gestures.onTap(session.id); true }
-            customActions = buildList {
-                if (menuEnabled) add(CustomAccessibilityAction(menuLabel) { menu = true; true })
-                if (enabled && !terminating) add(CustomAccessibilityAction(closeLabel) { onTerminate(session); true })
-                if (enabled && canMoveEarlier) add(CustomAccessibilityAction(earlierLabel) { onMoveBy(-1); true })
-                if (enabled && canMoveLater) add(CustomAccessibilityAction(laterLabel) { onMoveBy(1); true })
-            }
-        }, shape = shape, color = container, contentColor = foreground) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 20.dp, end = 8.dp),
+    Surface(onClick = {
+        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+        onSelect(session.id)
+    }, enabled = enabled, modifier = modifier.height(height).semantics {
+        contentDescription = listOfNotNull(title, subtitle).joinToString(", ")
+        stateDescription = stateLabel
+        selected = focused
+    }, shape = shape, color = container, contentColor = foreground) {
+        Row(Modifier.fillMaxSize().padding(start = if (segment == null) 20.dp else 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             ProfileIcon(session.launchSpec?.icon ?: "auto", session.runtime, contentDescription = null,
                 size = 24.dp, tint = foreground)
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f).padding(vertical = 10.dp).clearAndSetSemantics { }) {
+            Spacer(Modifier.width(if (segment == null) 16.dp else 12.dp))
+            Column(Modifier.weight(1f).clearAndSetSemantics { }) {
                 Text(title, color = foreground, style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (focused) FontWeight.SemiBold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = if (status == SessionTabStatus.Failed)
                         toolbarErrorColor(container, supporting) else supporting)
             }
-            Box(Modifier.clearAndSetSemantics { }) {
+            // A pair shares one menu at its end; a single bar has its own kebab.
+            if (segment == null) Box {
                 IconButton(onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                    onTerminate(session)
-                }, enabled = enabled && !terminating, shape = CircleShape) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_close_24), closeLabel, tint = foreground)
+                    menu = true
+                }, enabled = menuEnabled, shape = CircleShape) {
+                    Icon(painterResource(R.drawable.ic_material_symbol_more_vert_24), menuLabel, tint = foreground)
                 }
+                SessionWorkspaceMenu(expanded = menu && menuEnabled,
+                    onRename = { menu = false; onRename(session) }, onMove = { menu = false; onMove(session) },
+                    onInfo = { menu = false; onInfo(session) }, onDismiss = { menu = false },
+                    splitContent = { SplitSessionMenu(session, paneState, canSplit,
+                        onSplit = { menu = false; onSplit(session) }, onUnsplit = { menu = false; onUnsplit() },
+                        onDirection = { menu = false; onSplitDirection(it) }) })
             }
-            SessionWorkspaceMenu(expanded = menu && menuEnabled,
+            IconButton(onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                onTerminate(session)
+            }, enabled = enabled && !terminating, shape = CircleShape) {
+                Icon(painterResource(R.drawable.ic_material_symbol_close_24), closeLabel, tint = foreground)
+            }
+        }
+    }
+}
+
+/** The focused split pair's shared kebab at the end of its bar: the focused tab's menu. */
+@Composable
+private fun TabBarSplitMenu(
+    session: SessionUi, modifier: Modifier, enabled: Boolean, colors: TerminalChromeColors,
+    paneState: TerminalPaneState, onRename: (SessionUi) -> Unit, onMove: (SessionUi) -> Unit,
+    onInfo: (SessionUi) -> Unit, onUnsplit: () -> Unit, onSplitDirection: (SplitDirection) -> Unit,
+) {
+    val haptics = LocalTerminalHaptics.current
+    var menu by remember(session.id) { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) menu = false }
+    val label = stringResource(R.string.workspace_session_menu,
+        session.title.ifBlank { stringResource(R.string.shell_default_title) })
+    BoxWithConstraints(modifier) {
+        val pill = maxHeight / 2
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = TabBarInnerCorner, bottomStart = TabBarInnerCorner,
+            topEnd = pill, bottomEnd = pill)).background(colors.selectedTabContainer), contentAlignment = Alignment.Center) {
+            IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); menu = true },
+                enabled = enabled, shape = CircleShape) {
+                Icon(painterResource(R.drawable.ic_material_symbol_more_vert_24), label,
+                    tint = colors.unfocusedSplitTabContent)
+            }
+            SessionWorkspaceMenu(expanded = menu && enabled,
                 onRename = { menu = false; onRename(session) }, onMove = { menu = false; onMove(session) },
                 onInfo = { menu = false; onInfo(session) }, onDismiss = { menu = false },
-                splitContent = { SplitSessionMenu(session, paneState, canSplit,
-                    onSplit = { menu = false; onSplit(session) }, onUnsplit = { menu = false; onUnsplit() },
+                splitContent = { SplitSessionMenu(session, paneState, false,
+                    onSplit = {}, onUnsplit = { menu = false; onUnsplit() },
                     onDirection = { menu = false; onSplitDirection(it) }) })
         }
     }

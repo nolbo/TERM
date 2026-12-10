@@ -1402,6 +1402,14 @@ class MainActivity : TerminalActivity() {
                     canSplit = { paneState.canSplitWith(it.id, visibleSessions, workspaceState.memberships) },
                     // Show the new split right away, as opening a tab does.
                     onSplit = { tabSwitcherVisible = false; openSplit(it.id) },
+                    canPair = { source, target -> workspaceSessionStateKnown &&
+                        source !in terminatingSessionIds && target !in terminatingSessionIds &&
+                        TerminalPaneState(target).canSplitWith(source, visibleSessions, workspaceState.memberships) },
+                    // Like opening a split from the menu, show the new pair right away.
+                    onPair = { source, target, sourceFirst ->
+                        tabSwitcherVisible = false
+                        pairSessions(source, target, sourceFirst)
+                    },
                     onUnsplit = { applyPaneState(paneState.unsplit()) },
                     onSplitDirection = { applyPaneState(paneState.copy(direction = it)) },
                     onSelectWorkspace = ::selectWorkspaceFilter,
