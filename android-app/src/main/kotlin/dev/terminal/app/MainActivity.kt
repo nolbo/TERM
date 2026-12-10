@@ -76,6 +76,9 @@ import androidx.core.view.WindowInsetsCompat
 import dev.terminal.view.TerminalView
 import dev.terminal.app.ui.TerminalToolbar
 import dev.terminal.app.ui.TerminalSessionBar
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import dev.terminal.app.ui.TabSwitcherScreen
 import dev.terminal.app.ui.TabOverview
 import dev.terminal.app.ui.FloatingSessionBar
@@ -460,6 +463,8 @@ class MainActivity : TerminalActivity() {
     private var sessionBarVisible by mutableStateOf(true)
     /** Full-screen tab overview opened from the tab switcher button. */
     private var tabSwitcherVisible by mutableStateOf(false)
+    /** A tab created from the overview hides the floating controls once its terminal shows. */
+    private var hideSessionBarAfterNewTab by mutableStateOf(false)
     private var sessionAreaPinned by mutableStateOf(false)
 
     @Volatile private var runtime: IRuntimeService? = null
@@ -1048,6 +1053,22 @@ class MainActivity : TerminalActivity() {
         }
         val snackbarHost = remember { SnackbarHostState() }
         val pageSnackbar = rememberPageSnackbar(snackbarHost)
+        // Floating controls give the new tab the screen: once the overview has closed and the new
+        // terminal shows, they stay briefly, then slide away (two fingers down brings them back).
+        LaunchedEffect(hideSessionBarAfterNewTab) {
+            if (!hideSessionBarAfterNewTab) return@LaunchedEffect
+            try {
+                val shown = withTimeoutOrNull(NEW_TAB_BAR_WAIT_MS) {
+                    snapshotFlow { !tabSwitcherVisible && activeSessionId != null }.first { it }
+                }
+                if (shown != null && !sessionAreaPinned) {
+                    delay(NEW_TAB_BAR_HIDE_DELAY_MS)
+                    if (!tabSwitcherVisible && !sessionAreaPinned && activeSessionId != null) sessionBarVisible = false
+                }
+            } finally {
+                hideSessionBarAfterNewTab = false
+            }
+        }
         LaunchedEffect(feedbackMessage) {
             feedbackMessage?.let {
                 pageSnackbar.showError(it)
@@ -1394,9 +1415,14 @@ class MainActivity : TerminalActivity() {
                     onSelectProfile = { profile ->
                         // A new tab opens in front, as when a browser tab is added.
                         tabSwitcherVisible = false
+                        hideSessionBarAfterNewTab = true
                         selectProfile(profile)
                     },
-                    onLaunchWorkspace = { tabSwitcherVisible = false; selectWorkspaceLaunch(it) },
+                    onLaunchWorkspace = {
+                        tabSwitcherVisible = false
+                        hideSessionBarAfterNewTab = true
+                        selectWorkspaceLaunch(it)
+                    },
                     onDismissProfilePicker = { sessionProfilePickerVisible = false },
                 )
             }
@@ -2061,6 +2087,8 @@ class MainActivity : TerminalActivity() {
 
     /** Opens the full-screen tab overview over the terminal and closes the keyboard. */
     private fun showTabSwitcher() {
+        // Opening the overview again cancels a pending hide from an earlier new tab.
+        hideSessionBarAfterNewTab = false
         terminalView?.let { view ->
             getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
         }
@@ -2282,6 +2310,10 @@ class MainActivity : TerminalActivity() {
 }
 
 private const val STATUS_CHIP_DELAY_MS = 500L
+/** How long a new tab's launch may take before its pending session-bar hide is dropped. */
+private const val NEW_TAB_BAR_WAIT_MS = 25_000L
+/** Keeps the floating controls on screen past the overview's exit so their departure is seen. */
+private const val NEW_TAB_BAR_HIDE_DELAY_MS = 900L
 private const val RUNTIME_POLL_MS = 200L
 private const val RUNTIME_WAIT_MS = 20_000L
 
