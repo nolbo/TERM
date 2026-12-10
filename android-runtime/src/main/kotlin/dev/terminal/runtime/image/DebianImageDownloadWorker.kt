@@ -27,6 +27,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.ForegroundInfo
 import androidx.work.Constraints
 import androidx.work.NetworkType
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.nio.file.Files
 import java.nio.file.Path
@@ -41,6 +42,7 @@ class DebianImageDownloadWorker(
     private var lastProgress = Data.EMPTY
     private var lastReportedAt = -1L
     private var notificationChannelCreated = false
+    private var foreground = false
     private var workContext: kotlin.coroutines.CoroutineContext? = null
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -67,8 +69,7 @@ class DebianImageDownloadWorker(
             dev.terminal.runtime.session.StorageRegistry(applicationContext.filesDir).transaction {
                 validateImageGeneration(dev.terminal.runtime.session.StorageRegistry.Key(dev.terminal.runtime.session.SessionRuntime.AVF, storageId), generation)
             }
-            setForeground(foregroundInfo())
-            report(AvfImageInstallPhase.PREPARING)
+            report(AvfImageInstallPhase.PREPARING) // Starts the foreground service when Android allows it.
             AvfImageDownloadStaging.clean(target, id, preserveCurrent = true) { previousId ->
                 val previous = WorkManager.getInstance(applicationContext).getWorkInfoById(previousId)
                     .get(10, TimeUnit.SECONDS)
@@ -116,7 +117,8 @@ class DebianImageDownloadWorker(
             dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.cancelled", storageId)
             throw error
         } catch (error: java.io.IOException) {
-            if (runAttemptCount < MAX_RETRIES) {
+            val retries = runCatching { AvfImageDownloadStaging.recordRetry(target, id) }.getOrDefault(runAttemptCount + 1)
+            if (retries <= MAX_RETRIES) {
                 retryDownload = true
                 dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.retry", storageId, error = error)
                 Result.retry()
@@ -126,7 +128,8 @@ class DebianImageDownloadWorker(
             dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.failed", storageId, error = error)
             failure(error.message ?: error.javaClass.simpleName, applicationContext.runtimeFailureText(error))
         } finally {
-            AvfImageDownloadStaging.finish(target, id, retryDownload, isStopped)
+            val cancelled = isStopped && stopReason == WorkInfo.STOP_REASON_CANCELLED_BY_APP
+            AvfImageDownloadStaging.finish(target, id, keep = !cancelled && (retryDownload || isStopped))
         }
     }
 
@@ -164,10 +167,31 @@ class DebianImageDownloadWorker(
             }
     }
 
+    /**
+     * Android 12+ refuses to start a foreground service while the app is in the background. A
+     * retried, rescheduled or constraint-delayed run often starts there, so a refusal continues
+     * the installation as an ordinary job instead of failing it; later phases ask again.
+     */
+    @Synchronized private fun promoteToForeground() {
+        if (foreground) return
+        foreground = try {
+            setForegroundAsync(foregroundInfo()).get()
+            true
+        } catch (error: java.util.concurrent.ExecutionException) {
+            val cause = error.cause as? IllegalStateException ?: throw error
+            checkCancellation()
+            dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.background",
+                inputData.getString(KEY_STORAGE_ID) ?: "legacy", error = cause)
+            android.util.Log.i("TERM", "AVF image work continues without a foreground service: ${cause.javaClass.simpleName}")
+            false
+        }
+    }
+
     @Synchronized private fun report(phase: AvfImageInstallPhase, artifact: Int = 0, bytes: Long? = null, total: Long? = null) {
         checkCancellation()
-        if (lastProgress.getString(AvfImageInstallMonitor.KEY_PHASE) != phase.name ||
-            lastProgress.getInt(AvfImageInstallMonitor.KEY_ARTIFACT, 0) != artifact) {
+        val stepChanged = lastProgress.getString(AvfImageInstallMonitor.KEY_PHASE) != phase.name ||
+            lastProgress.getInt(AvfImageInstallMonitor.KEY_ARTIFACT, 0) != artifact
+        if (stepChanged) {
             dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.phase", inputData.getString(KEY_STORAGE_ID) ?: "legacy",
                 "${phase.name}.artifact:$artifact")
         }
@@ -186,7 +210,10 @@ class DebianImageDownloadWorker(
         // Blocking callbacks run only on Dispatchers.IO. Persist each throttled update in order.
         setProgressAsync(lastProgress).get()
         lastReportedAt = now
-        applicationContext.getSystemService(NotificationManager::class.java)
+        // The user may have returned to the app since a background start; ask again once per step.
+        if (stepChanged && phase != AvfImageInstallPhase.COMPLETE) promoteToForeground()
+        // Without the foreground service nothing removes an ongoing notification when the work ends.
+        if (foreground) applicationContext.getSystemService(NotificationManager::class.java)
             .notify(id.hashCode() and Int.MAX_VALUE, foregroundInfo().notification)
     }
 

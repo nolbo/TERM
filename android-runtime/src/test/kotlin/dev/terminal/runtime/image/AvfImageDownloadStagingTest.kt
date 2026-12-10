@@ -7,8 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AvfImageDownloadStagingTest {
-    @Test fun onlyAnActiveRetryRetainsItsOwnCacheAndNeverTouchesInstalledState() {
-        for ((retry, stopped) in listOf(true to false, false to false, false to true, true to true)) {
+    @Test fun onlyAKeptAttemptRetainsItsOwnCacheAndNeverTouchesInstalledState() {
+        for (keep in listOf(true, false)) {
             val root = Files.createTempDirectory("avf-download-finish")
             try {
                 val destination = Files.createDirectory(root.resolve("installed"))
@@ -17,9 +17,9 @@ class AvfImageDownloadStagingTest {
                 val staging = Files.createDirectory(AvfImageDownloadStaging.path(destination, id))
                 val cache = Files.createDirectory(AvfImageDownloadStaging.cachePath(destination, id))
                 Files.writeString(cache.resolve("partial"), "partial bytes")
-                AvfImageDownloadStaging.finish(destination, id, retry, stopped)
-                assertEquals(retry && !stopped, Files.exists(staging))
-                assertEquals(retry && !stopped, Files.exists(cache))
+                AvfImageDownloadStaging.finish(destination, id, keep)
+                assertEquals(keep, Files.exists(staging))
+                assertEquals(keep, Files.exists(cache))
                 assertEquals("original user state", Files.readString(sentinel))
             } finally { root.toFile().deleteRecursively() }
         }
@@ -73,6 +73,23 @@ class AvfImageDownloadStagingTest {
             assertEquals("keep", Files.readString(sentinel))
             assertFalse(queried.contains(currentId))
             assertTrue(queried.contains(activeId))
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun networkRetriesAreCountedPerWorkAndRemovedWithItsCache() {
+        val root = Files.createTempDirectory("avf-download-retries")
+        try {
+            val destination = root.resolve("installed")
+            val id = UUID.randomUUID()
+            val other = UUID.randomUUID()
+            assertEquals(1, AvfImageDownloadStaging.recordRetry(destination, id))
+            assertEquals(2, AvfImageDownloadStaging.recordRetry(destination, id))
+            assertEquals(1, AvfImageDownloadStaging.recordRetry(destination, other))
+            // A rescheduled run of the same work keeps its count.
+            AvfImageDownloadStaging.clean(destination, id, preserveCurrent = true) { false }
+            assertEquals(3, AvfImageDownloadStaging.recordRetry(destination, id))
+            AvfImageDownloadStaging.finish(destination, id, keep = false)
+            assertEquals(1, AvfImageDownloadStaging.recordRetry(destination, id))
         } finally { root.toFile().deleteRecursively() }
     }
 

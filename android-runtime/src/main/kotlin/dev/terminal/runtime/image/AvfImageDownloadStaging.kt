@@ -14,11 +14,32 @@ internal object AvfImageDownloadStaging {
     fun cachePath(destination: Path, workId: UUID): Path =
         destination.resolveSibling(".${destination.fileName}.install-cache-work-$workId")
 
-    fun finish(destination: Path, workId: UUID, retry: Boolean, stopped: Boolean) {
-        if (retry && !stopped) return
+    /**
+     * [keep] retains the attempt's staging and resumable cache for a later run of the same work:
+     * an explicit retry, or a system stop (lost network, job timeout, foreground-service limit)
+     * after which WorkManager reschedules the same work ID. Cancellation and completion remove them.
+     */
+    fun finish(destination: Path, workId: UUID, keep: Boolean) {
+        if (keep) return
         remove(path(destination, workId))
         remove(cachePath(destination, workId))
     }
+
+    /**
+     * Counts network failures retried by this work. WorkManager's run attempt count also grows on
+     * every system stop and reschedule, which must not use up the network retry budget.
+     */
+    fun recordRetry(destination: Path, workId: UUID): Int {
+        val cache = cachePath(destination, workId)
+        Files.createDirectories(cache)
+        val file = cache.resolve(RETRY_FILE)
+        val count = (runCatching { Files.readString(file, Charsets.US_ASCII).trim().toInt() }.getOrDefault(0)
+            .coerceAtLeast(0)) + 1
+        Files.writeString(file, count.toString(), Charsets.US_ASCII)
+        return count
+    }
+
+    private const val RETRY_FILE = "network-retries"
 
     fun clean(destination: Path, currentWorkId: UUID, preserveCurrent: Boolean = false, isActive: (UUID) -> Boolean) {
         val parent = destination.parent
