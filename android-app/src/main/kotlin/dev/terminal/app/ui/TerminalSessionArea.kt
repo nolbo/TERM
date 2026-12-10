@@ -3,58 +3,31 @@
 package dev.terminal.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
-import androidx.compose.foundation.gestures.AnchoredDraggableState
-import androidx.compose.foundation.gestures.DraggableAnchors
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.anchoredDraggable
-import androidx.compose.foundation.gestures.animateTo
-import androidx.compose.foundation.gestures.snapTo
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ripple
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
-import dev.terminal.app.R
-import dev.terminal.app.ToolbarSheetMode
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /** Color drawn behind toolbar tools; null uses the bottom sheet's surface. */
 internal val LocalToolbarSurface = staticCompositionLocalOf<Color?> { null }
-
-/** Canvas fade below the session area so the edge blends into the terminal instead of a hard line. */
-private val SessionAreaFadeHeight = 16.dp
-
-/** Session header height in the Default state: one tab row with the header's vertical padding. */
-@Composable
-internal fun sessionAreaDefaultContentHeight(): Dp = maxOf(56.dp, sessionTabHeight() + 8.dp)
-
-/** Space a pinned (or always shown) session area takes from the terminal below the status bar. */
-@Composable
-internal fun sessionAreaReservedHeight(): Dp = sessionAreaDefaultContentHeight() + ToolbarHandleHeight
 
 internal enum class TwoFingerSwipe { Up, Down }
 
@@ -122,134 +95,69 @@ internal fun Modifier.twoFingerVerticalSwipe(enabled: Boolean, onSwipe: (TwoFing
         }
     })
 
+/** Space the floating session controls take below the status bar: one tab row with 8dp padding. */
+@Composable
+internal fun sessionBarHeight(): Dp = sessionTabHeight() + 16.dp
+
 /**
- * The session tool at the top of the terminal. It has no surface of its own: the terminal canvas
- * color continues edge to edge behind the status bar and the tabs, fading into the terminal.
- * [hideable] floats it over an open session (two-finger swipes show and hide it); otherwise it is
- * always shown and the caller reserves [sessionAreaReservedHeight] for it. Expanded overlays the
- * terminal with the full tab list and the new-session profile picker. No runtime ownership.
+ * The top session controls. The container has no surface: each control floats on its own (see
+ * [FloatingSessionBar]) edge to edge below the status bar. [visible] slides it in and out; a
+ * session notice floats under it while the bottom toolbar is not shown. No runtime ownership.
  */
 @Composable
-internal fun TerminalSessionArea(
-    mode: ToolbarSheetMode,
-    onModeChange: (ToolbarSheetMode) -> Unit,
-    hideable: Boolean,
-    pinned: Boolean,
-    onPinnedChange: (Boolean) -> Unit,
+internal fun TerminalSessionBar(
+    visible: Boolean,
     colors: TerminalChromeColors,
-    maxHeight: Dp,
     modifier: Modifier = Modifier,
-    // A tool overlay (the profile picker) that Back closes before collapsing the area.
-    onBackDismiss: (() -> Unit)? = null,
     taskCompletion: ToolbarTaskCompletion? = null,
     onTaskCompletionClick: (ToolbarTaskCompletion) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val motion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val defaultContent = sessionAreaDefaultContentHeight()
-    val expandedContent = maxOf(maxHeight - ToolbarHandleHeight, defaultContent + ToolbarMinimumExpansion)
-    val defaultPx = with(density) { defaultContent.toPx() }
-    val expandedPx = with(density) { expandedContent.toPx() }
-    val anchors = remember(defaultPx, expandedPx, hideable) {
-        DraggableAnchors {
-            if (hideable) ToolbarSheetMode.Hidden at 0f
-            ToolbarSheetMode.Default at defaultPx
-            ToolbarSheetMode.Expanded at expandedPx
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
+        Column(modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))) {
+            AnimatedVisibility(visible, enter = fadeIn(effects) + slideInVertically(spatial) { -it },
+                exit = fadeOut(effects) + slideOutVertically(spatial) { -it }) { content() }
+            if (taskCompletion != null) Surface(Modifier.padding(horizontal = 8.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp), color = colors.sheetBackground, contentColor = colors.foreground,
+                shadowElevation = 3.dp) {
+                ToolbarCompletionMessage(taskCompletion, colors, onTaskCompletionClick)
+            }
         }
     }
-    fun allowed(target: ToolbarSheetMode) =
-        if (!hideable && target == ToolbarSheetMode.Hidden) ToolbarSheetMode.Default else target
-    val requested = allowed(mode)
-    val state = remember { AnchoredDraggableState(requested, anchors) }
-    val onChange by rememberUpdatedState(onModeChange)
-    SideEffect { state.updateAnchors(anchors, allowed(state.targetValue)) }
-    LaunchedEffect(requested) { if (state.targetValue != requested) state.animateTo(requested, motion) }
-    LaunchedEffect(state) {
-        snapshotFlow { state.settledValue }.distinctUntilChanged().collect { onChange(it) }
-    }
-    fun offsetPx() = state.offset.takeIf { !it.isNaN() } ?: anchors.positionOf(requested)
-    val expansionProgress = remember(state, defaultPx, expandedPx) { derivedStateOf {
-        ((offsetPx() - defaultPx) / (expandedPx - defaultPx)).coerceIn(0f, 1f)
-    } }
-    // 0 when hidden, 1 from Default upward; the handle and canvas fade follow it.
-    val presence = remember(state, defaultPx) { derivedStateOf { (offsetPx() / defaultPx).coerceIn(0f, 1f) } }
-    val contentVisible by remember(state) { derivedStateOf { offsetPx() > 0.5f } }
-    fun settle(target: ToolbarSheetMode) { scope.launch { state.animateTo(allowed(target), motion) } }
-    val dismissOverlay by rememberUpdatedState(onBackDismiss)
-    BackHandler(enabled = onBackDismiss != null || state.targetValue == ToolbarSheetMode.Expanded) {
-        val dismiss = dismissOverlay
-        if (dismiss != null) dismiss() else settle(ToolbarSheetMode.Default)
-    }
-    val modeLabel = stringResource(when (state.settledValue) {
-        ToolbarSheetMode.Hidden -> R.string.toolbar_hidden
-        ToolbarSheetMode.Default -> R.string.toolbar_default
-        ToolbarSheetMode.Expanded -> R.string.toolbar_expanded
-    })
-    val handleLabel = stringResource(R.string.session_area_handle)
-    val expandLabel = stringResource(R.string.session_area_expand)
-    val defaultLabel = stringResource(R.string.toolbar_default)
-    val hideLabel = stringResource(R.string.session_area_hide)
-    val pinLabel = stringResource(if (pinned) R.string.session_area_unpin else R.string.session_area_pinned)
-    val canvas = colors.background
-    val sideInsets = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
-    MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
-        Column(modifier.fillMaxWidth().drawBehind {
-            val alpha = presence.value
-            if (alpha <= 0f) return@drawBehind
-            // The canvas color continues behind the area and fades out below it, outside its bounds.
-            drawRect(canvas.copy(alpha = canvas.alpha * alpha))
-            drawRect(Brush.verticalGradient(listOf(canvas.copy(alpha = canvas.alpha * alpha), canvas.copy(alpha = 0f)),
-                startY = size.height, endY = size.height + SessionAreaFadeHeight.toPx()),
-                topLeft = Offset(0f, size.height), size = Size(size.width, SessionAreaFadeHeight.toPx()))
-        }.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
-            .windowInsetsPadding(sideInsets)) {
-            // Taps on the area's own empty space must not reach the terminal floating below it.
-            Column(Modifier.fillMaxWidth().pointerInput(Unit) {
-                awaitPointerEventScope { while (true) awaitPointerEvent() }
-            }) {
-                Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
-                    val height = constraints.constrainHeight(offsetPx().roundToInt().coerceAtLeast(0))
-                    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-                }.clipToBounds()) {
-                    if (contentVisible) CompositionLocalProvider(
+}
+
+/**
+ * Full-screen tab overview, opened from the tab switcher button like a mobile browser's tab
+ * switcher. It replaces the terminal view while open (no sheet); Back closes [content]'s overlay
+ * first through [onBackDismiss], then the switcher itself.
+ */
+@Composable
+internal fun TabSwitcherScreen(
+    visible: Boolean,
+    colors: TerminalChromeColors,
+    onClose: () -> Unit,
+    onBackDismiss: (() -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val dismiss by rememberUpdatedState(onBackDismiss)
+    val close by rememberUpdatedState(onClose)
+    BackHandler(enabled = visible) { dismiss?.invoke() ?: close() }
+    AnimatedVisibility(visible, enter = fadeIn(effects) + scaleIn(effects, initialScale = 0.94f),
+        exit = fadeOut(effects) + scaleOut(effects, targetScale = 0.94f)) {
+        MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
+            Surface(Modifier.fillMaxSize(), color = colors.sheetBackground, contentColor = colors.foreground) {
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 8.dp)) {
+                    CompositionLocalProvider(
                         LocalToolbarColors provides colors,
-                        LocalToolbarSurface provides canvas,
-                        LocalToolbarExpansionProgress provides expansionProgress,
-                        LocalToolbarExpandedContentHeight provides
-                            if (state.targetValue == ToolbarSheetMode.Expanded) expandedContent else null,
-                        LocalToolbarDefaultContentHeight provides defaultContent,
+                        LocalToolbarExpansionProgress provides remember { mutableFloatStateOf(1f) },
+                        LocalToolbarExpandedContentHeight provides null,
+                        LocalToolbarDefaultContentHeight provides 48.dp,
                     ) { content() }
-                }
-                ToolbarCompletionMessage(taskCompletion, colors, onTaskCompletionClick)
-                Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
-                    val height = (ToolbarHandleHeight.toPx() * presence.value).roundToInt()
-                    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-                }.anchoredDraggable(state, Orientation.Vertical,
-                    flingBehavior = AnchoredDraggableDefaults.flingBehavior(state, animationSpec = motion))
-                    .clickable(indication = ripple(enableHoverIndication = false),
-                        interactionSource = remember { HandleInteractionSource() }) {
-                        settle(if (state.settledValue == ToolbarSheetMode.Expanded) ToolbarSheetMode.Default
-                            else ToolbarSheetMode.Expanded)
-                    }.semantics {
-                        contentDescription = handleLabel
-                        stateDescription = modeLabel
-                        customActions = listOfNotNull(
-                            CustomAccessibilityAction(expandLabel) { settle(ToolbarSheetMode.Expanded); true },
-                            CustomAccessibilityAction(defaultLabel) { settle(ToolbarSheetMode.Default); true },
-                            if (hideable) CustomAccessibilityAction(hideLabel) { settle(ToolbarSheetMode.Hidden); true } else null,
-                            CustomAccessibilityAction(pinLabel) { onPinnedChange(!pinned); true },
-                        )
-                    }) {
-                    val handle = colors.divider
-                    Canvas(Modifier.fillMaxSize()) {
-                        val width = 32.dp.toPx()
-                        drawRoundRect(handle.copy(alpha = presence.value), topLeft = Offset(center.x - width / 2, center.y - 2.dp.toPx()),
-                            size = Size(width, 4.dp.toPx()), cornerRadius = CornerRadius(2.dp.toPx()))
-                    }
                 }
             }
         }

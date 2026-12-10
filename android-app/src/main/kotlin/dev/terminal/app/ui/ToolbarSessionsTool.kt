@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.collectLatest
@@ -117,6 +119,8 @@ internal fun ToolbarSessionsTool(
     onPair: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onUnsplit: () -> Unit = {},
     onSplitDirection: (SplitDirection) -> Unit = {},
+    // Shown as a leading back button when the tool is the full-screen tab switcher.
+    onClose: (() -> Unit)? = null,
 ) {
     val haptics = LocalTerminalHaptics.current
     // The top session area shows the terminal canvas behind its tabs instead of the sheet surface.
@@ -246,6 +250,13 @@ internal fun ToolbarSessionsTool(
             // Otherwise the gap-buffer composer can count the header twice when the picker closes.
             key(workspaceState.selected) { Row(Modifier.fillMaxWidth().height(headerHeight).padding(horizontal = headerPadding),
                 verticalAlignment = Alignment.CenterVertically) {
+                if (onClose != null) IconButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                    onClose()
+                }, enabled = sessionsActive, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
+                        stringResource(R.string.session_tab_switcher_close), tint = colors.appBarIcon)
+                }
                 // Taller tabs at large font scales are clamped to the header by its constraints.
                 Row(Modifier.weight(1f).height(tabHeight),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -330,6 +341,135 @@ internal fun ToolbarSessionsTool(
                     groupedPosition = segment,
                     inactiveSplitGroup = inactiveGroup)
             }
+        }
+    }
+}
+
+/**
+ * The session controls floating at the top of the terminal: the Workspace button, the horizontal
+ * tabs, the tab switcher button (in place of new session) and settings each float on their own
+ * surface; the row itself has no background, so the terminal shows between them.
+ */
+@Composable
+internal fun FloatingSessionBar(
+    sessions: List<SessionUi>,
+    activeSessionId: String?,
+    active: Boolean,
+    terminatingSessionIds: Set<String>,
+    onSelect: (String) -> Unit,
+    onRename: (SessionUi) -> Unit,
+    onMove: (SessionUi) -> Unit,
+    onTerminate: (SessionUi) -> Unit,
+    onTabs: () -> Unit,
+    onSettings: () -> Unit,
+    colors: TerminalChromeColors,
+    workspaceState: dev.terminal.runtime.workspace.WorkspaceRegistry.State,
+    onSelectWorkspace: (String) -> Unit,
+    onCreateWorkspace: (String) -> Unit,
+    workspaceSessionStateKnown: Boolean,
+    onRunWorkspaceStartups: () -> Unit,
+    onInfo: (SessionUi) -> Unit,
+    paneState: TerminalPaneState,
+    canSplit: (SessionUi) -> Boolean,
+    onSplit: (SessionUi) -> Unit,
+    onUnsplit: () -> Unit,
+    onSplitDirection: (SplitDirection) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalTerminalHaptics.current
+    val presentation = rememberSessionTabPresentation(sessions, paneState.splitSessionIds, workspaceState.selected)
+    val tabExits = sessionTabExits(presentation)
+    val displayed = presentation.displayed
+    val tabScroll = rememberScrollState()
+    val tabHeight = sessionTabHeight()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val surface = colors.sheetBackground
+    val selectedWorkspace = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
+    val runStartups = selectedWorkspace != null && !selectedWorkspace.temporary && sessions.isEmpty() &&
+        workspaceState.startupLaunches().isNotEmpty()
+    CompositionLocalProvider(LocalToolbarColors provides colors, LocalToolbarSurface provides surface) {
+        key(workspaceState.selected) { Row(modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (displayed.isEmpty()) {
+                // Without tabs the Workspace name has room, as in the former empty header.
+                Box(Modifier.weight(1f)) {
+                    FloatingSessionSurface(colors, RoundedCornerShape(24.dp), Modifier.width(IntrinsicSize.Max)) {
+                        WorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon,
+                            showName = true)
+                    }
+                }
+            } else {
+                FloatingSessionSurface(colors, CircleShape) {
+                    WorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon)
+                }
+                FloatingSessionSurface(colors, RoundedCornerShape(24.dp), Modifier.weight(1f).height(tabHeight)) {
+                    Box(Modifier.fillMaxSize().padding(horizontal = 2.dp).clipToBounds()) {
+                        CompactSessionTabs(displayed, activeSessionId, presentation.pair, tabScroll, colors,
+                            Modifier.fillMaxSize(), tabExits, tabHeight) { session, segment, expansion ->
+                            SessionToolTab(session, session.id == activeSessionId,
+                                active && session.id !in presentation.exitingIds,
+                                terminatingSessionIds, onSelect, onRename, onMove, onTerminate, colors,
+                                itemModifier = Modifier.sessionTabExit(tabExits[session.id], session.id in presentation.exitingIds),
+                                height = tabHeight, onInfo = onInfo, horizontal = true,
+                                paneState = paneState, canSplit = canSplit(session), onSplit = onSplit,
+                                onUnsplit = onUnsplit, onSplitDirection = onSplitDirection, groupedPosition = segment,
+                                compactExpansion = expansion, inactiveSplitGroup = !paneState.split && segment != null)
+                        }
+                        ScrollEdgeFade(tabScroll.canScrollBackward,
+                            Brush.horizontalGradient(if (rtl) listOf(surface.copy(alpha = 0f), surface)
+                                else listOf(surface, surface.copy(alpha = 0f))),
+                            Modifier.align(Alignment.CenterStart).fillMaxHeight().width(20.dp))
+                        ScrollEdgeFade(tabScroll.canScrollForward,
+                            Brush.horizontalGradient(if (rtl) listOf(surface, surface.copy(alpha = 0f))
+                                else listOf(surface.copy(alpha = 0f), surface)),
+                            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(20.dp))
+                    }
+                }
+            }
+            if (runStartups) FloatingSessionSurface(colors, CircleShape) {
+                IconButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onRunWorkspaceStartups()
+                }, enabled = active && workspaceSessionStateKnown, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
+                        stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
+                }
+            }
+            FloatingSessionSurface(colors, CircleShape) {
+                TabSwitcherButton(sessions.size, active, colors.appBarIcon) {
+                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                    onTabs()
+                }
+            }
+            FloatingSessionSurface(colors, CircleShape) {
+                TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
+            }
+        } }
+    }
+}
+
+/** One floating element: its own surface and shadow over the terminal, 48dp tall at minimum. */
+@Composable
+private fun FloatingSessionSurface(colors: TerminalChromeColors, shape: androidx.compose.ui.graphics.Shape,
+    modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(modifier.heightIn(min = 48.dp), shape = shape, color = colors.sheetBackground,
+        contentColor = colors.foreground, shadowElevation = 3.dp) {
+        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { content() }
+    }
+}
+
+/** Chrome-style tab switcher button: the open tab count inside a rounded square. */
+@Composable
+internal fun TabSwitcherButton(count: Int, enabled: Boolean, tint: Color, onClick: () -> Unit) {
+    val label = androidx.compose.ui.res.pluralStringResource(R.plurals.session_tab_switcher_open, count, count)
+    IconButton(onClick = onClick, enabled = enabled, shapes = IconButtonDefaults.shapes(),
+        modifier = Modifier.semantics { contentDescription = label }) {
+        val color = if (enabled) tint else tint.copy(alpha = 0.38f)
+        Box(Modifier.size(22.dp).border(2.dp, color, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+            Text(if (count > 99) ":D" else count.toString(), color = color, maxLines = 1,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold,
+                    fontSize = if (count > 9) 10.sp else 12.sp, lineHeight = 12.sp),
+                modifier = Modifier.clearAndSetSemantics { })
         }
     }
 }

@@ -219,12 +219,14 @@
     <string name="session_skip_close_confirmation_summary">The tab close button immediately terminates the session and its running work without confirmation.</string>
     <string name="toolbar_hidden">Hidden</string>
     <string name="session_area">Session area</string>
-    <string name="session_area_summary">Sessions, workspaces, new session and settings at the top of the terminal</string>
+    <string name="session_area_summary">Workspace, tabs, tab overview and settings floating at the top of the terminal</string>
     <string name="session_area_pinned">Pin session area</string>
     <string name="session_area_pinned_summary">The session area takes its own space above the terminal instead of floating over it. When off, swipe down on the terminal with two fingers to show it and swipe up with two fingers to hide it.</string>
-    <string name="session_area_unpin">Unpin session area</string>
-    <string name="session_area_handle">Session area drag handle</string>
-    <string name="session_area_expand">Expand session area</string>
+    <string name="session_tab_switcher_close">Close tab overview</string>
+    <plurals name="session_tab_switcher_open">
+        <item quantity="one">Show %d tab</item>
+        <item quantity="other">Show %d tabs</item>
+    </plurals>
     <string name="session_area_show">Show session area</string>
     <string name="session_area_hide">Hide session area</string>
     <string name="toolbar_default">Default</string>

@@ -133,6 +133,8 @@ internal fun TerminalToolbar(
     // A tool overlay (such as the profile picker) that Back closes before collapsing the sheet.
     onBackDismiss: (() -> Unit)? = null,
     cornerColors: TerminalSheetCorners = TerminalSheetCorners(colors.background, colors.background),
+    // Extra accessibility actions on the handle (showing the floating session controls).
+    handleActions: List<CustomAccessibilityAction> = emptyList(),
     // Pager content is registered by stable tool ID; new tools need no sheet/gesture changes.
     content: @Composable (String, Boolean) -> Unit,
 ) {
@@ -256,7 +258,7 @@ internal fun TerminalToolbar(
                                 CustomAccessibilityAction(expandLabel) { settle(ToolbarSheetMode.Expanded); true },
                                 CustomAccessibilityAction(defaultLabel) { settle(ToolbarSheetMode.Default); true },
                                 CustomAccessibilityAction(hideLabel) { settle(ToolbarSheetMode.Hidden); true },
-                            )
+                            ) + handleActions
                         }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.fillMaxWidth().height(hidden), contentAlignment = Alignment.Center) {
                             ToolbarPageHandle(pager, tools.size,
