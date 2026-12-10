@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -1028,7 +1029,14 @@ class MainActivity : TerminalActivity() {
         val sessionAreaFloating = edgeToEdgeTerminal && !sessionAreaPinned
         val sessionAreaReserved = if (sessionAreaFloating) 0.dp
             else sessionBarHeight() + with(LocalDensity.current) { topInsets.getTop(this).toDp() }
-        val terminalTopInset = if (sessionAreaFloating) topInsets.getTop(LocalDensity.current) else 0
+        // An open terminal always runs edge to edge: its rows start below this inset (the status bar,
+        // plus the pinned session controls), while scrolled history continues behind it and fades.
+        val pinnedTerminal = edgeToEdgeTerminal && sessionAreaPinned
+        val terminalTopInset = if (!edgeToEdgeTerminal) 0
+            else if (pinnedTerminal) with(LocalDensity.current) { sessionAreaReserved.roundToPx() }
+            else topInsets.getTop(LocalDensity.current)
+        // Only a screen without an open terminal (empty state) is laid out below the controls.
+        val sessionAreaContentTop = if (edgeToEdgeTerminal) 0.dp else sessionAreaReserved
         val terminalPaddingPixels = with(LocalDensity.current) { terminalPaddingDp.dp.roundToPx() }
         val screenBackgroundColor = if (activeSessionId == null) {
             MaterialTheme.colorScheme.background
@@ -1171,9 +1179,9 @@ class MainActivity : TerminalActivity() {
                 // also come out of the terminal's share.
                 val toolbarTerminalInsets = with(LocalDensity.current) {
                     (WindowInsets.navigationBars.exclude(WindowInsets.ime).getBottom(this) + terminalTopInset).toDp()
-                } + sessionAreaReserved
+                } + sessionAreaContentTop
                 TerminalToolbarLayout(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().padding(top = sessionAreaReserved)
+                    Column(Modifier.fillMaxSize().padding(top = sessionAreaContentTop)
                         .twoFingerVerticalSwipe(sessionAreaFloating) { swipe ->
                             when (swipe) {
                                 TwoFingerSwipe.Down -> sessionBarVisible = true
@@ -1192,7 +1200,8 @@ class MainActivity : TerminalActivity() {
                                 onRetry = { retryAvfLaunch(loadingSession) },
                                 onClose = { terminate(loadingSession.id) },
                                 modifier = Modifier.weight(1f).fillMaxWidth()
-                                    .then(if (sessionAreaFloating) Modifier.windowInsetsPadding(topInsets) else Modifier)
+                                    .then(if (pinnedTerminal) Modifier.padding(top = sessionAreaReserved)
+                                        else Modifier.windowInsetsPadding(topInsets))
                                     .windowInsetsPadding(sideInsets))
                         } else {
                             val paneComposition = rememberCompositionContext()
@@ -1284,7 +1293,18 @@ class MainActivity : TerminalActivity() {
                 }
                 SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter))
             }
-            if (sessionAreaFloating) {
+            if (pinnedTerminal) {
+                // History scrolled behind the pinned controls fades out like a settings page header.
+                Spacer(
+                    Modifier.fillMaxWidth().height(sessionAreaReserved)
+                        .background(Brush.verticalGradient(
+                            0f to terminalChromeColors.background,
+                            0.2f to terminalChromeColors.background.copy(alpha = 0.9f),
+                            0.6f to terminalChromeColors.background.copy(alpha = 0.38f),
+                            1f to terminalChromeColors.background.copy(alpha = 0f),
+                        )),
+                )
+            } else if (sessionAreaFloating) {
                 Spacer(
                     Modifier.fillMaxWidth().windowInsetsTopHeight(topInsets)
                         .background(Brush.verticalGradient(listOf(
