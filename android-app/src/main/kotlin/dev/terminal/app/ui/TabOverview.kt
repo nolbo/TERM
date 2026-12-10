@@ -43,6 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.zIndex
 import dev.terminal.app.R
 import dev.terminal.runtime.session.EnvironmentId
@@ -54,8 +57,10 @@ import kotlinx.coroutines.isActive
 /** Tab bars are full-width pills; a split pair's segments meet with small inner corners. */
 private val TabBarShape = RoundedCornerShape(50)
 private val TabBarInnerCorner = 6.dp
-/** Grid space below the last card so it scrolls clear of the floating toolbar (64dp + 16dp margins). */
+/** List space below the last tab so it scrolls clear of the floating toolbar (64dp + 16dp margins). */
 private val TabOverviewToolbarSpace = 96.dp
+/** Floating top controls: a 48dp row with 8dp above and below, under the status bar. */
+private val TabOverviewHeaderHeight = 64.dp
 
 /**
  * Full-screen tab overview in the manner of a mobile browser's tab switcher: a grid of tab cards
@@ -112,18 +117,33 @@ internal fun TabOverview(
         }) { picking ->
         if (picking) NewSessionPage(active, workspaceState, profiles, profileEnvironments, profileInstallationStatuses,
             onSelectProfile, onLaunchWorkspace, onDismissProfilePicker)
-        else Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 8.dp)) {
-            Column(Modifier.fillMaxSize()) {
-                TabOverviewTopBar(sessions, active, colors, workspaceState, workspaceSessionStateKnown,
-                    onSelectWorkspace, onCreateWorkspace, onDeleteEmptyTemporaryWorkspace, onSettings, onClose)
-                if (sessions.isEmpty()) TabOverviewEmpty(colors, Modifier.weight(1f).fillMaxWidth())
-                else TabGrid(sessions, activeSessionId, active, terminatingSessionIds, colors, paneState,
-                    onSelect, onTerminate, onRename, onMove, onInfo, onReorder, canSplit, onSplit, onUnsplit,
-                    onSplitDirection, Modifier.weight(1f).fillMaxWidth())
-            }
+        else Box(Modifier.fillMaxSize()) {
+            // Edge to edge: the list runs behind the status bar and the floating controls, which
+            // fade it out at the top like a settings page; the bottom toolbar clears the navigation bar.
+            val density = LocalDensity.current
+            val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
+            val sideInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+            val header = with(density) { topInsets.getTop(this).toDp() } + TabOverviewHeaderHeight
+            val footer = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() } + TabOverviewToolbarSpace
+            if (sessions.isEmpty()) TabOverviewEmpty(colors,
+                Modifier.fillMaxSize().padding(top = header, bottom = footer))
+            else TabGrid(sessions, activeSessionId, active, terminatingSessionIds, colors, paneState,
+                onSelect, onTerminate, onRename, onMove, onInfo, onReorder, canSplit, onSplit, onUnsplit,
+                onSplitDirection, Modifier.fillMaxSize().windowInsetsPadding(sideInsets),
+                contentTop = header + 8.dp, contentBottom = footer)
+            Box(Modifier.fillMaxWidth().height(header + 8.dp).background(Brush.verticalGradient(
+                0f to colors.background,
+                0.2f to colors.background.copy(alpha = 0.9f),
+                0.6f to colors.background.copy(alpha = 0.38f),
+                1f to colors.background.copy(alpha = 0f),
+            )))
+            TabOverviewTopBar(sessions, active, colors, workspaceState, workspaceSessionStateKnown,
+                onSelectWorkspace, onCreateWorkspace, onDeleteEmptyTemporaryWorkspace, onSettings, onClose,
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(topInsets).windowInsetsPadding(sideInsets))
             TabOverviewToolbar(sessions, active, workspaceState, workspaceSessionStateKnown, terminatingSessionIds,
                 onNew, onRunWorkspaceStartups, onCloseWorkspaceSessions,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+                Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(bottom = 16.dp))
         }
     }
 }
@@ -202,38 +222,51 @@ private fun NewSessionPage(
     }
 }
 
+/**
+ * Floating controls over the edge-to-edge list, in the style of the terminal's floating session
+ * bar: Back and the Workspace selector float on their own surfaces at the start, and deleting an
+ * empty temporary Workspace with settings share one pill at the end. Gaps pass touches through.
+ */
 @Composable
 private fun TabOverviewTopBar(
     sessions: List<SessionUi>, active: Boolean, colors: TerminalChromeColors,
     workspaceState: WorkspaceRegistry.State, workspaceSessionStateKnown: Boolean,
     onSelectWorkspace: (String) -> Unit, onCreateWorkspace: (String) -> Unit,
     onDeleteEmptyTemporaryWorkspace: (String) -> Unit, onSettings: () -> Unit, onClose: () -> Unit,
+    modifier: Modifier,
 ) {
     val haptics = LocalTerminalHaptics.current
     val selected = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
     val emptyTemporary = selected?.takeIf { it.temporary && workspaceSessionStateKnown && sessions.isEmpty() &&
         it.id !in workspaceState.memberships.values }
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onClose() },
-            enabled = active, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
-                stringResource(R.string.session_tab_switcher_close), tint = colors.appBarIcon)
+    Row(modifier.fillMaxWidth().height(TabOverviewHeaderHeight).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FloatingSessionSurface(colors, CircleShape) {
+            IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onClose() },
+                enabled = active, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
+                    stringResource(R.string.session_tab_switcher_close), tint = colors.appBarIcon)
+            }
         }
         Box(Modifier.weight(1f)) {
-            Box(Modifier.width(IntrinsicSize.Max)) {
+            FloatingSessionSurface(colors, RoundedCornerShape(24.dp), Modifier.width(IntrinsicSize.Max)) {
                 WorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon,
                     showName = true)
             }
         }
-        if (emptyTemporary != null) IconButton(onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-            onDeleteEmptyTemporaryWorkspace(emptyTemporary.id)
-        }, enabled = active, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(R.drawable.ic_material_symbol_delete_24),
-                stringResource(R.string.workspace_delete_temporary_description, emptyTemporary.name), tint = colors.appBarIcon)
+        FloatingSessionSurface(colors, RoundedCornerShape(50)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (emptyTemporary != null) IconButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                    onDeleteEmptyTemporaryWorkspace(emptyTemporary.id)
+                }, enabled = active, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(R.drawable.ic_material_symbol_delete_24),
+                        stringResource(R.string.workspace_delete_temporary_description, emptyTemporary.name),
+                        tint = colors.appBarIcon)
+                }
+                TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
+            }
         }
-        TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
     }
 }
 
@@ -294,6 +327,8 @@ private fun TabGrid(
     onMove: (SessionUi) -> Unit, onInfo: (SessionUi) -> Unit, onReorder: (List<String>) -> Unit,
     canSplit: (SessionUi) -> Boolean, onSplit: (SessionUi) -> Unit, onUnsplit: () -> Unit,
     onSplitDirection: (SplitDirection) -> Unit, modifier: Modifier,
+    // Space covered by the floating controls at the top and the floating toolbar at the bottom.
+    contentTop: Dp, contentBottom: Dp,
 ) {
     val byId = sessions.associateBy { it.id }
     val units = sessionTabRows(sessions.map { it.id }, paneState.splitSessionIds)
@@ -328,6 +363,8 @@ private fun TabGrid(
         if (drag.key == null) return@LaunchedEffect
         var previous = withFrameNanos { it }
         val edge = with(density) { 72.dp.toPx() }
+        val top = with(density) { contentTop.toPx() }
+        val bottom = with(density) { contentBottom.toPx() }
         val speed = with(density) { 600.dp.toPx() }
         while (isActive) {
             val frame = withFrameNanos { it }
@@ -335,8 +372,8 @@ private fun TabGrid(
             previous = frame
             val y = drag.pointer.y
             val direction = when {
-                y < viewport.top + edge -> -1f
-                y > viewport.bottom - edge -> 1f
+                y < viewport.top + top + edge / 2 -> -1f
+                y > viewport.bottom - bottom - edge / 2 -> 1f
                 else -> 0f
             }
             if (direction != 0f) { grid.scrollBy(direction * speed * seconds); retarget() }
@@ -344,7 +381,7 @@ private fun TabGrid(
     }
     // One column of horizontal bars; the grid keeps item placement animation and full-span pairs.
     LazyVerticalGrid(GridCells.Fixed(1), modifier.onGloballyPositioned { viewport = it.boundsInRoot() },
-        state = grid, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = TabOverviewToolbarSpace),
+        state = grid, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = contentTop, bottom = contentBottom),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(shown, key = { it.first() }, span = { unit -> GridItemSpan(if (unit.size > 1) maxLineSpan else 1) }) { unit ->
             val key = unit.first()

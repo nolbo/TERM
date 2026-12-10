@@ -405,7 +405,7 @@ internal fun FloatingSessionBar(
 
 /** One floating element: its own surface and shadow over the terminal, 48dp tall at minimum. */
 @Composable
-private fun FloatingSessionSurface(colors: TerminalChromeColors, shape: androidx.compose.ui.graphics.Shape,
+internal fun FloatingSessionSurface(colors: TerminalChromeColors, shape: androidx.compose.ui.graphics.Shape,
     modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(modifier.heightIn(min = 48.dp), shape = shape, color = colors.sheetBackground,
         contentColor = colors.foreground, shadowElevation = 3.dp) {
