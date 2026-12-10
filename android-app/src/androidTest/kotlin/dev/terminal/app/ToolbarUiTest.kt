@@ -673,8 +673,10 @@ class ToolbarUiTest {
                     DroidTheme { TerminalHapticFeedbackProvider { ToolbarSettings(prefs, {}) { opened = it } } }
                 } }
                 settle()
-                click(text(label(R.string.session_area)))
-                assertEquals("toolbar-sessions", opened)
+                // Session area settings live beside Toolbar settings, not inside them.
+                text(label(R.string.toolbar_tools))
+                assertNull(find { it.text?.toString() == label(R.string.session_area) })
+                assertNull(opened)
                 click(description(label(R.string.toolbar_edit)))
                 // The session area is not a bottom tool: it can be neither moved nor removed.
                 assertNull(find { it.contentDescription?.toString() ==
@@ -1911,7 +1913,6 @@ class ToolbarUiTest {
                 } }
                 settle()
                 text(label(R.string.toolbar_history))
-                text(label(R.string.session_area))
                 text(label(R.string.settings_hotkeys_title))
                 click(description(label(R.string.toolbar_edit)))
                 description(context.getString(R.string.toolbar_remove, label(R.string.toolbar_history)))

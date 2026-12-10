@@ -91,11 +91,11 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     // 8 external devices, 9 Android permissions.
     val display = terminal + R.string.settings_section_display_toolbar
     entry("appearance", R.string.settings_appearance_title, R.string.settings_appearance_summary, display)
-    entry("toolbar-sessions", R.string.session_area, R.string.session_area_summary, display + R.string.toolbar_settings)
+    entry("toolbar-sessions", R.string.session_area, R.string.session_area_summary, display)
     entry("toolbar-sessions", R.string.session_area_pinned,
-        R.string.session_area_pinned_summary, display + R.string.toolbar_settings + R.string.session_area)
+        R.string.session_area_pinned_summary, display + R.string.session_area)
     entry("toolbar-sessions", R.string.session_skip_close_confirmation,
-        R.string.session_skip_close_confirmation_summary, display + R.string.toolbar_settings + R.string.session_area)
+        R.string.session_skip_close_confirmation_summary, display + R.string.session_area)
     // Command history has no settings screen; its description is on the toolbar settings page.
     entry("toolbar", R.string.toolbar_history, R.string.toolbar_history_description, display + R.string.toolbar_settings)
     entry("toolbar", R.string.toolbar_settings, R.string.toolbar_settings_summary, display)

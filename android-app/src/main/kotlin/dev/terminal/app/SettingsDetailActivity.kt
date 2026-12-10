@@ -482,6 +482,11 @@ class SettingsDetailActivity : TerminalActivity() {
     private fun androidx.compose.foundation.lazy.LazyListScope.terminalItems() {
         item {
             SettingsSection(R.string.settings_section_display_toolbar) {
+                // The top session area is not part of the bottom toolbar; its settings sit beside it.
+                ActionSetting(R.string.session_area, R.string.session_area_summary) {
+                    startActivity(Intent(this@SettingsDetailActivity, SettingsDetailActivity::class.java)
+                        .putExtra(EXTRA_CATEGORY, "toolbar-sessions"))
+                }
                 ActionSetting(R.string.toolbar_settings, R.string.toolbar_settings_summary) {
                     startActivity(Intent(this@SettingsDetailActivity, SettingsDetailActivity::class.java)
                         .putExtra(EXTRA_CATEGORY, TOOLBAR))
