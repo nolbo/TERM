@@ -8,8 +8,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -28,10 +26,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,16 +35,13 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.terminal.app.R
 import dev.terminal.runtime.session.EnvironmentId
@@ -57,13 +50,9 @@ import dev.terminal.runtime.workspace.WorkspaceLaunch
 import dev.terminal.runtime.workspace.WorkspaceRegistry
 import kotlinx.coroutines.isActive
 
-/** Read-only snapshot of a tab's visible terminal text for its overview card. */
-internal data class TabPreview(val text: String)
-
-/** Minimum card width; phones show two columns, wider windows more. */
-private val TabCardMinWidth = 152.dp
-private val TabCardPreviewHeight = 176.dp
-private val TabCardShape = RoundedCornerShape(20.dp)
+/** Tab bars are full-width pills; a split pair's segments meet with small inner corners. */
+private val TabBarShape = RoundedCornerShape(50)
+private val TabBarInnerCorner = 6.dp
 /** Grid space below the last card so it scrolls clear of the floating toolbar (64dp + 16dp margins). */
 private val TabOverviewToolbarSpace = 96.dp
 
@@ -81,7 +70,6 @@ internal fun TabOverview(
     activeSessionId: String?,
     active: Boolean,
     terminatingSessionIds: Set<String>,
-    preview: (String) -> TabPreview?,
     colors: TerminalChromeColors,
     paneState: TerminalPaneState,
     workspaceState: WorkspaceRegistry.State,
@@ -131,7 +119,7 @@ internal fun TabOverview(
                 TabOverviewTopBar(sessions, active, colors, workspaceState, workspaceSessionStateKnown,
                     onSelectWorkspace, onCreateWorkspace, onDeleteEmptyTemporaryWorkspace, onSettings, onClose)
                 if (sessions.isEmpty()) TabOverviewEmpty(colors, Modifier.weight(1f).fillMaxWidth())
-                else TabGrid(sessions, activeSessionId, active, terminatingSessionIds, preview, colors, paneState,
+                else TabGrid(sessions, activeSessionId, active, terminatingSessionIds, colors, paneState,
                     onSelect, onTerminate, onRename, onMove, onInfo, onReorder, canSplit, onSplit, onUnsplit,
                     onSplitDirection, Modifier.weight(1f).fillMaxWidth())
             }
@@ -229,7 +217,7 @@ private class TabGridDrag {
 @Composable
 private fun TabGrid(
     sessions: List<SessionUi>, activeSessionId: String?, active: Boolean, terminatingSessionIds: Set<String>,
-    preview: (String) -> TabPreview?, colors: TerminalChromeColors, paneState: TerminalPaneState,
+    colors: TerminalChromeColors, paneState: TerminalPaneState,
     onSelect: (String) -> Unit, onTerminate: (SessionUi) -> Unit, onRename: (SessionUi) -> Unit,
     onMove: (SessionUi) -> Unit, onInfo: (SessionUi) -> Unit, onReorder: (List<String>) -> Unit,
     canSplit: (SessionUi) -> Boolean, onSplit: (SessionUi) -> Unit, onUnsplit: () -> Unit,
@@ -282,9 +270,10 @@ private fun TabGrid(
             if (direction != 0f) { grid.scrollBy(direction * speed * seconds); retarget() }
         }
     }
-    LazyVerticalGrid(GridCells.Adaptive(TabCardMinWidth), modifier.onGloballyPositioned { viewport = it.boundsInRoot() },
+    // One column of horizontal bars; the grid keeps item placement animation and full-span pairs.
+    LazyVerticalGrid(GridCells.Fixed(1), modifier.onGloballyPositioned { viewport = it.boundsInRoot() },
         state = grid, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = TabOverviewToolbarSpace),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(shown, key = { it.first() }, span = { unit -> GridItemSpan(if (unit.size > 1) maxLineSpan else 1) }) { unit ->
             val key = unit.first()
             val dragging = drag.key == key
@@ -317,10 +306,10 @@ private fun TabGrid(
                     val scale = 1f + 0.03f * lift
                     scaleX = scale; scaleY = scale
                     shadowElevation = 12.dp.toPx() * lift
-                    shape = TabCardShape
+                    shape = TabBarShape
                     clip = false
                 }) {
-                TabCard(members, activeSessionId, selected, active && drag.key == null, terminatingSessionIds, preview,
+                TabBar(members, activeSessionId, selected, active && drag.key == null, terminatingSessionIds,
                     colors, paneState, gestures, canMoveEarlier = shown.firstOrNull()?.first() != key,
                     canMoveLater = shown.lastOrNull()?.first() != key,
                     onMoveBy = { offset ->
@@ -344,36 +333,39 @@ private class TabCardGestures(
 )
 
 @Composable
-private fun TabCard(
+private fun TabBar(
     members: List<SessionUi>, activeSessionId: String?, selected: Boolean, enabled: Boolean,
-    terminatingSessionIds: Set<String>, preview: (String) -> TabPreview?, colors: TerminalChromeColors,
+    terminatingSessionIds: Set<String>, colors: TerminalChromeColors,
     paneState: TerminalPaneState, gestures: TabCardGestures, canMoveEarlier: Boolean, canMoveLater: Boolean,
     onMoveBy: (Int) -> Unit, onTerminate: (SessionUi) -> Unit, onRename: (SessionUi) -> Unit,
     onMove: (SessionUi) -> Unit, onInfo: (SessionUi) -> Unit, canSplit: (SessionUi) -> Boolean,
     onSplit: (SessionUi) -> Unit, onUnsplit: () -> Unit, onSplitDirection: (SplitDirection) -> Unit,
 ) {
-    val frame = if (selected) colors.selectedTabContainer else colors.sheetBackground
-    Surface(Modifier.fillMaxWidth(), shape = TabCardShape, color = frame,
-        border = if (selected) BorderStroke(2.dp, colors.selectedTabContent.copy(alpha = 0.6f)) else null) {
-        Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            members.forEach { session ->
-                TabCardPane(session, focused = session.id == activeSessionId, cardSelected = selected,
-                    enabled = enabled, terminating = session.id in terminatingSessionIds, preview = preview(session.id),
-                    colors = colors, paneState = paneState, gestures = gestures,
-                    canMoveEarlier = canMoveEarlier, canMoveLater = canMoveLater, onMoveBy = onMoveBy,
-                    onTerminate = onTerminate, onRename = onRename, onMove = onMove, onInfo = onInfo,
-                    canSplit = canSplit(session), onSplit = onSplit, onUnsplit = onUnsplit,
-                    onSplitDirection = onSplitDirection, modifier = Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        members.forEachIndexed { index, session ->
+            val shape = when {
+                members.size == 1 -> TabBarShape
+                index == 0 -> RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp,
+                    topEnd = TabBarInnerCorner, bottomEnd = TabBarInnerCorner)
+                else -> RoundedCornerShape(topStart = TabBarInnerCorner, bottomStart = TabBarInnerCorner,
+                    topEnd = 32.dp, bottomEnd = 32.dp)
             }
+            TabBarSegment(session, focused = session.id == activeSessionId, barSelected = selected,
+                enabled = enabled, terminating = session.id in terminatingSessionIds, shape = shape,
+                colors = colors, paneState = paneState, gestures = gestures,
+                canMoveEarlier = canMoveEarlier, canMoveLater = canMoveLater, onMoveBy = onMoveBy,
+                onTerminate = onTerminate, onRename = onRename, onMove = onMove, onInfo = onInfo,
+                canSplit = canSplit(session), onSplit = onSplit, onUnsplit = onUnsplit,
+                onSplitDirection = onSplitDirection, modifier = Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun TabCardPane(
-    session: SessionUi, focused: Boolean, cardSelected: Boolean, enabled: Boolean, terminating: Boolean,
-    preview: TabPreview?, colors: TerminalChromeColors, paneState: TerminalPaneState, gestures: TabCardGestures,
-    canMoveEarlier: Boolean, canMoveLater: Boolean, onMoveBy: (Int) -> Unit,
+private fun TabBarSegment(
+    session: SessionUi, focused: Boolean, barSelected: Boolean, enabled: Boolean, terminating: Boolean,
+    shape: androidx.compose.ui.graphics.Shape, colors: TerminalChromeColors, paneState: TerminalPaneState,
+    gestures: TabCardGestures, canMoveEarlier: Boolean, canMoveLater: Boolean, onMoveBy: (Int) -> Unit,
     onTerminate: (SessionUi) -> Unit, onRename: (SessionUi) -> Unit, onMove: (SessionUi) -> Unit,
     onInfo: (SessionUi) -> Unit, canSplit: Boolean, onSplit: (SessionUi) -> Unit, onUnsplit: () -> Unit,
     onSplitDirection: (SplitDirection) -> Unit, modifier: Modifier,
@@ -389,17 +381,18 @@ private fun TabCardPane(
         SessionTabStatus.Terminating -> stringResource(R.string.toolbar_session_terminating)
     }
     val subtitle = statusLabel ?: session.subtitle?.ifBlank { null }?.takeIf { it != title }
+    val container = if (barSelected) colors.selectedTabContainer else colors.sheetBackground
     val foreground = when {
         focused -> colors.selectedTabContent
-        cardSelected -> colors.unfocusedSplitTabContent
+        barSelected -> colors.unfocusedSplitTabContent
         else -> colors.foreground
     }
-    val supporting = if (cardSelected) colors.selectedTabSupporting else colors.unselectedTabContent
+    val supporting = if (barSelected) colors.selectedTabSupporting else colors.unselectedTabContent
     val menuEnabled = enabled && !session.pendingLaunch && !terminating
     var menu by remember(session.id) { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
-    val press by animateFloatAsState(if (pressed) 0.97f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "tabCardPress")
+    val press by animateFloatAsState(if (pressed) 0.98f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "tabBarPress")
     val menuLabel = stringResource(R.string.workspace_session_menu, title)
     val openLabel = stringResource(R.string.tab_overview_open)
     val closeLabel = stringResource(R.string.terminate_session_description, title)
@@ -408,7 +401,7 @@ private fun TabCardPane(
     val stateLabel = statusLabel ?: sessionStateLabel(session.state)
     val currentGestures by rememberUpdatedState(gestures)
     val currentMenuEnabled by rememberUpdatedState(menuEnabled)
-    Column(modifier
+    Surface(modifier
         .graphicsLayer { scaleX = press; scaleY = press }
         .pointerInput(session.id) {
             awaitEachGesture {
@@ -427,7 +420,7 @@ private fun TabCardPane(
                     return@awaitEachGesture
                 }
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                // Decide before lifting: the lifted card disables its own actions until the drag ends.
+                // Decide before lifting: the lifted bar disables its own actions until the drag ends.
                 val menuAvailable = currentMenuEnabled
                 currentGestures.onDragStart()
                 var moved = Offset.Zero
@@ -455,26 +448,25 @@ private fun TabCardPane(
                 if (enabled && canMoveEarlier) add(CustomAccessibilityAction(earlierLabel) { onMoveBy(-1); true })
                 if (enabled && canMoveLater) add(CustomAccessibilityAction(laterLabel) { onMoveBy(1); true })
             }
-        }) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 10.dp),
+        }, shape = shape, color = container, contentColor = foreground) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 20.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             ProfileIcon(session.launchSpec?.icon ?: "auto", session.runtime, contentDescription = null,
-                size = 18.dp, tint = foreground)
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f).clearAndSetSemantics { }) {
-                Text(title, color = foreground, style = MaterialTheme.typography.labelLarge,
+                size = 24.dp, tint = foreground)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f).padding(vertical = 10.dp).clearAndSetSemantics { }) {
+                Text(title, color = foreground, style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (focused) FontWeight.SemiBold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = if (status == SessionTabStatus.Failed)
-                        toolbarErrorColor(colors.sheetBackground, supporting) else supporting)
+                        toolbarErrorColor(container, supporting) else supporting)
             }
             Box(Modifier.clearAndSetSemantics { }) {
                 IconButton(onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                     onTerminate(session)
-                }, enabled = enabled && !terminating, shape = CircleShape, modifier = Modifier.size(40.dp)) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_close_24), closeLabel,
-                        Modifier.size(18.dp), tint = foreground)
+                }, enabled = enabled && !terminating, shape = CircleShape) {
+                    Icon(painterResource(R.drawable.ic_material_symbol_close_24), closeLabel, tint = foreground)
                 }
             }
             SessionWorkspaceMenu(expanded = menu && menuEnabled,
@@ -483,29 +475,6 @@ private fun TabCardPane(
                 splitContent = { SplitSessionMenu(session, paneState, canSplit,
                     onSplit = { menu = false; onSplit(session) }, onUnsplit = { menu = false; onUnsplit() },
                     onDirection = { menu = false; onSplitDirection(it) }) })
-        }
-        TabCardSnapshot(session, preview, colors, Modifier.fillMaxWidth().height(TabCardPreviewHeight))
-    }
-}
-
-/** The latest lines of the terminal on its canvas color; tabs without text show their icon. */
-@Composable
-private fun TabCardSnapshot(session: SessionUi, preview: TabPreview?, colors: TerminalChromeColors, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(16.dp)).background(colors.background).clearAndSetSemantics { },
-        contentAlignment = Alignment.Center) {
-        val text = preview?.text?.takeIf { it.isNotBlank() }
-        if (text == null) {
-            ProfileIcon(session.launchSpec?.icon ?: "auto", session.runtime, contentDescription = null, size = 32.dp,
-                tint = colors.unselectedTabContent.copy(alpha = 0.6f))
-        } else {
-            // Terminal text is laid out left to right; show the newest lines at the bottom.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Text(text, color = colors.foreground.copy(alpha = 0.85f), fontFamily = GoogleSansCodeFontFamily,
-                    fontSize = 7.sp, lineHeight = 9.sp, softWrap = false, overflow = TextOverflow.Clip,
-                    modifier = Modifier.fillMaxSize().padding(8.dp)
-                        .wrapContentHeight(Alignment.Bottom, unbounded = true)
-                        .wrapContentWidth(Alignment.Start, unbounded = true))
-            }
         }
     }
 }

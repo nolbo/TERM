@@ -77,7 +77,6 @@ import dev.terminal.app.ui.TerminalToolbar
 import dev.terminal.app.ui.TerminalSessionBar
 import dev.terminal.app.ui.TabSwitcherScreen
 import dev.terminal.app.ui.TabOverview
-import dev.terminal.app.ui.TabPreview
 import dev.terminal.app.ui.FloatingSessionBar
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
@@ -1345,7 +1344,6 @@ class MainActivity : TerminalActivity() {
                     sessions = visibleSessions, activeSessionId = activeSessionId,
                     active = toolbarInputActive && tabSwitcherVisible,
                     terminatingSessionIds = terminatingSessionIds,
-                    preview = ::tabPreview,
                     colors = chromeColors,
                     paneState = paneState,
                     workspaceState = workspaceState,
@@ -2045,12 +2043,6 @@ class MainActivity : TerminalActivity() {
         sessionProfilePickerVisible = true
         showTabSwitcher()
     }
-
-    /** The visible screen text of a mirrored session, read when the tab overview composes. */
-    private fun tabPreview(id: String): TabPreview? = runCatching {
-        val emulator = terminalSessions[id]?.emulator ?: return null
-        TabPreview(emulator.screen.getSelectedText(0, 0, emulator.mColumns, emulator.mRows - 1).trimEnd())
-    }.getOrNull()
 
     /** Opens the full-screen tab overview over the terminal and closes the keyboard. */
     private fun showTabSwitcher() {
