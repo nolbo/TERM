@@ -338,10 +338,6 @@ class MainActivity : TerminalActivity() {
     private var profileInstallToConfirm by mutableStateOf<SessionLaunchSpec?>(null)
     private var profileInstallationToLaunch by mutableStateOf<SessionLaunchSpec?>(null)
     private var rootlessLaunchSpec: SessionLaunchSpec? = null
-    private fun addProfile() {
-        sessionProfilePickerVisible = false
-        startActivity(Intent(this, ProfileEditActivity::class.java))
-    }
     private fun selectProfile(profile: SessionProfile) {
         selectLaunchSpec(sessionProfiles.resolve(profile))
     }
@@ -1380,7 +1376,6 @@ class MainActivity : TerminalActivity() {
                         tabSwitcherVisible = false
                         selectProfile(profile)
                     },
-                    onAddProfile = ::addProfile,
                     onLaunchWorkspace = { tabSwitcherVisible = false; selectWorkspaceLaunch(it) },
                     onDismissProfilePicker = { sessionProfilePickerVisible = false },
                 )

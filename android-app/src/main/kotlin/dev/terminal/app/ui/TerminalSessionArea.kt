@@ -163,7 +163,8 @@ internal fun TabSwitcherScreen(
         MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
             // The terminal canvas color, so cards on the lighter sheet surface stand out as in a browser.
             Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.foreground) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 8.dp)) {
+                // Each page applies the insets itself, so the new-session page can run edge to edge.
+                Box(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(
                         LocalToolbarColors provides colors,
                         LocalToolbarExpansionProgress provides remember { mutableFloatStateOf(1f) },

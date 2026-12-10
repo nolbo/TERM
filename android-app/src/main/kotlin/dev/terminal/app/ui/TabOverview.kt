@@ -19,7 +19,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -97,13 +98,11 @@ internal fun TabOverview(
     onSettings: () -> Unit,
     onClose: () -> Unit,
     onSelectProfile: (SessionProfile) -> Unit,
-    onAddProfile: () -> Unit,
     onLaunchWorkspace: (WorkspaceLaunch) -> Unit,
     onDismissProfilePicker: () -> Unit,
 ) {
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val profileScroll = rememberLazyListState()
     AnimatedContent(profilePickerVisible, Modifier.fillMaxSize(), label = "tabOverviewPage",
         transitionSpec = {
             val direction = if (targetState) AnimatedContentTransitionScope.SlideDirection.Start
@@ -111,10 +110,9 @@ internal fun TabOverview(
             ((slideIntoContainer(direction, spatial) + fadeIn(effects)) togetherWith
                 (slideOutOfContainer(direction, spatial) + fadeOut(effects))).using(null)
         }) { picking ->
-        if (picking) SessionProfilePicker(Modifier.fillMaxSize(), active, colors, profileScroll, workspaceState,
-            profiles, profileEnvironments, profileInstallationStatuses, onSelectProfile, onAddProfile,
-            onLaunchWorkspace, onDismissProfilePicker)
-        else Box(Modifier.fillMaxSize()) {
+        if (picking) NewSessionPage(active, workspaceState, profiles, profileEnvironments, profileInstallationStatuses,
+            onSelectProfile, onLaunchWorkspace, onDismissProfilePicker)
+        else Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 8.dp)) {
             Column(Modifier.fillMaxSize()) {
                 TabOverviewTopBar(sessions, active, colors, workspaceState, workspaceSessionStateKnown,
                     onSelectWorkspace, onCreateWorkspace, onDeleteEmptyTemporaryWorkspace, onSettings, onClose)
@@ -126,6 +124,80 @@ internal fun TabOverview(
             TabOverviewToolbar(sessions, active, workspaceState, workspaceSessionStateKnown, terminatingSessionIds,
                 onNew, onRunWorkspaceStartups, onCloseWorkspaceSessions,
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+        }
+    }
+}
+
+/**
+ * New session, laid out like a settings page: the shared [SettingsPageScaffold] gives the floating
+ * back button, the large collapsing title and edge-to-edge scrolling under the status bar. The
+ * current Workspace's launch configurations and then the profiles are grouped settings rows.
+ */
+@Composable
+private fun NewSessionPage(
+    active: Boolean,
+    workspaceState: WorkspaceRegistry.State,
+    profiles: List<SessionProfile>,
+    profileEnvironments: Map<EnvironmentId, dev.terminal.runtime.session.Environment>,
+    profileInstallationStatuses: Map<EnvironmentId, ProfileInstallationStatus>,
+    onSelectProfile: (SessionProfile) -> Unit,
+    onLaunchWorkspace: (WorkspaceLaunch) -> Unit,
+    onBack: () -> Unit,
+) {
+    val haptics = LocalTerminalHaptics.current
+    val workspace = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
+    val launches = workspace?.launches.orEmpty()
+    SettingsPageScaffold(stringResource(R.string.new_session), onBack = {
+        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+        onBack()
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            if (workspace != null && launches.isNotEmpty()) Column {
+                SettingsSectionTitle(stringResource(R.string.workspace_new_session_group, workspace.name))
+                SettingsGroup {
+                    launches.forEach { launch ->
+                        val profile = profiles.firstOrNull { it.id == launch.profileId }
+                        ListItem(onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onLaunchWorkspace(launch)
+                        }, enabled = active && profile != null,
+                            leadingContent = {
+                                if (profile != null) ProfilePickerIcon(profile, profileInstallationStatuses,
+                                    tint = MaterialTheme.colorScheme.primary)
+                                else Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                                    WorkspaceIcon(workspace.icon, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }, supportingContent = when {
+                                profile == null -> { { Text(stringResource(R.string.workspace_profile_missing)) } }
+                                launch.name.isNotBlank() -> { { Text(profile.name) } }
+                                else -> null
+                            }, verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+                            colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
+                            Text(workspaceLaunchName(launch, profile))
+                        }
+                    }
+                }
+            }
+            Column {
+                SettingsSectionTitle(if (launches.isNotEmpty()) R.string.profiles else R.string.select_profile)
+                SettingsGroup {
+                    profiles.forEach { profile -> key(profile.id) {
+                        ListItem(onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onSelectProfile(profile)
+                        }, enabled = active,
+                            leadingContent = {
+                                ProfilePickerIcon(profile, profileInstallationStatuses, tint = MaterialTheme.colorScheme.primary)
+                            }, supportingContent = { ProfileSupportingContent(profile, profileEnvironments) },
+                            verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+                            colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
+                            Text(profile.name)
+                        }
+                    } }
+                }
+            }
         }
     }
 }
