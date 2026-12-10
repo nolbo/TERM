@@ -11,6 +11,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateIntOffset
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -332,9 +335,11 @@ internal fun FloatingSessionBar(
     val runStartups = selectedWorkspace != null && !selectedWorkspace.temporary && sessions.isEmpty() &&
         workspaceState.startupLaunches().isNotEmpty()
     CompositionLocalProvider(LocalToolbarColors provides colors, LocalToolbarSurface provides colors.sheetBackground) {
-        key(workspaceState.selected) { Row(modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (displayed.isEmpty()) {
+            // Only the Workspace-specific tabs restart per Workspace; the trailing pill persists so
+            // its actions can animate as the Workspace changes.
+            key(workspaceState.selected) { if (displayed.isEmpty()) {
                 // Without tabs the Workspace name has room, as in the former empty header.
                 Box(Modifier.weight(1f)) {
                     FloatingSessionSurface(colors, RoundedCornerShape(24.dp), Modifier.width(IntrinsicSize.Max)) {
@@ -381,16 +386,23 @@ internal fun FloatingSessionBar(
                             floating = true)
                     }
                 }
-            }
-            // The trailing actions share one pill.
+            } }
+            // The trailing actions share one pill. Running the Workspace's startup launches grows in
+            // from the pill's start (and shrinks away) as Workspaces change; the pill follows its width.
             FloatingSessionSurface(colors, RoundedCornerShape(50)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (runStartups) IconButton(onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                        onRunWorkspaceStartups()
-                    }, enabled = active && workspaceSessionStateKnown, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
-                            stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
+                    AnimatedVisibility(runStartups,
+                        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                            expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec(), expandFrom = Alignment.Start),
+                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                            shrinkHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec(), shrinkTowards = Alignment.Start)) {
+                        IconButton(onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onRunWorkspaceStartups()
+                        }, enabled = active && workspaceSessionStateKnown && runStartups, shapes = IconButtonDefaults.shapes()) {
+                            Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
+                                stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
+                        }
                     }
                     TabSwitcherButton(sessions.size, active, colors.appBarIcon) {
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
@@ -399,7 +411,7 @@ internal fun FloatingSessionBar(
                     TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
                 }
             }
-        } }
+        }
     }
 }
 
