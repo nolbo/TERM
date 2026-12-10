@@ -64,13 +64,16 @@ internal data class TabPreview(val text: String)
 private val TabCardMinWidth = 152.dp
 private val TabCardPreviewHeight = 176.dp
 private val TabCardShape = RoundedCornerShape(20.dp)
+/** Grid space below the last card so it scrolls clear of the floating toolbar (64dp + 16dp margins). */
+private val TabOverviewToolbarSpace = 96.dp
 
 /**
  * Full-screen tab overview in the manner of a mobile browser's tab switcher: a grid of tab cards
  * with a snapshot of each terminal, opened from the floating tab switcher button. Tapping a card
  * opens it; long-press then drag reorders (a split pair moves as one full-width card), long-press
- * without moving opens the tab menu. The top bar holds Back, the Workspace selector, new session
- * and an overflow menu. New session switches to the profile picker page in place.
+ * without moving opens the tab menu. The top bar holds Back, the Workspace selector, deleting an
+ * empty temporary Workspace and settings; new tab, the Workspace's launch configurations and close
+ * all float in a bottom toolbar. New session switches to the profile picker page in place.
  */
 @Composable
 internal fun TabOverview(
@@ -123,14 +126,18 @@ internal fun TabOverview(
         if (picking) SessionProfilePicker(Modifier.fillMaxSize(), active, colors, profileScroll, workspaceState,
             profiles, profileEnvironments, profileInstallationStatuses, onSelectProfile, onAddProfile,
             onLaunchWorkspace, onDismissProfilePicker)
-        else Column(Modifier.fillMaxSize()) {
-            TabOverviewTopBar(sessions, active, colors, workspaceState, workspaceSessionStateKnown,
-                terminatingSessionIds, onSelectWorkspace, onCreateWorkspace, onCloseWorkspaceSessions,
-                onDeleteEmptyTemporaryWorkspace, onRunWorkspaceStartups, onNew, onSettings, onClose)
-            if (sessions.isEmpty()) TabOverviewEmpty(colors, active, onNew, Modifier.weight(1f).fillMaxWidth())
-            else TabGrid(sessions, activeSessionId, active, terminatingSessionIds, preview, colors, paneState,
-                onSelect, onTerminate, onRename, onMove, onInfo, onReorder, canSplit, onSplit, onUnsplit,
-                onSplitDirection, Modifier.weight(1f).fillMaxWidth())
+        else Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                TabOverviewTopBar(sessions, active, colors, workspaceState, workspaceSessionStateKnown,
+                    onSelectWorkspace, onCreateWorkspace, onDeleteEmptyTemporaryWorkspace, onSettings, onClose)
+                if (sessions.isEmpty()) TabOverviewEmpty(colors, Modifier.weight(1f).fillMaxWidth())
+                else TabGrid(sessions, activeSessionId, active, terminatingSessionIds, preview, colors, paneState,
+                    onSelect, onTerminate, onRename, onMove, onInfo, onReorder, canSplit, onSplit, onUnsplit,
+                    onSplitDirection, Modifier.weight(1f).fillMaxWidth())
+            }
+            TabOverviewToolbar(sessions, active, workspaceState, workspaceSessionStateKnown, terminatingSessionIds,
+                onNew, onRunWorkspaceStartups, onCloseWorkspaceSessions,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
         }
     }
 }
@@ -138,19 +145,14 @@ internal fun TabOverview(
 @Composable
 private fun TabOverviewTopBar(
     sessions: List<SessionUi>, active: Boolean, colors: TerminalChromeColors,
-    workspaceState: WorkspaceRegistry.State, workspaceSessionStateKnown: Boolean, terminatingSessionIds: Set<String>,
-    onSelectWorkspace: (String) -> Unit, onCreateWorkspace: (String) -> Unit, onCloseWorkspaceSessions: () -> Unit,
-    onDeleteEmptyTemporaryWorkspace: (String) -> Unit, onRunWorkspaceStartups: () -> Unit,
-    onNew: () -> Unit, onSettings: () -> Unit, onClose: () -> Unit,
+    workspaceState: WorkspaceRegistry.State, workspaceSessionStateKnown: Boolean,
+    onSelectWorkspace: (String) -> Unit, onCreateWorkspace: (String) -> Unit,
+    onDeleteEmptyTemporaryWorkspace: (String) -> Unit, onSettings: () -> Unit, onClose: () -> Unit,
 ) {
     val haptics = LocalTerminalHaptics.current
     val selected = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
     val emptyTemporary = selected?.takeIf { it.temporary && workspaceSessionStateKnown && sessions.isEmpty() &&
         it.id !in workspaceState.memberships.values }
-    val runStartups = selected != null && !selected.temporary && sessions.isEmpty() &&
-        workspaceState.startupLaunches().isNotEmpty()
-    val closable = sessions.any { it.id !in terminatingSessionIds && (!it.pendingLaunch || it.launchError != null) }
-    var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onClose() },
@@ -164,58 +166,53 @@ private fun TabOverviewTopBar(
                     showName = true)
             }
         }
-        IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onNew() },
-            enabled = active, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(R.drawable.ic_material_symbol_add_24), stringResource(R.string.new_session),
-                tint = colors.appBarIcon)
+        if (emptyTemporary != null) IconButton(onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+            onDeleteEmptyTemporaryWorkspace(emptyTemporary.id)
+        }, enabled = active, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(R.drawable.ic_material_symbol_delete_24),
+                stringResource(R.string.workspace_delete_temporary_description, emptyTemporary.name), tint = colors.appBarIcon)
         }
-        Box {
-            IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); menu = true },
-                enabled = active, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(R.drawable.ic_material_symbol_more_vert_24),
-                    stringResource(R.string.tab_overview_more), tint = colors.appBarIcon)
-            }
-            val items = buildList<Triple<Int, String, () -> Unit>> {
-                if (runStartups) add(Triple(R.drawable.ic_material_symbol_play_arrow_24,
-                    stringResource(R.string.workspace_run_default_sessions), onRunWorkspaceStartups))
-                if (emptyTemporary != null) add(Triple(R.drawable.ic_material_symbol_delete_24,
-                    stringResource(R.string.workspace_delete_temporary_description, emptyTemporary.name)) {
-                    onDeleteEmptyTemporaryWorkspace(emptyTemporary.id) })
-                if (sessions.isNotEmpty() && closable) add(Triple(R.drawable.ic_material_symbol_close_24,
-                    stringResource(R.string.workspace_close_sessions_description, workspaceFilterName(workspaceState)),
-                    onCloseWorkspaceSessions))
-                add(Triple(R.drawable.ic_material_symbol_settings_24, stringResource(R.string.settings), onSettings))
-            }
-            DropdownMenuPopup(menu && active, { menu = false }) {
-                DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1), modifier = Modifier.width(IntrinsicSize.Max)) {
-                    items.forEachIndexed { index, (icon, label, action) ->
-                        DropdownMenuItem(shape = when {
-                            items.size == 1 -> MenuDefaults.standaloneItemShape
-                            index == 0 -> MenuDefaults.leadingItemShape
-                            index == items.lastIndex -> MenuDefaults.trailingItemShape
-                            else -> MenuDefaults.middleItemShape
-                        }, text = { Text(label) },
-                            leadingIcon = { Icon(painterResource(icon), null, Modifier.size(MenuDefaults.LeadingIconSize)) },
-                            onClick = { menu = false; action() })
-                    }
-                }
-            }
-        }
+        TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
+    }
+}
+
+/**
+ * Tab actions float at the bottom center: new tab, the Workspace's launch configurations (shown for
+ * a permanent Workspace that has startup launches, usable while it has no sessions) and, after a
+ * separator, closing every session of the current filter.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TabOverviewToolbar(
+    sessions: List<SessionUi>, active: Boolean, workspaceState: WorkspaceRegistry.State,
+    workspaceSessionStateKnown: Boolean, terminatingSessionIds: Set<String>,
+    onNew: () -> Unit, onRunWorkspaceStartups: () -> Unit, onCloseWorkspaceSessions: () -> Unit,
+    modifier: Modifier,
+) {
+    val haptics = LocalTerminalHaptics.current
+    val selected = workspaceState.workspaces.firstOrNull { it.id == workspaceState.selected }
+    val hasStartups = selected != null && !selected.temporary && workspaceState.startupLaunches().isNotEmpty()
+    val closable = sessions.any { it.id !in terminatingSessionIds && (!it.pendingLaunch || it.launchError != null) }
+    HorizontalFloatingToolbar(expanded = true, modifier = modifier) {
+        FloatingToolbarAction(stringResource(R.string.new_session), R.drawable.ic_material_symbol_add_24,
+            enabled = active, onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onNew() })
+        if (hasStartups) FloatingToolbarAction(stringResource(R.string.workspace_run_default_sessions),
+            R.drawable.ic_material_symbol_play_arrow_24,
+            enabled = active && workspaceSessionStateKnown && sessions.isEmpty(),
+            onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onRunWorkspaceStartups() })
+        FloatingToolbarSeparator()
+        FloatingToolbarAction(stringResource(R.string.workspace_close_sessions_description, workspaceFilterName(workspaceState)),
+            R.drawable.ic_material_symbol_close_24, enabled = active && closable, destructive = true,
+            onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onCloseWorkspaceSessions() })
     }
 }
 
 @Composable
-private fun TabOverviewEmpty(colors: TerminalChromeColors, active: Boolean, onNew: () -> Unit, modifier: Modifier) {
-    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
+private fun TabOverviewEmpty(colors: TerminalChromeColors, modifier: Modifier) {
+    Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
         Text(stringResource(R.string.tab_overview_empty), style = MaterialTheme.typography.titleMedium,
-            color = colors.foreground)
-        Spacer(Modifier.height(16.dp))
-        FilledTonalButton(onClick = onNew, enabled = active, shapes = ButtonDefaults.shapes()) {
-            Icon(painterResource(R.drawable.ic_material_symbol_add_24), null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.new_session))
-        }
+            color = colors.unselectedTabContent)
     }
 }
 
@@ -286,7 +283,7 @@ private fun TabGrid(
         }
     }
     LazyVerticalGrid(GridCells.Adaptive(TabCardMinWidth), modifier.onGloballyPositioned { viewport = it.boundsInRoot() },
-        state = grid, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        state = grid, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = TabOverviewToolbarSpace),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(shown, key = { it.first() }, span = { unit -> GridItemSpan(if (unit.size > 1) maxLineSpan else 1) }) { unit ->
             val key = unit.first()
