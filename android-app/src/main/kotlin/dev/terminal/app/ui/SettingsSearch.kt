@@ -36,6 +36,9 @@ internal val debugSettingsSearchEntries: List<SettingsSearchEntry> = buildList {
     entry(R.string.memory_diagnostics_title, R.string.memory_diagnostics_description, 2)
     entry(R.string.crash_reports_title, R.string.crash_reports_summary, 2)
     entry(R.string.debug_build_device, null, 3)
+    entry(R.string.debug_avf_debug_full, R.string.debug_avf_debug_full_summary, 4)
+    entry(R.string.debug_avf_balloon, R.string.debug_avf_balloon_summary, 4)
+    entry(R.string.debug_bugreport_extract, R.string.debug_bugreport_extract_summary, 4)
 }
 
 internal data class LocalizedSettingsEntry(

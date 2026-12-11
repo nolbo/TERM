@@ -297,6 +297,10 @@ The non-exported log Activity only reads fixed app-private files; no intent-supp
 
 A failed AVF image installation or Userspace Linux preparation stores one report in the app-private report history shared with crash reports (`files/crash-reports`, newest 20 kept across both kinds). Unlike the AVF diagnostic log it deliberately keeps what identifies a cause: the untranslated failure detail, the full exception chain with messages and stack frames (including the runtime service's stack trace for AVF initialization, and the command output tail a failed Userspace Linux package step already puts in its exception), the phase/artifact/bytes reached, the app version, device model/Android/build, free app storage, network transport/validation/metering, data saver, power and standby state, and up to 40 recent AVF diagnostic metadata lines for that environment. It can therefore contain app-private paths and public image URLs; URL query strings are replaced with `[redacted]` because signed CDN redirects carry credentials there. It never contains terminal input/output, environment values, credentials or guest journals. Reports are written only by app processes through the Application, are read only by the non-exported report Activities, leave the device only when the user copies one, and are removed by the existing per-report deletion. A report failure never replaces or hides the installation failure.
 
+## Bug report extraction (debug APKs)
+
+The debug-only bug report extraction reads one user-chosen document through the system picker (no storage permission), streams the zip in memory and never writes it or any extracted file. It keeps only lines containing fixed virtualization keywords; other report content, including account, notification and app data, is discarded. The result leaves the device only when the user copies it.
+
 ## Profile SSH keys
 
 A profile's SSH key picked from device storage is read once through the Android document

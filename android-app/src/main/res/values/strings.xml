@@ -256,6 +256,17 @@
     <string name="debug_avf_debug_full_summary">Boot with the debug level the platform Linux Terminal uses. Applies only to a newly created AVF environment; an existing VM keeps its debug level.</string>
     <string name="debug_avf_balloon">Automatic memory balloon</string>
     <string name="debug_avf_balloon_summary">Turn off to boot without the automatic memory balloon. Applies from the next VM start.</string>
+    <string name="debug_bugreport_extract">Extract AVF lines from a bug report</string>
+    <string name="debug_bugreport_extract_summary">Choose a bug report zip from Developer options. Only crosvm, virtualization service and TAP lines are kept, on this device, for copying.</string>
+    <string name="debug_bugreport_extracting">Reading the bug report…</string>
+    <string name="debug_bugreport_copy">Copy</string>
+    <string name="debug_bugreport_not_found">No bugreport-*.txt was found in this zip. Choose the zip created by Developer options → Bug report.</string>
+    <!-- %1$d is the number of scanned lines. -->
+    <string name="debug_bugreport_no_matches">No virtualization lines were found in %1$d lines. Take the bug report right after the failure.</string>
+    <!-- %1$s is the report file name, %2$d scanned lines, %3$d matched lines. -->
+    <string name="debug_bugreport_header">%1$s · %2$d lines scanned · %3$d matched (newest shown)</string>
+    <!-- %1$s is the error. -->
+    <string name="debug_bugreport_failed">Couldn\'t read the bug report: %1$s</string>
     <string name="debug_ui_section">Screen tests</string>
     <string name="debug_recreate_activity">Recreate debug screen</string>
     <string name="debug_recreate_activity_summary">Recreate this screen to check scroll position restoration.</string>

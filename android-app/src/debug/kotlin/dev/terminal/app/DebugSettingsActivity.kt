@@ -15,7 +15,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +41,32 @@ import dev.terminal.app.ui.terminalSettingsListItemColors
 
 /** Compiled and registered only in debug APKs. Opening this screen starts no runtime. */
 class DebugSettingsActivity : TerminalActivity() {
+    private var bugreportExtracting by mutableStateOf(false)
+    private var bugreportResult by mutableStateOf<String?>(null)
+    private val pickBugreport = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) extractBugreport(uri)
+    }
+
+    /** Streams the chosen bug report here; only the matched virtualization lines are shown. */
+    private fun extractBugreport(uri: Uri) {
+        bugreportExtracting = true
+        lifecycleScope.launch {
+            bugreportResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val result = checkNotNull(contentResolver.openInputStream(uri)) { "Cannot open file" }
+                        .use { BugreportAvfExtractor.extract(it) }
+                    when {
+                        result.entry == null -> getString(R.string.debug_bugreport_not_found)
+                        result.text.isEmpty() -> getString(R.string.debug_bugreport_no_matches, result.scannedLines)
+                        else -> getString(R.string.debug_bugreport_header, result.entry, result.scannedLines, result.matchedLines) +
+                            "\n\n" + result.text
+                    }
+                }.getOrElse { getString(R.string.debug_bugreport_failed, it.message ?: it.javaClass.simpleName) }
+            }
+            bugreportExtracting = false
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val metrics = resources.displayMetrics
@@ -51,8 +84,25 @@ class DebugSettingsActivity : TerminalActivity() {
             R.string.debug_font_scale to resources.configuration.fontScale.toString(),
         )
         compose {
+            if (bugreportExtracting) AlertDialog(onDismissRequest = {}, confirmButton = {},
+                title = { Text(stringResource(R.string.debug_bugreport_extract)) },
+                text = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    CircularProgressIndicator(Modifier.size(24.dp)); Text(stringResource(R.string.debug_bugreport_extracting))
+                } })
+            bugreportResult?.let { text ->
+                AlertDialog(onDismissRequest = { bugreportResult = null },
+                    title = { Text(stringResource(R.string.debug_bugreport_extract)) },
+                    text = { SelectionContainer { Text(text, Modifier.verticalScroll(rememberScrollState()),
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } },
+                    confirmButton = { TextButton(onClick = {
+                        getSystemService(ClipboardManager::class.java).setPrimaryClip(
+                            ClipData.newPlainText(getString(R.string.debug_bugreport_extract), text))
+                        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.debug_info_copied, Toast.LENGTH_SHORT).show()
+                    }) { Text(stringResource(R.string.debug_bugreport_copy)) } },
+                    dismissButton = { TextButton(onClick = { bugreportResult = null }) { Text(stringResource(R.string.close)) } })
+            }
             val listState = rememberLazyListState(
-                initialFirstVisibleItemIndex = intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0).coerceIn(0, 3))
+                initialFirstVisibleItemIndex = intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0).coerceIn(0, 4))
             SettingsPageScaffold(stringResource(R.string.settings_debug_title), { finish() }) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -97,6 +147,15 @@ class DebugSettingsActivity : TerminalActivity() {
                         }
                     }
                     item {
+                        Section(R.string.debug_build_device) {
+                            info.forEach { (label, value) ->
+                                ListItem(supportingContent = { SelectionContainer { Text(value) } },
+                                    shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
+                                    modifier = Modifier.fillMaxWidth()) { Text(stringResource(label)) }
+                            }
+                        }
+                    }
+                    item {
                         Section(R.string.debug_avf_experiments) {
                             var experiments by remember { mutableStateOf(AvfBootExperiments.read(filesDir)) }
                             fun save(next: AvfBootExperiments.Settings) {
@@ -110,14 +169,10 @@ class DebugSettingsActivity : TerminalActivity() {
                             SwitchRow(R.string.debug_avf_balloon, R.string.debug_avf_balloon_summary, experiments.autoMemoryBalloon) {
                                 save(experiments.copy(autoMemoryBalloon = it))
                             }
-                        }
-                    }
-                    item {
-                        Section(R.string.debug_build_device) {
-                            info.forEach { (label, value) ->
-                                ListItem(supportingContent = { SelectionContainer { Text(value) } },
-                                    shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
-                                    modifier = Modifier.fillMaxWidth()) { Text(stringResource(label)) }
+                            ActionRow(R.string.debug_bugreport_extract, R.string.debug_bugreport_extract_summary,
+                                R.drawable.ic_material_symbol_chevron_right_24) {
+                                if (!bugreportExtracting) pickBugreport.launch(arrayOf("application/zip",
+                                    "application/x-zip-compressed", "application/octet-stream"))
                             }
                         }
                     }
