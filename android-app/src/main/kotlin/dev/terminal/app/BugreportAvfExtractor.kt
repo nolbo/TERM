@@ -27,12 +27,13 @@ internal object BugreportAvfExtractor {
 
     private val KEYWORDS = listOf("crosvm", "virtmgr", "virtualizationservice", "virtualizationmanager",
         "virtualmachine", "vmnic", "avf_tap", "tunsetiff", "termavfdriver")
-    private const val MAX_LINE_CHARS = 1_000
+    /** Long enough for virtmgr's full "Running crosvm with args" line (several KB). */
+    private const val MAX_LINE_CHARS = 8_000
     private const val MAX_LISTED_ENTRIES = 60
 
     /** [open] is called again to read a plain text report when the first stream is not a zip. */
     fun extract(open: () -> InputStream, name: String = "report", maxLines: Int = 1_500,
-        maxChars: Int = 120_000): Result {
+        maxChars: Int = 200_000): Result {
         val scan = Scan(maxLines)
         val isZip = open().use { scanZip(it, "", 0, scan) }
         if (!isZip) open().use { scan.text(name, it) }

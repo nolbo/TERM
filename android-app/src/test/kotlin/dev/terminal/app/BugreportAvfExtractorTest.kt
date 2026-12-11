@@ -55,6 +55,13 @@ class BugreportAvfExtractorTest {
         assertEquals(listOf("FS/a.pb", "proto/b.bin"), result.archiveEntries)
     }
 
+    @Test fun keepsAFullCrosvmCommandLine() {
+        val args = "I virtmgr : Running crosvm with args: [" + (1..120).joinToString(", ") { "\"--arg$it\"" } + ", \"--net\", \"tap-fd=31\"]"
+        assertTrue(args.length > 1_000)
+        val result = extract(zipBytes("dumpstate.txt" to args.toByteArray()))
+        assertTrue(result.text.endsWith("\"tap-fd=31\"]"))
+    }
+
     @Test fun boundsOutputToTheNewestLines() {
         val text = (1..50).joinToString("\n") { "line $it crosvm ${"x".repeat(20)}" }
         val result = extract(zipBytes("bugreport-a.txt" to text.toByteArray()), maxLines = 10, maxChars = 200)
