@@ -26,6 +26,7 @@ internal suspend fun initializeAvfImage(context: Context, storageId: String,
     val requestId = updateId ?: UUID.randomUUID().toString()
     val connected = CompletableDeferred<IRuntimeService>()
     val finished = CompletableDeferred<String>()
+    val remoteDetail = java.util.concurrent.atomic.AtomicReference<String?>()
     var remote: IRuntimeService? = null
     val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -51,15 +52,26 @@ internal suspend fun initializeAvfImage(context: Context, storageId: String,
                     if (parsed != null)
                         runCatching { onProgress(parsed) }.onFailure { finished.completeExceptionally(it) }
                 }
+                override fun onFailureDetail(detail: String) { remoteDetail.set(detail) }
                 override fun onComplete(error: String) { finished.complete(error) }
             }
             if (updateId == null) remote!!.initializeAvfImage(storageId, requestId, callback)
             else remote!!.updateAvfImage(storageId, requestId, generation, operation, callback)
             val error = finished.await()
-            if (error.isNotEmpty()) throw RuntimeLocalizedTextException(error)
+            if (error.isNotEmpty()) throw RuntimeLocalizedTextException(error).apply {
+                remoteDetail.get()?.let { addSuppressed(RemoteRuntimeFailure(it)) }
+            }
         }
+    } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+        // A timeout is a failure of this attempt, not a cancellation; report it as one.
+        throw IllegalStateException("AVF image initialization timed out", timeout)
     } finally {
         runCatching { remote?.cancelAvfImageInitialization(requestId) }
         context.unbindService(connection)
     }
+}
+
+/** The runtime service's stack trace, carried as text because exceptions do not cross Binder. */
+internal class RemoteRuntimeFailure(detail: String) : Exception("Runtime service failure:\n$detail") {
+    override fun fillInStackTrace(): Throwable = this
 }

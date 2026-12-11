@@ -670,13 +670,14 @@ private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (Se
 
 @Composable
 internal fun CrashScreen(onBack: () -> Unit, report: String, onCopy: (PageSnackbar?) -> Unit, onDelete: () -> Unit,
-    canCopy: Boolean = true, deleting: Boolean = false, deleteError: String? = null, onDeleteErrorShown: () -> Unit = {}) {
+    canCopy: Boolean = true, deleting: Boolean = false, deleteError: String? = null, onDeleteErrorShown: () -> Unit = {},
+    installFailure: Boolean = false) {
     var confirmDeletion by rememberSaveable { mutableStateOf(false) }
     // The confirmation stays open while deleting; a failure closes it and shows the page snackbar.
     var deleteSubmitted by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(deleting) { if (!deleting && deleteSubmitted) { deleteSubmitted = false; confirmDeletion = false } }
     SettingsPageScaffold(
-        title = stringResource(R.string.crash_report_title),
+        title = stringResource(if (installFailure) R.string.install_report_title else R.string.crash_report_title),
         onBack = onBack,
         snackbarMessage = deleteError,
         onSnackbarMessageShown = onDeleteErrorShown,
@@ -698,7 +699,7 @@ internal fun CrashScreen(onBack: () -> Unit, report: String, onCopy: (PageSnackb
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Text(stringResource(R.string.crash_report_intro), modifier = Modifier.padding(horizontal = 4.dp),
+            Text(stringResource(if (installFailure) R.string.install_report_intro else R.string.crash_report_intro), modifier = Modifier.padding(horizontal = 4.dp),
                 style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SelectionContainer(Modifier.fillMaxWidth()) {
                 Text(report, fontFamily = LocalTerminalMonospaceFontFamily.current,

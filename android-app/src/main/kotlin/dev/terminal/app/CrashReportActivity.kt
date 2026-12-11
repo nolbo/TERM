@@ -45,9 +45,10 @@ class CrashReportActivity : TerminalActivity() {
             loadFailed -> getString(R.string.misc_crash_report_load_failed)
             else -> report?.text ?: getString(R.string.crash_report_empty)
         }, onCopy = { snackbar ->
-            report?.let { copyToClipboard(this, getString(R.string.crash_report_title), it.text, snackbar) }
+            report?.let { copyToClipboard(this, getString(if (it.kind == KIND_INSTALL) R.string.install_report_title
+                else R.string.crash_report_title), it.text, snackbar) }
         }, onDelete = ::deleteReport, canCopy = report != null, deleting = deleting, deleteError = deleteError,
-            onDeleteErrorShown = { deleteError = null }) }
+            onDeleteErrorShown = { deleteError = null }, installFailure = report?.kind == KIND_INSTALL) }
     }
 
     private fun deleteReport() {

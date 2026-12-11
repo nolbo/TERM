@@ -5,9 +5,13 @@ import java.io.PrintWriter
 import java.io.StringWriter
 
 class TerminalApplication : Application(), androidx.work.Configuration.Provider,
-    dev.terminal.runtime.lifecycle.RuntimeBackendProvider {
+    dev.terminal.runtime.lifecycle.RuntimeBackendProvider, dev.terminal.runtime.diagnostics.FailureReportSink {
     override fun createAvfBackend(context: android.content.Context): dev.terminal.runtime.api.RuntimeBackend =
         dev.terminal.runtime.avf.system.AospAvfRuntime.createBackend(context)
+
+    /** Installation failures from any app process join the same report history as crashes. */
+    override fun recordFailureReport(kind: String, summary: String, text: String): String? =
+        runCatching { CrashReportStore.from(this).record(text, summary, kind = kind).id }.getOrNull()
 
     override val workManagerConfiguration: androidx.work.Configuration
         get() = androidx.work.Configuration.Builder().setDefaultProcessName(packageName).build()

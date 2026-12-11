@@ -38,7 +38,8 @@ import org.json.JSONObject
                     status = progress?.label ?: statusLabel, detail = status.optString("detail"), running = busy,
                     progress = progress, error = status.optString("detail").takeIf { state == "ERROR" },
                     onCancelInstall = onCancelInstall.takeIf { status.optBoolean("canCancel") || status.optBoolean("cancelling") },
-                    cancelling = cancelling || status.optBoolean("cancelling"), cancelled = state == "CANCELLED")
+                    cancelling = cancelling || status.optBoolean("cancelling"), cancelled = state == "CANCELLED",
+                    reportId = status.optString("reportId").takeIf { state == "ERROR" && it.isNotBlank() })
             } else {
                 ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
                     supportingContent = { Text(status.optString("detail")) }) {

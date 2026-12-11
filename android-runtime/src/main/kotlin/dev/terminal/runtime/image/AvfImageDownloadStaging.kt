@@ -39,6 +39,11 @@ internal object AvfImageDownloadStaging {
         return count
     }
 
+    /** Network failures retried so far by this work, for failure reports. */
+    fun retries(destination: Path, workId: UUID): Int = runCatching {
+        Files.readString(cachePath(destination, workId).resolve(RETRY_FILE), Charsets.US_ASCII).trim().toInt()
+    }.getOrDefault(0)
+
     private const val RETRY_FILE = "network-retries"
 
     fun clean(destination: Path, currentWorkId: UUID, preserveCurrent: Boolean = false, isActive: (UUID) -> Boolean) {

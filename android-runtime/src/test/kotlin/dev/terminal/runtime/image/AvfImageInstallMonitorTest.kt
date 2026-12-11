@@ -77,6 +77,15 @@ class AvfImageInstallMonitorTest {
         assertEquals(5000L, failed.updatedAtElapsedMs)
     }
 
+    @Test fun failedWorkExposesItsStoredReportButRunningProgressNeverDoes() {
+        val reportId = UUID.randomUUID().toString()
+        val output = DebianImageDownloadWorker.failureData(data(AvfImageInstallPhase.DOWNLOAD), "failed", reportId)
+        assertEquals(reportId, AvfImageInstallMonitor.snapshot(work(WorkInfo.State.FAILED, output = output)).reportId)
+        assertNull(AvfImageInstallMonitor.snapshot(work(WorkInfo.State.FAILED,
+            output = DebianImageDownloadWorker.failureData(data(AvfImageInstallPhase.DOWNLOAD), "failed"))).reportId)
+        assertNull(AvfImageInstallMonitor.snapshot(work(WorkInfo.State.RUNNING, progress = output)).reportId)
+    }
+
     @Test fun oversizedUnicodeFailureStillFitsWorkManagerDataAndMarksTruncation() {
         val output = DebianImageDownloadWorker.failureData(data(AvfImageInstallPhase.BOOT), "가".repeat(20_000))
         val failed = AvfImageInstallMonitor.snapshot(work(WorkInfo.State.FAILED, output = output))

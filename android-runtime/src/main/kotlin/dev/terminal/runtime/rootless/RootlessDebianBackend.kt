@@ -45,6 +45,8 @@ class RootlessDebianBackend(
     private val state = MutableStateFlow<RuntimeState>(RuntimeState.Stopped)
     private val progressTracker = RootlessProgressTracker(android.os.SystemClock::elapsedRealtime)
     private val installation = RootlessInstallation()
+    /** The report for the latest failed preparation; cleared when preparation starts again. */
+    @Volatile private var failureReportId: String? = null
     private val timeline = RootlessInstallTimeline(android.os.SystemClock::elapsedRealtime)
     private val progressReporter = object : RootlessProgressReporter {
         override fun report(phase: RootlessPhase, detail: String) = update(RootlessProgressUpdate(phase, detail))
@@ -91,6 +93,7 @@ class RootlessDebianBackend(
             installation.run {
                 checkUser(!RootlessNativeMigration.pending(layout.root.parentFile.toPath()), RootlessNativeMigration.PENDING_MESSAGE)
                 if (progressTracker.latest?.update?.phase != RootlessPhase.WAITING) progressTracker.reset()
+                failureReportId = null
                 state.value = RuntimeState.Preparing
                 timeline.reset()
                 layout.createHostDirectories()
@@ -121,9 +124,12 @@ class RootlessDebianBackend(
             progressTracker.finish()
             throw cancelled
         } catch (error: Exception) {
+            val failedEngine = engine
             engine = null
-            state.value = RuntimeState.Failed(error.runtimeStatusText(R.string.l10n_rt_setup_failed, distribution.displayName))
+            val reason = error.runtimeStatusText(R.string.l10n_rt_setup_failed, distribution.displayName)
             progressTracker.finish()
+            failureReportId = recordFailureReport(error, reason, failedEngine)
+            state.value = RuntimeState.Failed(reason)
             Result.failure(error)
         }
     }
@@ -193,6 +199,26 @@ class RootlessDebianBackend(
     override suspend fun connectGuestAgent(): Result<GuestConnection> = Result.failure(UnsupportedOperationException("Userspace Linux uses local IPC"))
 
     fun sessionController(): SessionController? = controller
+    /** The stored report for the current failed status, if one was recorded. */
+    fun failureReportId(): String? = failureReportId.takeIf { state.value is RuntimeState.Failed }
+
+    private fun recordFailureReport(error: Exception, reason: String, failedEngine: RootlessEngine?): String? {
+        val progress = progressTracker.latest
+        val update = progress?.update
+        return dev.terminal.runtime.diagnostics.InstallFailureReports.record(appContext,
+            "Userspace Linux installation failed", listOf(
+                "Operation" to "Userspace Linux preparation",
+                "Distribution" to "${distribution.displayName} (${distribution.name}, release ${distribution.release})",
+                "Engine" to (failedEngine?.javaClass?.simpleName ?: (engineKind ?: "proot") + " (not resolved)"),
+                "Environment root" to layout.root,
+                "Rootfs installed" to runCatching { layout.validateInstalledRootfs().isSuccess }.getOrNull(),
+                "Phase" to update?.phase?.name,
+                "Phase detail" to update?.detail,
+                "Progress" to update?.let { u -> u.completedBytes?.let { "$it of ${u.totalBytes ?: "unknown"} bytes" } },
+                "Elapsed" to progress?.let { "${((it.finishedAtElapsedMs ?: it.updatedAtElapsedMs) - it.startedAtElapsedMs) / 1000} s" },
+                "Shown to user" to reason,
+            ), error)
+    }
     fun installProgress(): RootlessInstallProgress? = progressTracker.latest
     fun isInstallationActive(): Boolean = installation.active
     fun canCancelInstallation(): Boolean = installation.cancellable

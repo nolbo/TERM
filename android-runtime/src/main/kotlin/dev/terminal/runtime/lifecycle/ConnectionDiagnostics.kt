@@ -38,6 +38,10 @@ object ConnectionDiagnostics {
         }
     }
 
+    /** The newest [limit] stored lines matching [filter], oldest first; empty when unavailable. */
+    fun recentEntries(limit: Int, filter: (String) -> Boolean): List<String> =
+        runCatching { store?.snapshot()?.entries.orEmpty().filter(filter).takeLast(limit) }.getOrDefault(emptyList())
+
     /** Keep repeated input failures from immediately rotating away the original link failure. */
     fun recordLimited(event: String, owner: String?, code: String?, error: Throwable? = null,
         details: Map<String, String> = emptyMap()) {

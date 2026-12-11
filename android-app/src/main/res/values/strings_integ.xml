@@ -2,5 +2,5 @@
 <resources>
     <string name="integ_workspace_delete_title">Delete workspace?</string>
     <string name="integ_workspace_launch_delete_message">This launch configuration is removed from the workspace. The change applies when you save the workspace.</string>
-    <string name="integ_crash_report_delete_title">Delete crash report?</string>
+    <string name="integ_crash_report_delete_title">Delete report?</string>
 </resources>

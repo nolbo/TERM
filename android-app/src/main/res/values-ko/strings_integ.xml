@@ -2,5 +2,5 @@
 <resources>
     <string name="integ_workspace_delete_title">워크스페이스를 삭제할까요?</string>
     <string name="integ_workspace_launch_delete_message">이 실행 구성을 워크스페이스에서 삭제합니다. 워크스페이스를 저장해야 반영됩니다.</string>
-    <string name="integ_crash_report_delete_title">크래시 리포트를 삭제할까요?</string>
+    <string name="integ_crash_report_delete_title">리포트를 삭제할까요?</string>
 </resources>

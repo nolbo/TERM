@@ -92,6 +92,7 @@ internal fun AvfImageInstallProgress(snapshot: AvfImageInstallSnapshot, modifier
         },
         modifier = modifier,
         onDismiss = onDismiss,
+        reportId = snapshot.reportId,
     )
 }
 

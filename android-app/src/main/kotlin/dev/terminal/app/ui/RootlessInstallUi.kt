@@ -40,6 +40,7 @@ internal fun RootlessInstallProgress(
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onDismiss: (() -> Unit)? = null,
+    reportId: String? = null,
 ) {
     val wasCancelled = cancelled || progress?.phase == "CANCELLED"
     val active = running && error == null && !wasCancelled
@@ -69,5 +70,6 @@ internal fun RootlessInstallProgress(
         onRetry = onRetry?.takeIf { error != null || wasCancelled },
         modifier = modifier,
         onDismiss = onDismiss,
+        reportId = reportId,
     )
 }

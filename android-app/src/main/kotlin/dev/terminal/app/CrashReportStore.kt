@@ -7,14 +7,22 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
 
-internal data class CrashReport(val id: String, val createdAt: Long, val summary: String, val text: String)
+/** [kind] is [KIND_CRASH] for an uncaught exception or [KIND_INSTALL] for a failed installation. */
+internal data class CrashReport(val id: String, val createdAt: Long, val summary: String, val text: String,
+    val kind: String = KIND_CRASH)
+
+internal const val KIND_CRASH = "crash"
+internal const val KIND_INSTALL = dev.terminal.runtime.diagnostics.InstallFailureReports.KIND
 
 /** Immutable, individually committed reports also preserve crashes from the runtime process. */
 internal class CrashReportStore(private val directory: File, private val retainedReports: Int = MAX_REPORTS) {
     init { require(retainedReports > 0) }
 
-    fun record(text: String, summary: String, createdAt: Long = System.currentTimeMillis()): CrashReport =
-        write(CrashReport(UUID.randomUUID().toString(), createdAt, summary.lineSequence().first().take(200), boundedText(text)))
+    fun record(text: String, summary: String, createdAt: Long = System.currentTimeMillis(), kind: String = KIND_CRASH): CrashReport {
+        require(kind == KIND_CRASH || kind == KIND_INSTALL) { "Unknown report kind" }
+        return write(CrashReport(UUID.randomUUID().toString(), createdAt, summary.lineSequence().firstOrNull().orEmpty().take(200),
+            boundedText(text), kind))
+    }
 
     fun importLegacy(text: String, createdAt: Long = legacyTimestamp(text) ?: System.currentTimeMillis()): CrashReport {
         val id = legacyId(text)
@@ -47,7 +55,8 @@ internal class CrashReportStore(private val directory: File, private val retaine
         return try {
             val json = JSONObject(file.readText())
             if (json.getString("id") != id) throw IOException("Crash report ID mismatch")
-            CrashReport(id, json.getLong("createdAt"), json.getString("summary"), json.getString("text"))
+            CrashReport(id, json.getLong("createdAt"), json.getString("summary"), json.getString("text"),
+                json.optString("kind", KIND_CRASH).takeIf { it == KIND_INSTALL } ?: KIND_CRASH)
         } catch (damaged: org.json.JSONException) {
             throw IOException("Crash report is damaged", damaged)
         }
@@ -78,7 +87,8 @@ internal class CrashReportStore(private val directory: File, private val retaine
         val temporary = File(directory, "${report.id}.${UUID.randomUUID()}.tmp")
         try {
             val encoded = JSONObject().put("id", report.id).put("createdAt", report.createdAt)
-                .put("summary", report.summary).put("text", report.text).toString().toByteArray(Charsets.UTF_8)
+                .put("summary", report.summary).put("text", report.text)
+                .apply { if (report.kind != KIND_CRASH) put("kind", report.kind) }.toString().toByteArray(Charsets.UTF_8)
             FileOutputStream(temporary).use { output -> output.write(encoded); output.fd.sync() }
             if (!temporary.renameTo(destination)) throw IOException("Cannot commit crash report")
         } finally { temporary.delete() }

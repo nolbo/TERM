@@ -21,6 +21,8 @@ data class AvfImageInstallSnapshot(
     val error: String? = null,
     val requestedAtEpochMs: Long = 0L,
     val operation: String = "install",
+    /** The stored installation failure report, when this attempt failed and one was recorded. */
+    val reportId: String? = null,
 ) {
     val active get() = state in setOf(AvfImageInstallState.WAITING, AvfImageInstallState.RUNNING, AvfImageInstallState.RETRYING)
     // This measures the current compressed download, never the entire installation.
@@ -77,7 +79,8 @@ class AvfImageInstallMonitor(context: Context) {
                 data.getString(DebianImageDownloadWorker.KEY_ERROR),
                 work.tags.firstOrNull { it.startsWith(REQUESTED_TAG) }?.removePrefix(REQUESTED_TAG)
                     ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
-                work.tags.firstOrNull { it.startsWith(OPERATION_TAG) }?.removePrefix(OPERATION_TAG) ?: "install")
+                work.tags.firstOrNull { it.startsWith(OPERATION_TAG) }?.removePrefix(OPERATION_TAG) ?: "install",
+                data.getString(DebianImageDownloadWorker.KEY_REPORT_ID)?.takeIf { finished })
         }
     }
 }

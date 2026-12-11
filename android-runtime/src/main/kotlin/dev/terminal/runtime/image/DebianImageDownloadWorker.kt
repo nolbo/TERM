@@ -43,6 +43,7 @@ class DebianImageDownloadWorker(
     private var lastReportedAt = -1L
     private var notificationChannelCreated = false
     private var foreground = false
+    private var imageTarget: Path? = null
     private var workContext: kotlin.coroutines.CoroutineContext? = null
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -60,7 +61,8 @@ class DebianImageDownloadWorker(
         val target = runCatching {
             dev.terminal.runtime.session.SessionStorage.root(applicationContext.filesDir,
                 dev.terminal.runtime.session.SessionRuntime.AVF, storageId).toPath()
-        }.getOrElse { return@withContext failure("Invalid storage ID") }
+        }.getOrElse { return@withContext failure("Invalid storage ID", error = it) }
+        imageTarget = target
         val stagingRoot = AvfImageDownloadStaging.path(target, id)
         val cacheRoot = AvfImageDownloadStaging.cachePath(target, id)
         var retryDownload = false
@@ -77,9 +79,10 @@ class DebianImageDownloadWorker(
             }
             if (operation == "install" && Files.exists(target)) {
                 report(AvfImageInstallPhase.VERIFY)
-                return@withContext if (AvfImageVerifier.verifyInstalled(target, release.distribution, ::checkCancellation) is ImageVerification.Ready) {
+                val existing = AvfImageVerifier.verifyInstalled(target, release.distribution, ::checkCancellation)
+                return@withContext if (existing is ImageVerification.Ready) {
                     initializeInstalledImage(storageId)
-                } else failure("Existing AVF image is invalid; refusing replacement")
+                } else failure("Existing AVF image is invalid; refusing replacement: ${(existing as ImageVerification.Invalid).reason}")
             }
             Files.createDirectories(target.parent)
             Files.createDirectories(stagingRoot)
@@ -110,8 +113,9 @@ class DebianImageDownloadWorker(
                 is ImageInstallResult.Installed -> initializeInstalledImage(storageId)
                 is ImageInstallResult.AlreadyInstalled -> if (installed.verification is ImageVerification.Ready)
                     initializeInstalledImage(storageId)
-                    else failure("Existing AVF image is invalid; refusing replacement")
-                is ImageInstallResult.Failed -> failure(installed.reason)
+                    else failure("Existing AVF image is invalid; refusing replacement: " +
+                        (installed.verification as ImageVerification.Invalid).reason)
+                is ImageInstallResult.Failed -> failure(installed.reason, error = installed.cause)
             }
         } catch (error: CancellationException) {
             dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.cancelled", storageId)
@@ -123,10 +127,11 @@ class DebianImageDownloadWorker(
                 dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.retry", storageId, error = error)
                 Result.retry()
             } else failure(error.message ?: "Download failed",
-                dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_download_failed))
+                dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_download_failed),
+                error)
         } catch (error: Exception) {
             dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.failed", storageId, error = error)
-            failure(error.message ?: error.javaClass.simpleName, applicationContext.runtimeFailureText(error))
+            failure(error.message ?: error.javaClass.simpleName, applicationContext.runtimeFailureText(error), error)
         } finally {
             val cancelled = isStopped && stopReason == WorkInfo.STOP_REASON_CANCELLED_BY_APP
             AvfImageDownloadStaging.finish(target, id, keep = !cancelled && (retryDownload || isStopped))
@@ -255,11 +260,40 @@ class DebianImageDownloadWorker(
 
     /** [diagnostic] is logged only; the app shows [message], which is always localized. */
     private fun failure(diagnostic: String,
-        message: String = dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_install_failed)): Result {
-        android.util.Log.w("TERM", "AVF image work failed: $diagnostic")
+        message: String = dev.terminal.runtime.RuntimeLanguage.localized(applicationContext).getString(dev.terminal.runtime.R.string.l10n_rt_image_install_failed),
+        error: Throwable? = null): Result {
+        android.util.Log.w("TERM", "AVF image work failed: $diagnostic", error)
         dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.failed", inputData.getString(KEY_STORAGE_ID),
             lastProgress.getString(AvfImageInstallMonitor.KEY_PHASE))
-        return Result.failure(failureData(lastProgress, message))
+        val reportId = dev.terminal.runtime.diagnostics.InstallFailureReports.record(applicationContext,
+            "AVF image installation failed", reportFields(diagnostic), error,
+            diagnosticOwner = inputData.getString(KEY_STORAGE_ID) ?: "legacy")
+        return Result.failure(failureData(lastProgress, message, reportId))
+    }
+
+    /** Everything this attempt knows about where it stopped; [diagnostic] is the untranslated cause. */
+    private fun reportFields(diagnostic: String): List<Pair<String, Any?>> {
+        val releaseId = inputData.getString(KEY_RELEASE_ID)
+        val release = releaseId?.let { runCatching { BundledAvfImageCatalog.find(it) }.getOrNull() }
+        val artifact = lastProgress.getInt(AvfImageInstallMonitor.KEY_ARTIFACT, 0)
+        val bytes = lastProgress.getLong(AvfImageInstallMonitor.KEY_BYTES, -1)
+        val total = lastProgress.getLong(AvfImageInstallMonitor.KEY_TOTAL, -1)
+        return listOf(
+            "Operation" to "AVF image ${inputData.getString(KEY_OPERATION) ?: "install"}",
+            "Environment storage" to (inputData.getString(KEY_STORAGE_ID) ?: "legacy"),
+            "Release" to releaseId,
+            "Distribution" to release?.distribution?.id,
+            "Manifest" to release?.manifestUri,
+            "Image generation" to inputData.getLong(KEY_IMAGE_GENERATION, 0L),
+            "Phase" to (lastProgress.getString(AvfImageInstallMonitor.KEY_PHASE) ?: "not started"),
+            "Artifact" to ARTIFACTS.getOrNull(artifact - 1)?.let { "$artifact/${ARTIFACTS.size} $it" },
+            "Downloaded" to if (bytes >= 0) "$bytes of ${if (total >= 0) total else "unknown"} bytes" else null,
+            "Elapsed" to if (startedAt > 0) "${(android.os.SystemClock.elapsedRealtime() - startedAt) / 1000} s" else null,
+            "Work" to "$id run ${runAttemptCount + 1}",
+            "Network retries" to imageTarget?.let { runCatching { AvfImageDownloadStaging.retries(it, id) }.getOrNull() },
+            "Foreground service" to if (foreground) "running" else "not running (refused by Android or not yet requested)",
+            "Detail" to diagnostic,
+        )
     }
 
     companion object {
@@ -269,16 +303,20 @@ class DebianImageDownloadWorker(
         private const val KEY_OPERATION = "image_operation"
         private const val KEY_STATUS = "status"
         internal const val KEY_ERROR = "error"
+        internal const val KEY_REPORT_ID = "report_id"
+        private val ARTIFACTS = listOf(AvfImageLayout.KERNEL_IMAGE, AvfImageLayout.INITRD_IMAGE,
+            AvfImageLayout.SYSTEM_IMAGE, AvfImageLayout.HOME_IMAGE, AvfImageLayout.CONFIG_IMAGE)
         // WorkManager Data is limited to 10 KiB, including progress and serialized string overhead.
         internal const val MAX_ERROR_CHARACTERS = 2048
         private const val MAX_RETRIES = 3
         private const val CHANNEL_ID = "avf-image-install"
         private const val UNIQUE_WORK_NAME = "debian-image-download"
 
-        internal fun failureData(progress: Data, message: String): Data {
+        internal fun failureData(progress: Data, message: String, reportId: String? = null): Data {
             val detail = if (message.length <= MAX_ERROR_CHARACTERS) message
                 else message.take(MAX_ERROR_CHARACTERS - 1) + "…"
-            return Data.Builder().putAll(progress).putString(KEY_ERROR, detail).build()
+            return Data.Builder().putAll(progress).putString(KEY_ERROR, detail)
+                .apply { if (reportId != null) putString(KEY_REPORT_ID, reportId) }.build()
         }
 
         internal fun workName(storageId: String): String {

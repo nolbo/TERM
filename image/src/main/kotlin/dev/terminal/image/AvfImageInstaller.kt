@@ -9,7 +9,7 @@ import java.util.UUID
 sealed interface ImageInstallResult {
     data class Installed(val destination: Path) : ImageInstallResult
     data class AlreadyInstalled(val verification: ImageVerification) : ImageInstallResult
-    data class Failed(val reason: String) : ImageInstallResult
+    data class Failed(val reason: String, val cause: Throwable? = null) : ImageInstallResult
 }
 
 /**
@@ -85,7 +85,7 @@ object AvfImageInstaller {
         } catch (error: java.util.concurrent.CancellationException) {
             throw error
         } catch (error: Exception) {
-            ImageInstallResult.Failed("Image installation failed: ${error.message}")
+            ImageInstallResult.Failed("Image installation failed: ${error.message}", error)
         } finally {
             if (Files.exists(temporary)) deleteTree(temporary)
         }

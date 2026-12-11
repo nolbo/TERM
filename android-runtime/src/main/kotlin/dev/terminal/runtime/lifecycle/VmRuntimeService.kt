@@ -527,6 +527,7 @@ class VmRuntimeService : Service() {
                 } catch (failure: Exception) {
                     error = if (failure is kotlinx.coroutines.CancellationException) getString(R.string.l10n_rt_package_init_cancelled)
                         else failure.userMessage()
+                    if (failure !is kotlinx.coroutines.CancellationException) sendFailureDetail(callback, failure)
                 } finally {
                     imageInitializationJobs.remove(requestId)
                     runCatching { callback.onComplete(error) }
@@ -534,6 +535,10 @@ class VmRuntimeService : Service() {
             }
             check(imageInitializationJobs.putIfAbsent(requestId, job) == null) { "Duplicate initialization request" }
             job.start()
+        }
+        /** The installer's failure report needs the service-side cause; the localized error alone hides it. */
+        private fun sendFailureDetail(callback: dev.terminal.runtime.ipc.IAvfImageInitializationCallback, failure: Exception) {
+            runCatching { callback.onFailureDetail(failure.stackTraceToString().take(32_000)) }
         }
         override fun cancelAvfImageInitialization(requestId: String) {
             imageInitializationJobs[requestId]?.cancel()
@@ -573,6 +578,7 @@ class VmRuntimeService : Service() {
                 } catch (failure: Exception) {
                     error = if (failure is kotlinx.coroutines.CancellationException) getString(R.string.l10n_rt_image_update_cancelled)
                         else failure.userMessage()
+                    if (failure !is kotlinx.coroutines.CancellationException) sendFailureDetail(callback, failure)
                 } finally {
                     imageInitializationJobs.remove(requestId)
                     runCatching { callback.onComplete(error) }
@@ -2444,6 +2450,7 @@ class VmRuntimeService : Service() {
                 is RootlessStatus.SetupRequired -> rootless.reason
                 is RootlessStatus.EnvironmentRequired -> rootless.reason
             })
+            if (rootless is RootlessStatus.Error) rootlessBackend.failureReportId()?.let { put("reportId", it) }
             if (progress != null) put("progress", JSONObject().apply {
                 put("phase", progress.update.phase.name)
                 put("label", progress.update.phase.displayName)

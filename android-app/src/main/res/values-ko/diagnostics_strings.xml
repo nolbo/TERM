@@ -23,17 +23,20 @@
     <string name="diagnostics_category_system">시스템</string>
     <string name="diagnostics_category_reports">리포트</string>
     <string name="diagnostics_refreshing">새로고침 중…</string>
-    <string name="crash_reports_title">크래시 리포트</string>
-    <string name="crash_reports_summary">저장된 크래시 기록을 확인합니다.</string>
+    <string name="crash_reports_title">오류 리포트</string>
+    <string name="crash_reports_summary">앱 비정상 종료와 AVF 이미지·Userspace Linux 설치 실패 기록을 확인합니다.</string>
     <plurals name="crash_reports_retention">
         <item quantity="other">최근 %1$d개까지 보관합니다. 리포트를 닫아도 기록은 유지됩니다.</item>
     </plurals>
-    <string name="crash_reports_empty">저장된 크래시 리포트가 없습니다.</string>
+    <string name="crash_reports_empty">저장된 오류 리포트가 없습니다.</string>
     <string name="crash_reports_loading">리포트를 불러오는 중…</string>
-    <string name="crash_reports_unavailable">크래시 리포트를 불러올 수 없습니다.</string>
-    <string name="crash_report_delete">크래시 리포트 삭제</string>
+    <string name="crash_reports_unavailable">오류 리포트를 불러올 수 없습니다.</string>
+    <string name="crash_report_delete">리포트 삭제</string>
     <string name="crash_report_delete_confirmation">삭제한 리포트는 복구할 수 없습니다.</string>
-    <string name="crash_report_delete_failed">크래시 리포트를 삭제할 수 없습니다. 다시 시도하세요.</string>
+    <string name="crash_report_delete_failed">리포트를 삭제할 수 없습니다. 다시 시도하세요.</string>
+    <string name="install_report_title">설치 오류 리포트</string>
+    <string name="install_report_intro">설치에 실패했습니다. 리포트에는 멈춘 단계, 전체 오류, 기기·네트워크·저장공간 상태가 기록되어 있습니다. 복사해 전달하면 원인 분석에 도움이 됩니다.</string>
+    <string name="install_report_open">오류 리포트 보기</string>
     <string name="diagnostics_satisfied">충족</string>
     <string name="diagnostics_unsatisfied">미충족</string>
     <string name="diagnostics_unknown">확인 불가</string>

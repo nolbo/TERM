@@ -25,6 +25,17 @@ class CrashReportStoreTest {
         assertEquals(second, reopened.read(second.id))
     }
 
+    @Test fun installationReportsKeepTheirKindWhileCrashReportsStayCompatible() {
+        val store = CrashReportStore(directory)
+        val crash = store.record("crash stack", "Crash", 100)
+        val install = store.record("install report", "AVF image installation failed: IOException", 200, KIND_INSTALL)
+        val reopened = CrashReportStore(directory)
+        assertEquals(KIND_CRASH, reopened.read(crash.id)!!.kind)
+        assertEquals(KIND_INSTALL, reopened.read(install.id)!!.kind)
+        assertFalse(File(directory, "${crash.id}.json").readText().contains("\"kind\""))
+        assertThrows(IllegalArgumentException::class.java) { store.record("x", "x", kind = "other") }
+    }
+
     @Test fun deletingOneReportPreservesOtherReportsAfterReopeningAndCanBeRepeated() {
         val store = CrashReportStore(directory)
         val first = store.record("first stack", "First", 100)

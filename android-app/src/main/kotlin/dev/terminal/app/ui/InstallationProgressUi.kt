@@ -1,4 +1,5 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package dev.terminal.app.ui
 
@@ -59,6 +60,8 @@ internal fun InstallationProgress(
     cancelError: String? = null,
     onRetry: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
+    /** The stored failure report; without one, the report action opens the report history. */
+    reportId: String? = null,
 ) {
     val context = LocalContext.current
     val dialog = onDismiss != null
@@ -76,8 +79,14 @@ internal fun InstallationProgress(
             error?.takeIf { it.isNotBlank() }?.let { message ->
                 val clipLabel = stringResource(R.string.term_install_error_clip_label)
                 val snackbar = LocalPageSnackbar.current
-                TextButton(onClick = { copyToClipboard(context, clipLabel, message, snackbar) },
-                    shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.copy_error)) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { copyToClipboard(context, clipLabel, message, snackbar) },
+                        shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.copy_error)) }
+                    TextButton(onClick = { context.startActivity(
+                        if (reportId != null) dev.terminal.app.CrashReportActivity.intent(context, reportId)
+                        else android.content.Intent(context, dev.terminal.app.CrashReportsActivity::class.java)) },
+                        shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.install_report_open)) }
+                }
             }
             if (progress != null) RootlessProgressIndicator(progress, running = active)
             else if (active) LinearWavyProgressIndicator(Modifier.fillMaxWidth())

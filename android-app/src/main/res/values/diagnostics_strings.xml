@@ -24,18 +24,21 @@
     <string name="diagnostics_category_system">System</string>
     <string name="diagnostics_category_reports">Reports</string>
     <string name="diagnostics_refreshing">Refreshing…</string>
-    <string name="crash_reports_title">Crash reports</string>
-    <string name="crash_reports_summary">View saved crash history.</string>
+    <string name="crash_reports_title">Error reports</string>
+    <string name="crash_reports_summary">View saved app crashes and failed AVF image or Userspace Linux installations.</string>
     <plurals name="crash_reports_retention">
         <item quantity="one">Up to %1$d recent report is kept. Closing a report preserves its history.</item>
         <item quantity="other">Up to %1$d recent reports are kept. Closing a report preserves its history.</item>
     </plurals>
-    <string name="crash_reports_empty">No saved crash reports.</string>
+    <string name="crash_reports_empty">No saved error reports.</string>
     <string name="crash_reports_loading">Loading reports…</string>
-    <string name="crash_reports_unavailable">Could not load crash reports.</string>
-    <string name="crash_report_delete">Delete crash report</string>
+    <string name="crash_reports_unavailable">Could not load error reports.</string>
+    <string name="crash_report_delete">Delete report</string>
     <string name="crash_report_delete_confirmation">Deleted reports cannot be recovered.</string>
-    <string name="crash_report_delete_failed">Could not delete the crash report. Try again.</string>
+    <string name="crash_report_delete_failed">Could not delete the report. Try again.</string>
+    <string name="install_report_title">Installation error report</string>
+    <string name="install_report_intro">The installation failed. The report records where it stopped, the full error and the device, network and storage state. Copy it to diagnose the cause.</string>
+    <string name="install_report_open">View error report</string>
     <string name="diagnostics_satisfied">Satisfied</string>
     <string name="diagnostics_unsatisfied">Unsatisfied</string>
     <string name="diagnostics_unknown">Unknown</string>
