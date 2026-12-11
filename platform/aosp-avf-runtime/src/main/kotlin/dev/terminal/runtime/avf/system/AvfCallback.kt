@@ -76,3 +76,20 @@ internal class AvfPlatformStopException(val reason: Int) :
     override val messageRes: Int get() = dev.terminal.runtime.R.string.l10n_rt_avf_platform_stopped
     override val formatArgs: List<Any> get() = listOf("$reason ${avfStopReasonName(reason)}")
 }
+
+/**
+ * A networked VM the platform stopped right after `run()`. On the One UI 9.5 beta (Android 17,
+ * CP4A.261205.008) virtmgr passes `--net tap-fd=N` to a crosvm that rejects `--net`, so every VM
+ * with networking exits during argument parsing. The app cannot repair the platform's crosvm.
+ */
+internal fun isEarlyAvfNetworkStartFailure(reason: Int, runElapsedMs: Long, network: Boolean): Boolean =
+    network && reason in setOf(2, 4) && runElapsedMs in 0..EARLY_NETWORK_FAILURE_WINDOW_MS
+
+internal const val EARLY_NETWORK_FAILURE_WINDOW_MS = 3_000L
+
+internal class AvfNetworkStartException(cause: AvfPlatformStopException) :
+    IllegalStateException("AVF VM with networking stopped at start (reason ${cause.reason} ${avfStopReasonName(cause.reason)})", cause),
+    dev.terminal.runtime.RuntimeUserMessage {
+    override val messageRes: Int get() = dev.terminal.runtime.R.string.l10n_rt_avf_network_start_failed
+    override val formatArgs: List<Any> = listOf("${cause.reason} ${avfStopReasonName(cause.reason)}")
+}

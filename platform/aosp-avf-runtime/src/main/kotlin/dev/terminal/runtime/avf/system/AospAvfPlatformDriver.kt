@@ -107,6 +107,7 @@ class AospAvfPlatformDriver(
                         "experiment_balloon" to it.autoMemoryBalloon.toString()) else emptyMap() })
         startedNewVm = false
         val bootStartedAt = SystemClock.elapsedRealtime()
+        var runAt = -1L
         var nextMachine: VirtualMachine? = null
         var startedHere = false
         try {
@@ -131,6 +132,7 @@ class AospAvfPlatformDriver(
                     startedHere = true
                     // crosvm inherits this process's cpuset; record what it can use.
                     val host = AvfHostState.snapshot()
+                    runAt = SystemClock.elapsedRealtime()
                     vm.run()
                     dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.run", config.instanceId, details = host)
                 }
@@ -162,7 +164,12 @@ class AospAvfPlatformDriver(
                 }
             }
             if (failure is CancellationException) throw failure
-            val reported = describeAvfNetworkFailure(failure)
+            val reported = if (failure is AvfPlatformStopException && startedHere && runAt >= 0 &&
+                isEarlyAvfNetworkStartFailure(failure.reason, SystemClock.elapsedRealtime() - runAt, config.enableNetwork)) {
+                dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.network.start_failed", config.instanceId,
+                    failure.reason.toString())
+                AvfNetworkStartException(failure)
+            } else describeAvfNetworkFailure(failure)
             if (reported !== failure) Log.w(TAG, "vm.network fixed TAP denied", failure)
             Result.failure(reported)
         }

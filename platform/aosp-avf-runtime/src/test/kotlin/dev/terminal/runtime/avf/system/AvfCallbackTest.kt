@@ -32,4 +32,16 @@ class AvfCallbackTest {
         assertEquals("AVF stopped (reason 2 UNKNOWN)", failure.message)
         assertEquals("CODE_42", avfStopReasonName(42))
     }
+
+    @Test fun onlyAnEarlyStopOfANetworkedBootIsReportedAsANetworkFailure() {
+        assertTrue(isEarlyAvfNetworkStartFailure(2, 151, network = true))
+        assertTrue(isEarlyAvfNetworkStartFailure(4, 40, network = true))
+        assertFalse(isEarlyAvfNetworkStartFailure(2, 151, network = false))
+        // Guest shutdown, a kill or a crash later in boot keep their own failure.
+        for (reason in listOf(1, 3, 5, 6)) assertFalse(isEarlyAvfNetworkStartFailure(reason, 151, network = true))
+        assertFalse(isEarlyAvfNetworkStartFailure(2, EARLY_NETWORK_FAILURE_WINDOW_MS + 1, network = true))
+        val wrapped = AvfNetworkStartException(AvfPlatformStopException(2))
+        assertEquals(listOf("2 UNKNOWN"), wrapped.formatArgs)
+        assertTrue(wrapped.cause is AvfPlatformStopException)
+    }
 }

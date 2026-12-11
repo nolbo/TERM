@@ -85,6 +85,8 @@
     <!-- %1$s is the platform stop reason code and name, for example "2 UNKNOWN". -->
     <string name="l10n_rt_avf_platform_stopped">Android 가상화 서비스가 AVF VM을 시작 직후 종료했습니다(종료 사유 %1$s). 다시 시도하고, 반복되면 오류 리포트를 확인하세요.</string>
     <string name="l10n_rt_package_init_network">Linux 게스트가 패키지 저장소에 연결하지 못해(DNS 또는 네트워크 오류) 패키지 목록을 갱신하지 못했습니다. 연결을 확인하고 다시 시도하세요. 설치된 디스크는 유지됩니다.</string>
+    <!-- %1$s is the platform stop reason code and name, for example "2 UNKNOWN". -->
+    <string name="l10n_rt_avf_network_start_failed">게스트 네트워크를 켠 AVF VM을 Android가 시작 직후 종료했습니다(종료 사유 %1$s). 이 기기의 플랫폼이 VM 네트워크를 지원하지 못할 수 있습니다. One UI 9.5 베타에서는 플랫폼의 crosvm이 네트워크 장치를 거부합니다. AVF Linux 설정에서 게스트 네트워크를 끄면 인터넷 없이 사용할 수 있습니다.</string>
     <string name="l10n_rt_package_init_boot_failed">AVF 초기 실행을 준비할 수 없습니다.</string>
     <string name="l10n_rt_package_init_incomplete">패키지 목록 갱신이 완료되지 않았습니다.</string>
     <string name="l10n_rt_package_init_cancelled">패키지 목록 초기화가 중단되었습니다. 다시 시도할 수 있습니다.</string>
