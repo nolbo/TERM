@@ -40,10 +40,48 @@ internal fun avfCallback(boot: AvfGuestBoot, isCurrent: () -> Boolean, instanceI
 
             override fun onStopped(vm: VirtualMachine, reason: Int) {
                 if (!isCurrent()) return
-                dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.stopped", instanceId, reason.toString())
+                dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.stopped", instanceId, reason.toString(),
+                    details = mapOf("reason" to avfStopReasonName(reason)))
                 markMachineStopped(vm, instanceId)
-                boot.fail(IllegalStateException("AVF stopped (reason $reason)"))
+                boot.fail(AvfPlatformStopException(reason))
                 emit(AvfPlatformEvent.Stopped)
             }
         }
     }
+
+/**
+ * `VirtualMachineCallback.STOP_REASON_*` from packages/modules/Virtualization. The platform maps a
+ * crosvm exit it does not recognize (for example a host setup error) to UNKNOWN.
+ */
+internal fun avfStopReasonName(reason: Int): String = when (reason) {
+    -1 -> "VIRTUALIZATION_SERVICE_DIED"
+    0 -> "INFRASTRUCTURE_ERROR"
+    1 -> "KILLED"
+    2 -> "UNKNOWN"
+    3 -> "SHUTDOWN"
+    4 -> "START_FAILED"
+    5 -> "REBOOT"
+    6 -> "CRASH"
+    7 -> "PVM_FIRMWARE_PUBLIC_KEY_MISMATCH"
+    8 -> "PVM_FIRMWARE_INSTANCE_IMAGE_CHANGED"
+    9 -> "BOOTLOADER_PUBLIC_KEY_MISMATCH"
+    10 -> "BOOTLOADER_INSTANCE_IMAGE_CHANGED"
+    16 -> "HANGUP"
+    else -> "CODE_$reason"
+}
+
+/** The platform stopped the VM; [reason] is a `VirtualMachineCallback.STOP_REASON_*` value. */
+internal class AvfPlatformStopException(val reason: Int) :
+    IllegalStateException("AVF stopped (reason $reason ${avfStopReasonName(reason)})"), dev.terminal.runtime.RuntimeUserMessage {
+    override val messageRes: Int get() = dev.terminal.runtime.R.string.l10n_rt_avf_platform_stopped
+    override val formatArgs: List<Any> get() = listOf("$reason ${avfStopReasonName(reason)}")
+}
+
+/**
+ * A new boot the host tore down before the guest could connect, for a host-side reason (crosvm or
+ * virtualization service failure, not a guest shutdown/reboot or a kill). Retried once.
+ */
+internal fun isRetryableEarlyAvfStop(reason: Int, runElapsedMs: Long): Boolean =
+    reason in setOf(0, 2, 4, 6) && runElapsedMs in 0..EARLY_AVF_STOP_WINDOW_MS
+
+internal const val EARLY_AVF_STOP_WINDOW_MS = 10_000L

@@ -82,6 +82,8 @@
     <string name="l10n_rt_package_init_unavailable">AVF 초기화 서비스에 연결할 수 없습니다.</string>
     <string name="l10n_rt_package_init_unsupported">이 AVF Linux 이미지는 자동 패키지 목록 초기화를 지원하지 않습니다.</string>
     <string name="l10n_rt_package_init_not_requested">이 이미지에는 자동 패키지 목록 초기화 요청이 없습니다.</string>
+    <!-- %1$s is the platform stop reason code and name, for example "2 UNKNOWN". -->
+    <string name="l10n_rt_avf_platform_stopped">Android 가상화 서비스가 AVF VM을 시작 직후 종료했습니다(종료 사유 %1$s). 다시 시도하고, 반복되면 오류 리포트를 확인하세요.</string>
     <string name="l10n_rt_package_init_boot_failed">AVF 초기 실행을 준비할 수 없습니다.</string>
     <string name="l10n_rt_package_init_incomplete">패키지 목록 갱신이 완료되지 않았습니다.</string>
     <string name="l10n_rt_package_init_cancelled">패키지 목록 초기화가 중단되었습니다. 다시 시도할 수 있습니다.</string>

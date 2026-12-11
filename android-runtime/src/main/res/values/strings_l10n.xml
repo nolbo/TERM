@@ -83,6 +83,8 @@
     <string name="l10n_rt_package_init_unavailable">Couldn\'t connect to the AVF setup service.</string>
     <string name="l10n_rt_package_init_unsupported">This AVF Linux image doesn\'t support automatic package list setup.</string>
     <string name="l10n_rt_package_init_not_requested">This image didn\'t request automatic package list setup.</string>
+    <!-- %1$s is the platform stop reason code and name, for example "2 UNKNOWN". -->
+    <string name="l10n_rt_avf_platform_stopped">Android\'s virtualization service stopped the AVF VM before it started (reason %1$s). Try again; if it repeats, check the error report.</string>
     <string name="l10n_rt_package_init_boot_failed">Couldn\'t prepare the first AVF start.</string>
     <string name="l10n_rt_package_init_incomplete">The package list update didn\'t finish.</string>
     <string name="l10n_rt_package_init_cancelled">Package list setup was interrupted. You can try again.</string>

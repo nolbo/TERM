@@ -112,28 +112,54 @@ class AospAvfPlatformDriver(
             check(pendingSessionConnection.get() == null) { "VM session connection is already prepared" }
             val vm = machine ?: manager.get(vmName(config)) ?: manager.getOrCreate(vmName(config), buildConfig(config))
             nextMachine = vm
-            val boot = AvfGuestBoot()
-            sharedStorage.withoutShares {
-                // Old running guests may still have host mounts. Preserve their data and
-                // require an explicit stop rather than silently adopting a shared VM.
-                shareLeases.requireUnsharedReconnect(config.instanceId, vm.status == VirtualMachine.STATUS_STOPPED)
-                val token = Any()
-                activeBoot.set(token)
-                vm.setCallback(Executor { it.run() }, avfCallback(boot, { activeBoot.get() === token }, config.instanceId, ::markMachineStopped, events::tryEmit))
-                machine = vm
-                if (vm.status == VirtualMachine.STATUS_STOPPED) {
-                    releaseStoppedShares(config.instanceId)
-                    // getOrCreate retains existing configs; refresh stopped VMs to remove
-                    // legacy SharedPaths and broker boot parameters without replacing disks.
-                    requireAvfPlatformApi { vm.setConfig(buildConfig(config)) }
-                    startedHere = true
-                    vm.run()
-                    dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.run", config.instanceId)
+            var runAt = 0L
+            suspend fun attach(): AvfGuestBoot {
+                val boot = AvfGuestBoot()
+                sharedStorage.withoutShares {
+                    // Old running guests may still have host mounts. Preserve their data and
+                    // require an explicit stop rather than silently adopting a shared VM.
+                    shareLeases.requireUnsharedReconnect(config.instanceId, vm.status == VirtualMachine.STATUS_STOPPED)
+                    val token = Any()
+                    activeBoot.set(token)
+                    vm.setCallback(Executor { it.run() }, avfCallback(boot, { activeBoot.get() === token }, config.instanceId, ::markMachineStopped, events::tryEmit))
+                    machine = vm
+                    if (vm.status == VirtualMachine.STATUS_STOPPED) {
+                        releaseStoppedShares(config.instanceId)
+                        // getOrCreate retains existing configs; refresh stopped VMs to remove
+                        // legacy SharedPaths and broker boot parameters without replacing disks.
+                        requireAvfPlatformApi { vm.setConfig(buildConfig(config)) }
+                        startedHere = true
+                        // crosvm inherits this process's cpuset; record what it can use.
+                        val host = AvfHostState.snapshot()
+                        runAt = SystemClock.elapsedRealtime()
+                        vm.run()
+                        dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.run", config.instanceId, details = host)
+                    }
+                }
+                return boot
+            }
+            val firstBoot = attach()
+            val connection = try {
+                firstBoot.awaitSessiond(BOOT_TIMEOUT_MS, GUEST_CONNECT_RETRY_MS) { sessionConnection(vm) }
+            } catch (stopped: AvfPlatformStopException) {
+                // Seen on SM-S947N: crosvm exited within milliseconds of a new boot, while other
+                // attempts on the device succeed. Retry that host-side failure once, never a guest stop.
+                val elapsed = SystemClock.elapsedRealtime() - runAt
+                if (!startedHere || !isRetryableEarlyAvfStop(stopped.reason, elapsed) ||
+                    runCatching { vm.status != VirtualMachine.STATUS_STOPPED }.getOrDefault(true)) throw stopped
+                dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.start.retry", config.instanceId,
+                    stopped.reason.toString(), details = mapOf("reason" to avfStopReasonName(stopped.reason),
+                        "run_elapsed_ms" to elapsed.toString()))
+                Log.w(TAG, "vm.start retry after early platform stop reason=${stopped.reason} elapsed_ms=$elapsed")
+                delay(EARLY_STOP_RETRY_DELAY_MS)
+                try {
+                    attach().awaitSessiond(BOOT_TIMEOUT_MS, GUEST_CONNECT_RETRY_MS) { sessionConnection(vm) }
+                } catch (retryFailure: Throwable) {
+                    retryFailure.addSuppressed(stopped)
+                    throw retryFailure
                 }
             }
-            pendingSessionConnection.set(boot.awaitSessiond(BOOT_TIMEOUT_MS, GUEST_CONNECT_RETRY_MS) {
-                sessionConnection(vm)
-            })
+            pendingSessionConnection.set(connection)
             check(machine === vm) { "AVF stopped while connecting to the Linux session daemon" }
             Log.i(TAG, "vm.sessiond duration_ms=${SystemClock.elapsedRealtime() - bootStartedAt} reused=${!startedHere}")
             startedNewVm = startedHere
@@ -394,5 +420,6 @@ class AospAvfPlatformDriver(
         const val GUEST_CONNECT_TIMEOUT_MS = 60_000L
         const val PLATFORM_CONNECT_TIMEOUT_MS = 10_000L
         const val GUEST_CONNECT_RETRY_MS = 500L
+        const val EARLY_STOP_RETRY_DELAY_MS = 2_000L
     }
 }
