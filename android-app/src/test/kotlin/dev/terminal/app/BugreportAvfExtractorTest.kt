@@ -2,45 +2,64 @@ package dev.terminal.app
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
 import org.junit.Test
 
 class BugreportAvfExtractorTest {
-    private fun zip(vararg entries: Pair<String, String>): ByteArrayInputStream {
+    private fun zipBytes(vararg entries: Pair<String, ByteArray>): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
-            for ((name, text) in entries) { zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry() }
+            for ((name, data) in entries) { zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry() }
         }
-        return ByteArrayInputStream(bytes.toByteArray())
+        return bytes.toByteArray()
     }
+    private fun extract(bytes: ByteArray, maxLines: Int = 1_500, maxChars: Int = 120_000) =
+        BugreportAvfExtractor.extract({ ByteArrayInputStream(bytes) }, "picked.txt", maxLines, maxChars)
+    private fun gzip(text: String) = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(text.toByteArray()) } }.toByteArray()
 
-    @Test fun keepsOnlyVirtualizationLinesWithTheirLogSection() {
-        val report = listOf("== dumpstate", "------ SYSTEM LOG (logcat -v threadtime) ------",
-            "12-11 19:40:15.500  1234  1234 I ActivityManager: Start proc for user account@example.com",
-            "12-11 19:40:15.501  5678  5678 E crosvm  : failed to configure tap device: Operation not permitted",
-            "12-11 19:40:15.502  5600  5600 W virtmgr : crosvm exited with status 1",
-            "------ EVENT LOG ------", "unrelated").joinToString("\n")
-        val result = BugreportAvfExtractor.extract(zip("version.txt" to "1", "FS/data/x.txt" to "crosvm elsewhere",
-            "bugreport-m2s-CP4A-2026-12-11.txt" to report))
-        assertEquals("bugreport-m2s-CP4A-2026-12-11.txt", result.entry)
+    private val report = listOf("== dumpstate", "------ SYSTEM LOG (logcat -v threadtime) ------",
+        "12-11 19:40:15.500  1234  1234 I ActivityManager: Start proc for user account@example.com",
+        "12-11 19:40:15.501  5678  5678 E crosvm  : failed to configure tap device: Operation not permitted",
+        "12-11 19:40:15.502  5600  5600 W virtmgr : crosvm exited with status 1",
+        "------ EVENT LOG ------", "unrelated").joinToString("\n")
+
+    @Test fun keepsOnlyVirtualizationLinesWithTheirFileAndLogSection() {
+        val result = extract(zipBytes("version.txt" to "1".toByteArray(), "FS/data/proto.pb" to "crosvm".toByteArray(),
+            "bugreport-m2s-CP4A-2026-12-11.txt" to report.toByteArray()))
+        assertTrue(result.isZip)
         assertEquals(2, result.matchedLines)
-        assertEquals(listOf("------ SYSTEM LOG (logcat -v threadtime) ------",
+        assertEquals(listOf("=== bugreport-m2s-CP4A-2026-12-11.txt", "------ SYSTEM LOG (logcat -v threadtime) ------",
             "12-11 19:40:15.501  5678  5678 E crosvm  : failed to configure tap device: Operation not permitted",
             "12-11 19:40:15.502  5600  5600 W virtmgr : crosvm exited with status 1"), result.text.lines())
         assertFalse(result.text.contains("account@example.com"))
     }
 
+    @Test fun findsReportsInFoldersNestedZipsGzipAndPlainText() {
+        assertEquals(2, extract(zipBytes("dumpState_SM-S947N/dumpstate.log" to report.toByteArray())).matchedLines)
+        val nested = extract(zipBytes("dumpState.zip" to zipBytes("main/bugreport.txt" to report.toByteArray())))
+        assertEquals(listOf("dumpState.zip!/main/bugreport.txt"), nested.scannedFiles)
+        assertEquals(2, nested.matchedLines)
+        assertEquals(2, extract(zipBytes("logs/logcat.log.gz" to gzip(report))).matchedLines)
+        val plain = extract(report.toByteArray())
+        assertFalse(plain.isZip)
+        assertEquals(listOf("picked.txt"), plain.scannedFiles)
+        assertEquals(2, plain.matchedLines)
+    }
+
+    @Test fun anArchiveWithoutTextListsItsEntries() {
+        val result = extract(zipBytes("FS/a.pb" to ByteArray(4), "proto/b.bin" to ByteArray(4)))
+        assertTrue(result.scannedFiles.isEmpty())
+        assertEquals(listOf("FS/a.pb", "proto/b.bin"), result.archiveEntries)
+    }
+
     @Test fun boundsOutputToTheNewestLines() {
-        val report = (1..50).joinToString("\n") { "line $it crosvm ${"x".repeat(20)}" }
-        val result = BugreportAvfExtractor.extract(zip("bugreport-a.txt" to report), maxLines = 10, maxChars = 200)
+        val text = (1..50).joinToString("\n") { "line $it crosvm ${"x".repeat(20)}" }
+        val result = extract(zipBytes("bugreport-a.txt" to text.toByteArray()), maxLines = 10, maxChars = 200)
         assertEquals(50, result.matchedLines)
         assertTrue(result.text.length <= 200)
         assertTrue(result.text.lines().last().startsWith("line 50 "))
-    }
-
-    @Test fun aZipWithoutTheMainReportSaysSo() {
-        assertNull(BugreportAvfExtractor.extract(zip("notes.txt" to "crosvm")).entry)
     }
 }

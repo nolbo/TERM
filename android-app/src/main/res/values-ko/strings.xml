@@ -457,11 +457,11 @@
     <string name="debug_bugreport_extract_summary">개발자 옵션에서 만든 버그 신고 zip을 고르면 crosvm·가상화 서비스·TAP 관련 줄만 기기 안에서 추출해 복사할 수 있습니다.</string>
     <string name="debug_bugreport_extracting">버그 신고를 읽는 중…</string>
     <string name="debug_bugreport_copy">복사</string>
-    <string name="debug_bugreport_not_found">이 zip에서 bugreport-*.txt를 찾지 못했습니다. 개발자 옵션 → 버그 신고로 만든 zip을 선택하세요.</string>
-    <!-- %1$d is the number of scanned lines. -->
-    <string name="debug_bugreport_no_matches">%1$d줄에서 가상화 관련 줄을 찾지 못했습니다. 실패 직후에 버그 신고를 만들어 주세요.</string>
-    <!-- %1$s is the report file name, %2$d scanned lines, %3$d matched lines. -->
-    <string name="debug_bugreport_header">%1$s · %2$d줄 검사 · %3$d줄 일치(최신 순 표시)</string>
+    <string name="debug_bugreport_not_found">이 파일에서 텍스트·로그 파일을 찾지 못했습니다. 아래 파일 목록을 보내 주시면 이 형식을 지원하도록 고칠 수 있습니다.</string>
+    <!-- %1$d is the number of scanned files, %2$d of scanned lines. -->
+    <string name="debug_bugreport_no_matches">파일 %1$d개(%2$d줄)에서 가상화 관련 줄을 찾지 못했습니다. 실패 직후에 버그 신고를 만들어 주세요. 아래는 압축 파일 안의 목록입니다.</string>
+    <!-- %1$d scanned files, %2$d scanned lines, %3$d matched lines. -->
+    <string name="debug_bugreport_header">파일 %1$d개 · %2$d줄 검사 · %3$d줄 일치(최신 순 표시)</string>
     <!-- %1$s is the error. -->
     <string name="debug_bugreport_failed">버그 신고를 읽지 못했습니다: %1$s</string>
     <string name="debug_ui_section">화면 테스트</string>

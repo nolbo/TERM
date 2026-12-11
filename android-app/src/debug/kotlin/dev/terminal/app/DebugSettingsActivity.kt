@@ -53,13 +53,18 @@ class DebugSettingsActivity : TerminalActivity() {
         lifecycleScope.launch {
             bugreportResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    val result = checkNotNull(contentResolver.openInputStream(uri)) { "Cannot open file" }
-                        .use { BugreportAvfExtractor.extract(it) }
+                    val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "report"
+                    val result = BugreportAvfExtractor.extract({
+                        checkNotNull(contentResolver.openInputStream(uri)) { "Cannot open file" }
+                    }, name)
+                    val listing = result.archiveEntries.joinToString("\n")
                     when {
-                        result.entry == null -> getString(R.string.debug_bugreport_not_found)
-                        result.text.isEmpty() -> getString(R.string.debug_bugreport_no_matches, result.scannedLines)
-                        else -> getString(R.string.debug_bugreport_header, result.entry, result.scannedLines, result.matchedLines) +
-                            "\n\n" + result.text
+                        result.scannedFiles.isEmpty() -> getString(R.string.debug_bugreport_not_found) + "\n\n" + listing
+                        result.text.isEmpty() -> getString(R.string.debug_bugreport_no_matches,
+                            result.scannedFiles.size, result.scannedLines) + "\n\n" + listing
+                        else -> getString(R.string.debug_bugreport_header, result.scannedFiles.size,
+                            result.scannedLines, result.matchedLines) + "\n\n" + result.text
                     }
                 }.getOrElse { getString(R.string.debug_bugreport_failed, it.message ?: it.javaClass.simpleName) }
             }
