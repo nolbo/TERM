@@ -31,7 +31,9 @@ class BugreportAvfExtractorTest {
             "bugreport-m2s-CP4A-2026-12-11.txt" to report.toByteArray()))
         assertTrue(result.isZip)
         assertEquals(2, result.matchedLines)
-        assertEquals(listOf("=== bugreport-m2s-CP4A-2026-12-11.txt", "------ SYSTEM LOG (logcat -v threadtime) ------",
+        assertEquals(listOf("=== Key lines (VM launches and exits)",
+            "12-11 19:40:15.502  5600  5600 W virtmgr : crosvm exited with status 1", "",
+            "=== bugreport-m2s-CP4A-2026-12-11.txt", "------ SYSTEM LOG (logcat -v threadtime) ------",
             "12-11 19:40:15.501  5678  5678 E crosvm  : failed to configure tap device: Operation not permitted",
             "12-11 19:40:15.502  5600  5600 W virtmgr : crosvm exited with status 1"), result.text.lines())
         assertFalse(result.text.contains("account@example.com"))
@@ -60,6 +62,14 @@ class BugreportAvfExtractorTest {
         assertTrue(args.length > 1_000)
         val result = extract(zipBytes("dumpstate.txt" to args.toByteArray()))
         assertTrue(result.text.endsWith("\"tap-fd=31\"]"))
+    }
+
+    @Test fun vmLaunchLinesSurviveLaterNoise() {
+        val launch = "20:40:04 I virtmgr : Running crosvm with args: [\"run\", \"--net\", \"tap-fd=9\"]"
+        val noise = (1..500).joinToString("\n") { "dumpsys avf_tap_2058 update $it ${"x".repeat(100)}" }
+        val result = extract(zipBytes("dumpstate.txt" to "$launch\n$noise".toByteArray()), maxChars = 5_000)
+        assertTrue(result.text.startsWith("=== Key lines (VM launches and exits)\n$launch\n"))
+        assertTrue(result.text.length <= 5_000)
     }
 
     @Test fun boundsOutputToTheNewestLines() {

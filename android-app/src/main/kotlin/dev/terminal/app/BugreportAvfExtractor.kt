@@ -30,6 +30,14 @@ internal object BugreportAvfExtractor {
     /** Long enough for virtmgr's full "Running crosvm with args" line (several KB). */
     private const val MAX_LINE_CHARS = 8_000
     private const val MAX_LISTED_ENTRIES = 60
+    /**
+     * VM launches and their failures, kept ahead of the size limit: later dumpsys sections match
+     * many tethering lines and would otherwise push the decisive lines out.
+     */
+    private val KEY_LINES = listOf("Running crosvm with args", "arg parsing failed", "exited with status",
+        "Vhost user device", "Created TAP network interface", "Non-protected virtual machine")
+    private const val MAX_KEY_LINES = 80
+    private const val MAX_KEY_CHARS = 80_000
 
     /** [open] is called again to read a plain text report when the first stream is not a zip. */
     fun extract(open: () -> InputStream, name: String = "report", maxLines: Int = 1_500,
@@ -37,7 +45,9 @@ internal object BugreportAvfExtractor {
         val scan = Scan(maxLines)
         val isZip = open().use { scanZip(it, "", 0, scan) }
         if (!isZip) open().use { scan.text(name, it) }
-        return Result(scan.files, scan.lines, scan.matched, newest(scan.kept, maxChars), scan.entries, isZip)
+        val keyLines = newest(ArrayDeque(scan.key), minOf(MAX_KEY_CHARS, maxChars))
+        val key = if (keyLines.isEmpty()) "" else "=== Key lines (VM launches and exits)\n$keyLines\n\n"
+        return Result(scan.files, scan.lines, scan.matched, key + newest(scan.kept, maxChars - key.length), scan.entries, isZip)
     }
 
     /** Whether [input] contained any zip entry. */
@@ -64,6 +74,7 @@ internal object BugreportAvfExtractor {
 
     private class Scan(private val maxLines: Int) {
         val kept = ArrayDeque<String>()
+        val key = ArrayDeque<String>()
         val files = mutableListOf<String>()
         val entries = mutableListOf<String>()
         var lines = 0L
@@ -82,6 +93,10 @@ internal object BugreportAvfExtractor {
                 val lower = line.lowercase()
                 if (KEYWORDS.none { it in lower }) continue
                 matched++
+                if (KEY_LINES.any { it in line } && line !in key) {
+                    key.addLast(line.take(MAX_LINE_CHARS))
+                    while (key.size > MAX_KEY_LINES) key.removeFirst()
+                }
                 if (!fileEmitted) { add("=== $name"); fileEmitted = true }
                 if (!sectionEmitted && section != null) { add(section); sectionEmitted = true }
                 add(line.take(MAX_LINE_CHARS))
