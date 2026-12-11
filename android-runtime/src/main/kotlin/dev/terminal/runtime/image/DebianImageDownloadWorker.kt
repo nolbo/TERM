@@ -160,7 +160,9 @@ class DebianImageDownloadWorker(
         if (!dev.terminal.image.AvfPackageInitialization.isRequired(root)) return success("already_installed")
         report(AvfImageInstallPhase.BOOT)
         initializeAvfImage(applicationContext, storageId) { phase -> report(phase) }
-        return success("initialized")
+        // The service leaves the refresh pending when guest networking is off.
+        return success(if (dev.terminal.image.AvfPackageInitialization.completedAt(root) == null)
+            STATUS_REFRESH_DEFERRED else "initialized")
     }
 
     private fun downloadArtifact(release: AvfImageRelease, name: String, hash: String, stagingRoot: Path, cacheRoot: Path, index: Int) {
@@ -301,7 +303,8 @@ class DebianImageDownloadWorker(
         private const val KEY_STORAGE_ID = "storage_id"
         private const val KEY_IMAGE_GENERATION = "image_generation"
         private const val KEY_OPERATION = "image_operation"
-        private const val KEY_STATUS = "status"
+        internal const val KEY_STATUS = "status"
+        internal const val STATUS_REFRESH_DEFERRED = "package_refresh_deferred"
         internal const val KEY_ERROR = "error"
         internal const val KEY_REPORT_ID = "report_id"
         private val ARTIFACTS = listOf(AvfImageLayout.KERNEL_IMAGE, AvfImageLayout.INITRD_IMAGE,

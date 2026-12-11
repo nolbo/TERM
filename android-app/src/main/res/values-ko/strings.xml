@@ -245,6 +245,7 @@
     <string name="avf_install_artifact">%1$s · %2$d / 5</string>
     <string name="avf_install_open_progress">AVF Linux 이미지 설치 진행 보기</string>
     <string name="avf_install_background_note">화면을 닫아도 설치는 계속됩니다. 해당 AVF 실행환경 상세에서 진행 상황을 확인할 수 있습니다.</string>
+    <string name="avf_install_refresh_deferred_note">배포판 이미지가 준비되었습니다. 게스트 네트워크가 꺼져 있어 패키지 목록 갱신은 건너뛰었으며, 게스트 네트워크를 켠 뒤 처음 시작할 때 진행합니다.</string>
     <string name="avf_install_complete_note">배포판 이미지가 준비되었습니다. AVF 프로필로 세션을 열 수 있습니다.</string>
     <string name="avf_install_retry_note">오류 확인 후 AVF 실행환경 상세에서 재시도하세요. 이미지가 있으면 패키지 목록 초기화만 재시도합니다.</string>
     <string name="avf_install_download_note">표시된 용량과 진행률은 현재 다운로드 중인 압축 이미지 기준입니다.</string>

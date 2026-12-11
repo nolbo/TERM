@@ -86,6 +86,15 @@ class AvfImageInstallMonitorTest {
         assertNull(AvfImageInstallMonitor.snapshot(work(WorkInfo.State.RUNNING, progress = output)).reportId)
     }
 
+    @Test fun aDeferredPackageRefreshIsVisibleOnlyOnSuccess() {
+        val deferred = Data.Builder().putString(DebianImageDownloadWorker.KEY_STATUS,
+            DebianImageDownloadWorker.STATUS_REFRESH_DEFERRED).build()
+        assertTrue(AvfImageInstallMonitor.snapshot(work(WorkInfo.State.SUCCEEDED, output = deferred)).packageRefreshDeferred)
+        assertFalse(AvfImageInstallMonitor.snapshot(work(WorkInfo.State.SUCCEEDED,
+            output = Data.Builder().putString(DebianImageDownloadWorker.KEY_STATUS, "initialized").build())).packageRefreshDeferred)
+        assertFalse(AvfImageInstallMonitor.snapshot(work(WorkInfo.State.FAILED, output = deferred)).packageRefreshDeferred)
+    }
+
     @Test fun oversizedUnicodeFailureStillFitsWorkManagerDataAndMarksTruncation() {
         val output = DebianImageDownloadWorker.failureData(data(AvfImageInstallPhase.BOOT), "가".repeat(20_000))
         val failed = AvfImageInstallMonitor.snapshot(work(WorkInfo.State.FAILED, output = output))

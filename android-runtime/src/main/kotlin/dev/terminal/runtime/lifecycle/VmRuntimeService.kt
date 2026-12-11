@@ -1347,7 +1347,9 @@ class VmRuntimeService : Service() {
             try {
                 progress(dev.terminal.runtime.image.AvfImageInstallPhase.BOOT)
                 checkUser(ensureEnvironmentControllerLocked(spec, registry, imageProgress = progress), R.string.l10n_rt_package_init_boot_failed)
-                checkUser(dev.terminal.image.AvfPackageInitialization.completedAt(root) != null, R.string.l10n_rt_package_init_incomplete)
+                // Without guest networking the refresh stays pending for the next start with networking.
+                checkUser(dev.terminal.image.AvfPackageInitialization.completedAt(root) != null || !avfGuestNetworkEnabled(),
+                    R.string.l10n_rt_package_init_incomplete)
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable) {
                     val owner = environmentBackends[environment.id]
@@ -1382,10 +1384,25 @@ class VmRuntimeService : Service() {
         if (!dev.terminal.image.AvfPackageInitialization.isRequired(root) ||
             dev.terminal.image.AvfPackageInitialization.completedAt(root) != null) return
         val avf = owner as? dev.terminal.runtime.avf.AvfBackend ?: error("No AVF initialization owner")
+        if (!avfGuestNetworkEnabled()) {
+            // A refresh without guest networking can only fail, and would block every session start.
+            dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("image.package_refresh.deferred",
+                root.fileName?.toString(), "guest_network_disabled")
+            return
+        }
         progress(dev.terminal.runtime.image.AvfImageInstallPhase.APT_REFRESH)
-        val completedAt = dev.terminal.runtime.image.AvfPackageInitializer.initialize(avf.connectImageInitializer().getOrThrow())
+        val completedAt = try {
+            dev.terminal.runtime.image.AvfPackageInitializer.initialize(avf.connectImageInitializer().getOrThrow())
+        } catch (failure: dev.terminal.protocol.GuestRequestException) {
+            if (dev.terminal.runtime.image.isGuestNetworkFailure(failure.message))
+                throw dev.terminal.runtime.RuntimeUserStateException(R.string.l10n_rt_package_init_network, cause = failure)
+            throw failure
+        }
         dev.terminal.image.AvfPackageInitialization.markComplete(root, completedAt)
     }
+
+    private fun avfGuestNetworkEnabled(): Boolean =
+        getSharedPreferences(RUNTIME_SETTINGS, MODE_PRIVATE).getBoolean(KEY_AVF_NETWORK, true)
 
     private fun launchRuntimeOperation(trackAsWork: Boolean = false, errorOperation: String? = null, block: suspend () -> Unit) {
         scope.launch(Dispatchers.Main.immediate) {

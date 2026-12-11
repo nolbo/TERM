@@ -41,3 +41,11 @@ internal object AvfPackageInitializer {
             }
         }
 }
+
+/** Package manager output for a guest that cannot reach its mirrors (DNS, routing or connection). */
+internal fun isGuestNetworkFailure(output: String?): Boolean {
+    if (output == null) return false
+    return listOf("Temporary failure resolving", "Could not resolve", "Network is unreachable",
+        "No route to host", "Could not connect to", "Failed to connect to", "Connection timed out")
+        .any { output.contains(it, ignoreCase = true) }
+}

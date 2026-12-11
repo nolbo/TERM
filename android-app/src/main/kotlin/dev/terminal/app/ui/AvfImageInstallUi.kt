@@ -68,6 +68,7 @@ internal fun AvfImageInstallProgress(snapshot: AvfImageInstallSnapshot, modifier
             succeeded = snapshot.state == AvfImageInstallState.SUCCEEDED,
             failed = snapshot.state == AvfImageInstallState.FAILED),
         note = stringResource(if (snapshot.active) R.string.install_background_note
+            else if (snapshot.packageRefreshDeferred) R.string.avf_install_refresh_deferred_note
             else if (snapshot.state == AvfImageInstallState.SUCCEEDED) R.string.avf_install_complete_note
             else if (snapshot.state == AvfImageInstallState.CANCELLED) R.string.avf_install_cancelled_note
             else R.string.avf_install_retry_note),

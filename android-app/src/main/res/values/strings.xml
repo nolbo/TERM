@@ -350,6 +350,7 @@
     <string name="avf_install_artifact">%1$s · %2$d / 5</string>
     <string name="avf_install_open_progress">View AVF Linux installation progress</string>
     <string name="avf_install_background_note">Installation continues after closing this screen. View progress in the AVF execution environment details.</string>
+    <string name="avf_install_refresh_deferred_note">The Linux image is ready. Guest networking is off, so the package list refresh was skipped; it runs on the first start after guest networking is turned on.</string>
     <string name="avf_install_complete_note">The Linux image is ready. Open a session with an AVF profile.</string>
     <string name="avf_install_retry_note">Check the error and retry in AVF environment details. An installed image retries only package-list initialization.</string>
     <string name="avf_install_download_note">The size and percentage refer to the compressed image currently downloading.</string>

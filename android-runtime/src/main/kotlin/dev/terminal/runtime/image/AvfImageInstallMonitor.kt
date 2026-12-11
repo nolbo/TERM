@@ -23,6 +23,8 @@ data class AvfImageInstallSnapshot(
     val operation: String = "install",
     /** The stored installation failure report, when this attempt failed and one was recorded. */
     val reportId: String? = null,
+    /** Installed, but the package index refresh waits for a start with guest networking. */
+    val packageRefreshDeferred: Boolean = false,
 ) {
     val active get() = state in setOf(AvfImageInstallState.WAITING, AvfImageInstallState.RUNNING, AvfImageInstallState.RETRYING)
     // This measures the current compressed download, never the entire installation.
@@ -80,7 +82,9 @@ class AvfImageInstallMonitor(context: Context) {
                 work.tags.firstOrNull { it.startsWith(REQUESTED_TAG) }?.removePrefix(REQUESTED_TAG)
                     ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
                 work.tags.firstOrNull { it.startsWith(OPERATION_TAG) }?.removePrefix(OPERATION_TAG) ?: "install",
-                data.getString(DebianImageDownloadWorker.KEY_REPORT_ID)?.takeIf { finished })
+                data.getString(DebianImageDownloadWorker.KEY_REPORT_ID)?.takeIf { finished },
+                state == AvfImageInstallState.SUCCEEDED &&
+                    data.getString(DebianImageDownloadWorker.KEY_STATUS) == DebianImageDownloadWorker.STATUS_REFRESH_DEFERRED)
         }
     }
 }
