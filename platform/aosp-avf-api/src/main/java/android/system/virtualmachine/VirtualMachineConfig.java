@@ -6,6 +6,7 @@ public final class VirtualMachineConfig {
     public static final int CPU_TOPOLOGY_ONE_CPU = 0;
     public static final int CPU_TOPOLOGY_MATCH_HOST = 1;
     public static final int DEBUG_LEVEL_NONE = 0;
+    public static final int DEBUG_LEVEL_FULL = 1;
     public static final class Builder {
         public Builder(android.content.Context context) { throw new UnsupportedOperationException("Compile-only API"); }
         public Builder setProtectedVm(boolean enabled) { throw new UnsupportedOperationException("Compile-only API"); }

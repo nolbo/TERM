@@ -16,6 +16,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import dev.terminal.runtime.avf.system.AvfBootExperiments
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -92,6 +97,22 @@ class DebugSettingsActivity : TerminalActivity() {
                         }
                     }
                     item {
+                        Section(R.string.debug_avf_experiments) {
+                            var experiments by remember { mutableStateOf(AvfBootExperiments.read(filesDir)) }
+                            fun save(next: AvfBootExperiments.Settings) {
+                                runCatching { AvfBootExperiments.write(filesDir, next) }
+                                    .onSuccess { experiments = next }
+                                    .onFailure { Toast.makeText(this@DebugSettingsActivity, it.message, Toast.LENGTH_LONG).show() }
+                            }
+                            SwitchRow(R.string.debug_avf_debug_full, R.string.debug_avf_debug_full_summary, experiments.debugLevelFull) {
+                                save(experiments.copy(debugLevelFull = it))
+                            }
+                            SwitchRow(R.string.debug_avf_balloon, R.string.debug_avf_balloon_summary, experiments.autoMemoryBalloon) {
+                                save(experiments.copy(autoMemoryBalloon = it))
+                            }
+                        }
+                    }
+                    item {
                         Section(R.string.debug_build_device) {
                             info.forEach { (label, value) ->
                                 ListItem(supportingContent = { SelectionContainer { Text(value) } },
@@ -112,6 +133,14 @@ class DebugSettingsActivity : TerminalActivity() {
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             SettingsGroup(content = content)
         }
+    }
+
+    @Composable
+    private fun SwitchRow(title: Int, summary: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+        ListItem(onClick = { onChange(!checked) }, supportingContent = { Text(stringResource(summary)) },
+            trailingContent = { Switch(checked = checked, onCheckedChange = null) }, verticalAlignment = Alignment.CenterVertically,
+            shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
+            modifier = Modifier.fillMaxWidth()) { Text(stringResource(title)) }
     }
 
     @Composable

@@ -102,7 +102,9 @@ class AospAvfPlatformDriver(
         dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("vm.start", config.instanceId,
             details = mapOf("memory_mib" to config.memoryMib.toString(), "cpu_policy" to if (config.cpuCount == 1) "single" else "host",
                 "network" to config.enableNetwork.toString(), "protected" to config.protectedVm.toString(),
-                "resume_version" to sessionResumeVersion.toString()))
+                "resume_version" to sessionResumeVersion.toString()) + AvfBootExperiments.read(appContext.filesDir).let {
+                    if (it.active) mapOf("experiment_debug_full" to it.debugLevelFull.toString(),
+                        "experiment_balloon" to it.autoMemoryBalloon.toString()) else emptyMap() })
         startedNewVm = false
         val bootStartedAt = SystemClock.elapsedRealtime()
         var nextMachine: VirtualMachine? = null
@@ -321,6 +323,7 @@ class AospAvfPlatformDriver(
         dev.terminal.runtime.vsock.GuestConnectionOpener.openSuspending(PLATFORM_CONNECT_TIMEOUT_MS) { vm.connectVsock(port) }
 
     private fun buildConfig(config: RuntimeConfig): VirtualMachineConfig = requireAvfPlatformApi {
+        val experiments = AvfBootExperiments.read(appContext.filesDir)
         val image = AvfImageLayout(Paths.get(config.imageDirectory))
         val customImage = VirtualMachineCustomImageConfig.Builder()
             .setName(vmName(config))
@@ -332,7 +335,7 @@ class AospAvfPlatformDriver(
             .addParam("console=hvc0")
             .addParam("systemd.hostname=localhost")
             .useNetwork(config.enableNetwork)
-            .useAutoMemoryBalloon(true)
+            .useAutoMemoryBalloon(experiments.autoMemoryBalloon)
             // The guest fstab is part of the signed image contract: vda=system, vdb=home, vdc=config.
             .addDisk(VirtualMachineCustomImageConfig.Disk.RODisk(image.systemImage.toString()))
             .addDisk(VirtualMachineCustomImageConfig.Disk.RWDisk(image.homeImage.toString()))
@@ -355,7 +358,8 @@ class AospAvfPlatformDriver(
                 },
             )
             .setCustomImageConfig(customImage.build())
-            .setDebugLevel(VirtualMachineConfig.DEBUG_LEVEL_NONE)
+            .setDebugLevel(if (experiments.debugLevelFull) VirtualMachineConfig.DEBUG_LEVEL_FULL
+                else VirtualMachineConfig.DEBUG_LEVEL_NONE)
             .setVmOutputCaptured(false)
             .setConnectVmConsole(false)
             .build()

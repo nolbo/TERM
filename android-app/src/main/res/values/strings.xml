@@ -251,6 +251,11 @@
     <string name="settings_labs_description">These features are experimental and may change or be removed without notice.</string>
     <string name="labs_ue2_engine">Use the new Userspace Linux engine (ue2)</string>
     <string name="labs_ue2_engine_support">When you create an execution environment, you can choose Userspace Linux with the new engine (ue2). Older app versions can\'t restore backups of environments that use it.</string>
+    <string name="debug_avf_experiments">AVF boot experiments</string>
+    <string name="debug_avf_debug_full">VM debug level FULL</string>
+    <string name="debug_avf_debug_full_summary">Boot with the debug level the platform Linux Terminal uses. Applies only to a newly created AVF environment; an existing VM keeps its debug level.</string>
+    <string name="debug_avf_balloon">Automatic memory balloon</string>
+    <string name="debug_avf_balloon_summary">Turn off to boot without the automatic memory balloon. Applies from the next VM start.</string>
     <string name="debug_ui_section">Screen tests</string>
     <string name="debug_recreate_activity">Recreate debug screen</string>
     <string name="debug_recreate_activity_summary">Recreate this screen to check scroll position restoration.</string>
