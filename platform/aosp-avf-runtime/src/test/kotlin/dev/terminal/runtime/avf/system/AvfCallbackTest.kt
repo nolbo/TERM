@@ -32,12 +32,4 @@ class AvfCallbackTest {
         assertEquals("AVF stopped (reason 2 UNKNOWN)", failure.message)
         assertEquals("CODE_42", avfStopReasonName(42))
     }
-
-    @Test fun onlyAnEarlyHostSideStopIsRetried() {
-        for (reason in listOf(0, 2, 4, 6)) assertTrue(isRetryableEarlyAvfStop(reason, 108))
-        // Guest shutdown/reboot, a kill or a lost service are not transient crosvm start failures.
-        for (reason in listOf(-1, 1, 3, 5, 7, 16)) assertFalse(isRetryableEarlyAvfStop(reason, 108))
-        assertFalse(isRetryableEarlyAvfStop(2, EARLY_AVF_STOP_WINDOW_MS + 1))
-        assertFalse(isRetryableEarlyAvfStop(2, -1))
-    }
 }

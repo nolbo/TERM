@@ -76,12 +76,3 @@ internal class AvfPlatformStopException(val reason: Int) :
     override val messageRes: Int get() = dev.terminal.runtime.R.string.l10n_rt_avf_platform_stopped
     override val formatArgs: List<Any> get() = listOf("$reason ${avfStopReasonName(reason)}")
 }
-
-/**
- * A new boot the host tore down before the guest could connect, for a host-side reason (crosvm or
- * virtualization service failure, not a guest shutdown/reboot or a kill). Retried once.
- */
-internal fun isRetryableEarlyAvfStop(reason: Int, runElapsedMs: Long): Boolean =
-    reason in setOf(0, 2, 4, 6) && runElapsedMs in 0..EARLY_AVF_STOP_WINDOW_MS
-
-internal const val EARLY_AVF_STOP_WINDOW_MS = 10_000L
