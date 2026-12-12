@@ -734,7 +734,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             supportingContent = { SelectionContainer { Text(value) } },
             trailingContent = {
                 IconButton(onClick = { copyToClipboard(context, title, value, snackbar) }, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_content_copy_24), stringResource(R.string.env_copy_value, title))
+                    Icon(painterResource(R.drawable.ic_term_content_copy), stringResource(R.string.env_copy_value, title))
                 }
             }, verticalAlignment = Alignment.CenterVertically) { Text(title) }
     }
@@ -744,13 +744,13 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         HorizontalFloatingToolbar(expanded = true) {
             if (canStart || starting) FloatingToolbarAction(
                 stringResource(if (starting) R.string.environment_starting else R.string.environment_start),
-                R.drawable.ic_material_symbol_play_arrow_24,
+                R.drawable.ic_term_play_arrow,
                 enabled = enabled && !starting, onClick = onStart, iconSize = 32.dp, loading = starting)
-            if (canStop && !starting) FloatingToolbarAction(stringResource(R.string.environment_stop), R.drawable.ic_material_symbol_stop_24,
+            if (canStop && !starting) FloatingToolbarAction(stringResource(R.string.environment_stop), R.drawable.ic_term_stop,
                 enabled = enabled, onClick = onStop)
             // Only separates Delete from run actions; it never leads the toolbar.
             if (canStart || canStop || starting) FloatingToolbarSeparator()
-            FloatingToolbarAction(stringResource(R.string.storage_delete), R.drawable.ic_material_symbol_delete_24,
+            FloatingToolbarAction(stringResource(R.string.storage_delete), R.drawable.ic_term_delete,
                 enabled = enabled && canDelete, onClick = onDelete, destructive = true)
         }
     }
@@ -769,7 +769,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         }
     }
     @Composable private fun EnvironmentChevron() {
-        Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
+        Icon(painterResource(R.drawable.ic_term_chevron_right), null)
     }
 
     override fun onStop() {

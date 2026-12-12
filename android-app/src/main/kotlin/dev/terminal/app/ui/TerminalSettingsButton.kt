@@ -21,7 +21,7 @@ internal fun TerminalSettingsButton(onSettings: () -> Unit, modifier: Modifier =
             haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
             onSettings()
         }, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(R.drawable.ic_material_symbol_settings_24), stringResource(R.string.settings), tint = tint)
+            Icon(painterResource(R.drawable.ic_term_settings), stringResource(R.string.settings), tint = tint)
         }
     }
 }

@@ -206,7 +206,7 @@ internal fun ToolbarSessionsTool(
                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                     onClose()
                 }, enabled = sessionsActive, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
+                    Icon(painterResource(R.drawable.ic_term_arrow_back),
                         stringResource(R.string.session_tab_switcher_close), tint = colors.appBarIcon)
                 }
                 // Taller tabs at large font scales are clamped to the header by its constraints.
@@ -246,7 +246,7 @@ internal fun ToolbarSessionsTool(
                             onRunWorkspaceStartups()
                         }, enabled = sessionsActive && workspaceSessionStateKnown,
                             shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
+                            Icon(painterResource(R.drawable.ic_term_play_arrow),
                                 stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
                         }
                     }
@@ -257,8 +257,8 @@ internal fun ToolbarSessionsTool(
                     }, enabled = tabsActive && (emptyTemporaryWorkspace != null || sessions.any {
                         it.id !in terminatingSessionIds && (!it.pendingLaunch || it.launchError != null)
                     }), shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(if (emptyTemporaryWorkspace != null) R.drawable.ic_material_symbol_delete_24
-                            else R.drawable.ic_material_symbol_close_24),
+                        Icon(painterResource(if (emptyTemporaryWorkspace != null) R.drawable.ic_term_delete
+                            else R.drawable.ic_term_close),
                             if (emptyTemporaryWorkspace != null)
                                 stringResource(R.string.workspace_delete_temporary_description, emptyTemporaryWorkspace.name)
                             else stringResource(R.string.workspace_close_sessions_description, workspaceFilterName(workspaceState)),
@@ -269,7 +269,7 @@ internal fun ToolbarSessionsTool(
                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                     onNew()
                 }, enabled = sessionsActive, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_add_24), stringResource(R.string.new_session), tint = colors.appBarIcon)
+                    Icon(painterResource(R.drawable.ic_term_add), stringResource(R.string.new_session), tint = colors.appBarIcon)
                 }
                 TerminalSettingsButton(onSettings, enabled = sessionsActive, tint = colors.appBarIcon)
             } }
@@ -422,7 +422,7 @@ internal fun FloatingSessionBar(
                             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                             onRunWorkspaceStartups()
                         }, enabled = active && workspaceSessionStateKnown && runStartups, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
+                            Icon(painterResource(R.drawable.ic_term_play_arrow),
                                 stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
                         }
                     }
@@ -431,7 +431,7 @@ internal fun FloatingSessionBar(
                             haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                             if (onPrepareNewSessionMenu()) newSessionMenu = true
                         }, enabled = active, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(R.drawable.ic_material_symbol_add_24),
+                            Icon(painterResource(R.drawable.ic_term_add),
                                 stringResource(R.string.new_session), tint = colors.appBarIcon)
                         }
                         NewSessionMenu(newSessionMenu && active, { newSessionMenu = false }, selectedWorkspace,
@@ -529,7 +529,7 @@ internal fun SessionProfilePicker(
                 haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                 onDismissProfilePicker()
             }, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
+                Icon(painterResource(R.drawable.ic_term_arrow_back),
                     stringResource(R.string.back), tint = colors.appBarIcon)
             }
             Text(stringResource(R.string.new_session), style = MaterialTheme.typography.titleMedium,
@@ -576,7 +576,7 @@ internal fun SessionProfilePicker(
                     }, enabled = enabled, shapes = ButtonDefaults.shapes(),
                         colors = ButtonDefaults.textButtonColors(contentColor = colors.foreground),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        Icon(painterResource(R.drawable.ic_material_symbol_add_24), null)
+                        Icon(painterResource(R.drawable.ic_term_add), null)
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.create_profile))
                     }
@@ -893,7 +893,7 @@ private fun SessionToolTab(
                     shape = CircleShape,
                     enabled = menuEnabled,
                 ) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_more_vert_24), menuLabel)
+                    Icon(painterResource(R.drawable.ic_term_more_vert), menuLabel)
                 }
                 SessionWorkspaceMenu(
                     expanded = menuExpanded && menuEnabled,
@@ -922,7 +922,7 @@ private fun SessionToolTab(
                 // A preparing AVF launch can be cancelled from its tab.
                 enabled = enabled && (compactExpansion == null || selected) && session.id !in terminatingSessionIds,
             ) {
-                Icon(painterResource(R.drawable.ic_material_symbol_close_24), stringResource(R.string.terminate_session_description, sessionTitle))
+                Icon(painterResource(R.drawable.ic_term_close), stringResource(R.string.terminate_session_description, sessionTitle))
             } }
         }
     }
@@ -947,7 +947,7 @@ private fun SplitTabActions(session: SessionUi, modifier: Modifier, enabled: Boo
     Box(modifier.clip(shape).background(container)) {
         IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); expanded = true },
             modifier = Modifier.fillMaxSize(), enabled = enabled, shape = CircleShape) {
-            Icon(painterResource(R.drawable.ic_material_symbol_more_vert_24), label, tint = foreground)
+            Icon(painterResource(R.drawable.ic_term_more_vert), label, tint = foreground)
         }
         SessionWorkspaceMenu(expanded = expanded && enabled,
             onRename = { expanded = false; onRename(session) }, onMove = { expanded = false; onMove(session) },
@@ -969,7 +969,7 @@ internal fun SplitSessionMenu(session: SessionUi, state: TerminalPaneState, canS
         } else {
             DropdownMenuItem(shape = MaterialTheme.shapes.extraLarge,
                 text = { Text(stringResource(R.string.terminal_open_split)) }, enabled = canSplit,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_terminal_split), null,
+                leadingIcon = { Icon(painterResource(R.drawable.ic_term_terminal_split), null,
                     Modifier.size(MenuDefaults.LeadingIconSize)) }, onClick = onSplit)
         }
     }
@@ -990,7 +990,7 @@ internal fun SplitPaneActions(selectedDirection: SplitDirection, onDirection: (S
                     colors = IconButtonDefaults.iconToggleButtonColors(
                         checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                         checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
-                    Icon(painterResource(R.drawable.ic_terminal_split), label,
+                    Icon(painterResource(R.drawable.ic_term_terminal_split), label,
                         Modifier.size(24.dp).rotate(if (direction == SplitDirection.Stacked) 90f else 0f))
                 }
             }
@@ -998,7 +998,7 @@ internal fun SplitPaneActions(selectedDirection: SplitDirection, onDirection: (S
         val unsplitLabel = stringResource(R.string.terminal_unsplit)
         SplitMenuTooltip(unsplitLabel) {
             IconButton(onClick = onUnsplit, modifier = Modifier.size(48.dp), shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(R.drawable.ic_terminal_single), unsplitLabel, Modifier.size(24.dp))
+                Icon(painterResource(R.drawable.ic_term_terminal_single), unsplitLabel, Modifier.size(24.dp))
             }
         }
     }

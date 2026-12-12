@@ -213,7 +213,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                 trailingIcon = if (query.isEmpty()) null else ({
                     IconButton(onClick = { query = "" }, enabled = active, shapes = IconButtonDefaults.shapes(),
                         colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onContainer)) {
-                        Icon(painterResource(R.drawable.ic_material_symbol_close_24),
+                        Icon(painterResource(R.drawable.ic_term_close),
                             stringResource(R.string.settings_search_clear))
                     }
                 }),
@@ -249,7 +249,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                             SplitButtonDefaults.TonalLeadingButton(onClick = { menu = true }, enabled = active,
                                 colors = buttonColors, contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier.size(48.dp).semantics { contentDescription = scopeLabel }) {
-                                Icon(painterResource(R.drawable.ic_material_symbol_filter_alt_24), null, Modifier.size(24.dp))
+                                Icon(painterResource(R.drawable.ic_term_filter_alt), null, Modifier.size(24.dp))
                             }
                         }
                     },
@@ -261,7 +261,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                                 modifier = Modifier.size(48.dp).semantics {
                                     contentDescription = menuLabel; stateDescription = scopeLabel
                                 }) {
-                                Icon(painterResource(R.drawable.ic_material_symbol_expand_more_24), null,
+                                Icon(painterResource(R.drawable.ic_term_expand_more), null,
                                     Modifier.size(24.dp).rotate(menuRotation))
                             }
                         }
@@ -275,7 +275,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                                 text = { Text(stringResource(scope.title)) },
                                 onClick = { searchScope = scope; menu = false },
                                 trailingContent = { if (scope == searchScope) Icon(
-                                    painterResource(R.drawable.ic_material_symbol_check_24), null,
+                                    painterResource(R.drawable.ic_term_check), null,
                                     modifier = Modifier.size(MenuDefaults.TrailingIconSize)) })
                         }
                     }
@@ -359,8 +359,8 @@ private fun HistoryNavigationButton(edge: Boolean, next: Boolean, enabled: Boole
             colors = IconButtonDefaults.iconButtonColors(contentColor = colors.foreground,
                 disabledContentColor = colors.foreground.copy(alpha = 0.38f)),
             modifier = Modifier.size(48.dp)) {
-            Icon(painterResource(if (edge) R.drawable.ic_material_symbol_chevron_line_down_24
-                else R.drawable.ic_material_symbol_expand_more_24), label,
+            Icon(painterResource(if (edge) R.drawable.ic_term_chevron_line_down
+                else R.drawable.ic_term_expand_more), label,
                 Modifier.rotate(if (next) 0f else 180f))
         }
     }
@@ -411,9 +411,9 @@ private fun HistoryCommandRow(command: HistoryCommand, selected: Boolean, enable
                         tooltip = { PlainTooltip { Text(status) } }, state = rememberTooltipState()) {
                         Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                             Icon(painterResource(when (command.status) {
-                                HistoryCommandStatus.Running -> R.drawable.ic_material_symbol_play_arrow_24
-                                HistoryCommandStatus.Completed -> R.drawable.ic_material_symbol_check_circle_24
-                                HistoryCommandStatus.Failed -> R.drawable.ic_material_symbol_block_24
+                                HistoryCommandStatus.Running -> R.drawable.ic_term_play_arrow
+                                HistoryCommandStatus.Completed -> R.drawable.ic_term_check_circle
+                                HistoryCommandStatus.Failed -> R.drawable.ic_term_block
                             }), null, Modifier.size(24.dp), tint = if (failed) failureColor else LocalContentColor.current)
                         }
                     }
@@ -470,7 +470,7 @@ private fun HistoryCopyButton(label: String, enabled: Boolean, foreground: Color
         }, enabled = enabled, shapes = IconButtonDefaults.shapes(),
             colors = IconButtonDefaults.iconButtonColors(contentColor = foreground,
                 disabledContentColor = foreground.copy(alpha = 0.38f)), modifier = Modifier.size(48.dp)) {
-            Icon(painterResource(R.drawable.ic_material_symbol_content_copy_24), label, Modifier.size(24.dp))
+            Icon(painterResource(R.drawable.ic_term_content_copy), label, Modifier.size(24.dp))
         }
     }
 }

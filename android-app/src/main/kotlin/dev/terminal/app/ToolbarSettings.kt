@@ -239,7 +239,7 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
                                                 })
                                             }
                                         }, contentAlignment = Alignment.Center) {
-                                        Icon(painterResource(R.drawable.ic_toolbar_drag), null, Modifier.size(20.dp))
+                                        Icon(painterResource(R.drawable.ic_term_toolbar_drag), null, Modifier.size(20.dp))
                                     }
                                 }
                             }
@@ -247,13 +247,13 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
                             val trailingWidth by animateDpAsState(if (editing) 48.dp else 24.dp,
                                 MaterialTheme.motionScheme.defaultSpatialSpec(), label = "toolbarActionWidth")
                             Box(Modifier.width(trailingWidth).height(48.dp), contentAlignment = Alignment.Center) {
-                                if (tool.settings != null) Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null,
+                                if (tool.settings != null) Icon(painterResource(R.drawable.ic_term_chevron_right), null,
                                     Modifier.graphicsLayer { alpha = 1f - editAlpha })
                                 if (tool.removable && (editing || editAlpha > 0.01f)) IconButton(onClick = {
                                     cancel()
                                     onUpdate(if (added) config.removeTool(id) else config.addTool(id))
                                 }, modifier = Modifier.graphicsLayer { alpha = editAlpha }, enabled = editing && dragging == null) {
-                                    Icon(painterResource(if (added) R.drawable.ic_toolbar_remove else R.drawable.ic_material_symbol_add_24),
+                                    Icon(painterResource(if (added) R.drawable.ic_term_toolbar_remove else R.drawable.ic_term_add),
                                         stringResource(if (added) R.string.toolbar_remove else R.string.toolbar_add, name))
                                 }
                             }

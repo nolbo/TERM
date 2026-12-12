@@ -60,8 +60,8 @@ class ProfilesActivity : TerminalActivity() {
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ProfileSection(R.string.profiles) {
                         ListItem(onClick = { startActivity(Intent(this@ProfilesActivity, ProfileEditActivity::class.java)) },
-                            leadingContent = { Icon(painterResource(R.drawable.ic_material_symbol_add_24), null) },
-                            trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) },
+                            leadingContent = { Icon(painterResource(R.drawable.ic_term_add), null) },
+                            trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
                             shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(stringResource(R.string.add_profile)) }

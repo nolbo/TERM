@@ -1,7 +1,7 @@
 # TERM Cell 디자인 언어
 
 > 상태: **부분 적용.** 제품 앱(`android-app`, `ui/TermDesign.kt`)에는 다음이 적용되었다:
-> TERM 다크 색상표(파란색 primary, 상태 파랑 = primary 톤), `TermLoadingIndicator`, 열린 세션이 없는 화면의
+> TERM 다크 색상표(파란색 primary, 상태 파랑 = primary 톤), `TermLoadingIndicator`, TERM UI 아이콘 세트, 열린 세션이 없는 화면의
 > 생겨나는 빛번짐과 온보딩 화면의 빛번짐. 데모의 화면 시안(셀 커서, 탭의 LinkIndicator·ReadyIndicator,
 > 실행 시퀀스 등)과 라이트 스킴은 적용하지 않았다. 제품 규칙의 권위 문서는 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)와
 > [DESIGN.md](DESIGN.md)이며, 시안과 동작은 독립 데모 앱 `:design-lab`(`dev.terminal.designlab`)에서 확인한다.
@@ -158,6 +158,15 @@ M3 emphasized 곡선 `cubic(0.2, 0, 0, 1)`으로 키프레임한다. 한 동작�
 
 셀 16dp → 모서리 3.2dp·점 6.4dp(상태 그래픽), 셀 40dp → 모서리 8dp(extra key).
 TERM 표면·카드의 테두리 반경에도 셀 비율(0.2)을 적용할 수 있다. M3 컴포넌트의 형태는 바꾸지 않는다.
+
+### 아이콘
+
+TERM은 앱 UI 아이콘을 폰트에서 고르지 않고 직접 그린다(`ic_term_*`, 43개). 24 그리드, 1.5 두께 선(Material Symbols
+기본 약 2보다 얇게), 둥근 끝과 둥근 꺾임, Material보다 더 둥근 모서리(둥근 사각형 반경 3~3.5, 꺾인 선의 모서리 1.6~2.6),
+지름 2.4의 채운 점. 분할 터미널 아이콘은 아이콘 셀 모티프를 따라 두 셀로 그린다. 모든 아이콘은
+`tools/icons/generate_term_icons.py`의 기본 도형(선·둥근 꺾은선·둥근 사각형·원·호)으로 정의되어 일관성을 유지하고,
+VectorDrawable은 생성 결과물이다. 사용자가 고르는 프로필·워크스페이스 아이콘 라이브러리와 배포판·실행환경·알림 로고는
+대상이 아니다. 데모 앱 부품 화면에서 전체 세트를 확인할 수 있다.
 
 ## 6. 컴포넌트 (데모 구현)
 

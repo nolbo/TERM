@@ -88,7 +88,7 @@ class PaletteEditorActivity : TerminalActivity() {
                     val savedMessage = stringResource(R.string.settings_saved)
                     val failedMessage = stringResource(R.string.base_error_generic)
                     HorizontalFloatingToolbar(expanded = true) {
-                        FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
+                        FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_term_save,
                             enabled = changed, onClick = {
                                 if (returnsPalette) {
                                     setResult(RESULT_OK, android.content.Intent().putStringArrayListExtra(EXTRA_PALETTE, ArrayList(colors)))

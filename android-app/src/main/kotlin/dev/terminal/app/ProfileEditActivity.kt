@@ -587,13 +587,13 @@ private class ProfileFieldAnchors {
     onDelete: () -> Unit,
 ) {
     HorizontalFloatingToolbar(expanded = true) {
-        FloatingToolbarAction(stringResource(R.string.profile_save), R.drawable.ic_material_symbol_save_24,
+        FloatingToolbarAction(stringResource(R.string.profile_save), R.drawable.ic_term_save,
             enabled = dirty && !saving, onClick = onSave)
         // Stays enabled while there are unsaved edits so a tap can explain why it cannot copy yet.
-        FloatingToolbarAction(stringResource(R.string.profile_duplicate), R.drawable.ic_material_symbol_content_copy_24,
+        FloatingToolbarAction(stringResource(R.string.profile_duplicate), R.drawable.ic_term_content_copy,
             enabled = !saving, onClick = onDuplicate)
         FloatingToolbarSeparator()
-        FloatingToolbarAction(stringResource(R.string.profile_delete), R.drawable.ic_material_symbol_delete_24,
+        FloatingToolbarAction(stringResource(R.string.profile_delete), R.drawable.ic_term_delete,
             enabled = !saving, onClick = onDelete, destructive = true)
     }
 }

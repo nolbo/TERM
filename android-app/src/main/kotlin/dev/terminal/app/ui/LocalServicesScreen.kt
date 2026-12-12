@@ -61,7 +61,7 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
                 Spacer(Modifier.height(20.dp))
                 SettingsGroup {
                     ListItem(onClick = onRefresh, enabled = !loading,
-                        leadingContent = { Icon(painterResource(R.drawable.ic_material_symbol_refresh_24), null) },
+                        leadingContent = { Icon(painterResource(R.drawable.ic_term_refresh), null) },
                         supportingContent = if (loading) { { LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp)) } } else null,
                         shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -138,15 +138,15 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
                 if (selected.androidAddress != null || selected.browserUrl != null || canEdit) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         selected.androidAddress?.let { address ->
-                            DetailAction(R.string.local_services_copy_address, R.drawable.ic_material_symbol_content_copy_24) { copyValue(address) }
+                            DetailAction(R.string.local_services_copy_address, R.drawable.ic_term_content_copy) { copyValue(address) }
                             selected.hostPort?.let { hostPort ->
-                                DetailAction(R.string.local_services_copy_port, R.drawable.ic_material_symbol_content_copy_24) { copyValue(hostPort.toString()) }
+                                DetailAction(R.string.local_services_copy_port, R.drawable.ic_term_content_copy) { copyValue(hostPort.toString()) }
                             }
                         }
-                        if (selected.browserUrl != null) DetailAction(R.string.local_services_open_browser, R.drawable.ic_material_symbol_link_24) {
+                        if (selected.browserUrl != null) DetailAction(R.string.local_services_open_browser, R.drawable.ic_term_link) {
                             browse(selected)
                         }
-                        if (canEdit) DetailAction(R.string.local_services_edit_mapping, R.drawable.ic_material_symbol_edit_24, enabled = !saving) {
+                        if (canEdit) DetailAction(R.string.local_services_edit_mapping, R.drawable.ic_term_edit, enabled = !saving) {
                             onDismissError(); editorId = selected.id; selectedId = null
                         }
                     }
@@ -255,9 +255,9 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
     return listOf(observation, forwarding, service.error?.let { errorLabel(it) }.orEmpty()).filter(String::isNotEmpty).distinct().joinToString(" · ")
 }
 private fun statusIcon(service: LocalService) = when {
-    service.error != null -> R.drawable.ic_app_info_24
-    service.forwarding == ForwardingState.ACTIVE -> R.drawable.ic_material_symbol_check_circle_24
-    else -> R.drawable.ic_material_symbol_lan_24
+    service.error != null -> R.drawable.ic_term_app_info
+    service.forwarding == ForwardingState.ACTIVE -> R.drawable.ic_term_check_circle
+    else -> R.drawable.ic_term_lan
 }
 @Composable private fun errorLabel(error: String): String = stringResource(when (error) {
     "PORT_CONFLICT" -> R.string.local_services_conflict

@@ -25,10 +25,10 @@ internal data class SettingsSearchEntry(
 internal val debugSettingsSearchEntries: List<SettingsSearchEntry> = buildList {
     fun entry(title: Int, summary: Int?, section: Int) {
         add(SettingsSearchEntry(title, summary, listOf(R.string.settings_debug_title),
-            SettingsSearchTarget("debug", section), R.drawable.ic_material_symbol_code_24))
+            SettingsSearchTarget("debug", section), R.drawable.ic_term_code))
     }
     add(SettingsSearchEntry(R.string.settings_debug_title, R.string.settings_debug_summary, emptyList(),
-        SettingsSearchTarget("debug"), R.drawable.ic_material_symbol_code_24))
+        SettingsSearchTarget("debug"), R.drawable.ic_term_code))
     entry(R.string.debug_open_setup, R.string.debug_open_setup_summary, 1)
     entry(R.string.debug_recreate_activity, R.string.debug_recreate_activity_summary, 1)
     entry(R.string.debug_copy_info, R.string.debug_copy_info_summary, 2)
@@ -58,31 +58,31 @@ internal data class LocalizedSettingsEntry(
  */
 internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     fun entry(screen: String, title: Int, summary: Int? = null, path: List<Int> = emptyList(),
-              section: Int = 0, icon: Int = R.drawable.ic_material_symbol_settings_24) {
+              section: Int = 0, icon: Int = R.drawable.ic_term_settings) {
         add(SettingsSearchEntry(title, summary, path, SettingsSearchTarget(screen, section), icon))
     }
-    entry("environments", R.string.storage_title, R.string.settings_environments_summary, icon = R.drawable.ic_material_symbol_deployed_code_24)
+    entry("environments", R.string.storage_title, R.string.settings_environments_summary, icon = R.drawable.ic_term_deployed_code)
     entry("environments", R.string.environment_storage_access, R.string.environment_storage_rootless_support,
-        listOf(R.string.storage_title, R.string.environment_permissions), icon = R.drawable.ic_material_symbol_deployed_code_24)
-    entry("profiles", R.string.profiles, R.string.settings_profiles_summary, icon = R.drawable.ic_material_symbol_layers_24)
-    entry("workspaces", R.string.workspaces_title, R.string.settings_workspaces_summary, icon = R.drawable.ic_material_symbol_team_dashboard_24)
-    entry("shared-folders", R.string.shared_folders_title, R.string.settings_shared_folders_summary, icon = R.drawable.ic_material_symbol_folder_data_24)
-    entry("workspaces", R.string.workspace_launches, R.string.workspace_directory_summary, listOf(R.string.workspaces_title), icon = R.drawable.ic_material_symbol_team_dashboard_24)
-    entry("workspaces", R.string.workspace_startup_launches, R.string.workspace_startup_launches_summary, listOf(R.string.workspaces_title, R.string.workspace_launches), icon = R.drawable.ic_material_symbol_team_dashboard_24)
-    entry("backups", R.string.backup_title, R.string.backup_summary, listOf(R.string.storage_title), icon = R.drawable.ic_material_symbol_save_24)
-    entry("backups", R.string.backup_import, R.string.backup_import_summary, listOf(R.string.storage_title, R.string.backup_title), icon = R.drawable.ic_material_symbol_download_24)
-    entry("environments", R.string.backup_create, R.string.backup_data_summary, listOf(R.string.storage_title), icon = R.drawable.ic_material_symbol_save_24)
-    entry("language", R.string.settings_language_title, R.string.settings_language_summary, icon = R.drawable.ic_material_symbol_language_24)
-    entry("terminal", R.string.settings_terminal_title, R.string.settings_terminal_summary, icon = R.drawable.ic_material_symbol_terminal_24)
+        listOf(R.string.storage_title, R.string.environment_permissions), icon = R.drawable.ic_term_deployed_code)
+    entry("profiles", R.string.profiles, R.string.settings_profiles_summary, icon = R.drawable.ic_term_layers)
+    entry("workspaces", R.string.workspaces_title, R.string.settings_workspaces_summary, icon = R.drawable.ic_term_team_dashboard)
+    entry("shared-folders", R.string.shared_folders_title, R.string.settings_shared_folders_summary, icon = R.drawable.ic_term_folder_data)
+    entry("workspaces", R.string.workspace_launches, R.string.workspace_directory_summary, listOf(R.string.workspaces_title), icon = R.drawable.ic_term_team_dashboard)
+    entry("workspaces", R.string.workspace_startup_launches, R.string.workspace_startup_launches_summary, listOf(R.string.workspaces_title, R.string.workspace_launches), icon = R.drawable.ic_term_team_dashboard)
+    entry("backups", R.string.backup_title, R.string.backup_summary, listOf(R.string.storage_title), icon = R.drawable.ic_term_save)
+    entry("backups", R.string.backup_import, R.string.backup_import_summary, listOf(R.string.storage_title, R.string.backup_title), icon = R.drawable.ic_term_download)
+    entry("environments", R.string.backup_create, R.string.backup_data_summary, listOf(R.string.storage_title), icon = R.drawable.ic_term_save)
+    entry("language", R.string.settings_language_title, R.string.settings_language_summary, icon = R.drawable.ic_term_language)
+    entry("terminal", R.string.settings_terminal_title, R.string.settings_terminal_summary, icon = R.drawable.ic_term_terminal)
     entry("rootless", R.string.settings_userspace_title, R.string.settings_rootless_summary, icon = R.drawable.ic_runtime_rootless_group)
-    entry("avf", R.string.settings_avf_title, R.string.settings_avf_summary, icon = R.drawable.ic_material_symbol_memory_24)
-    entry("labs", R.string.settings_labs_title, R.string.settings_labs_summary, icon = R.drawable.ic_material_symbol_science_24)
-    entry("diagnostics", R.string.settings_diagnostics_title, R.string.settings_diagnostics_summary, icon = R.drawable.ic_material_symbol_monitoring_24)
-    entry("updates", R.string.app_updates, R.string.update_settings_summary, icon = R.drawable.ic_material_symbol_download_24)
-    entry("about", R.string.app_info, R.string.app_info_summary, icon = R.drawable.ic_app_info_24)
+    entry("avf", R.string.settings_avf_title, R.string.settings_avf_summary, icon = R.drawable.ic_term_memory)
+    entry("labs", R.string.settings_labs_title, R.string.settings_labs_summary, icon = R.drawable.ic_term_science)
+    entry("diagnostics", R.string.settings_diagnostics_title, R.string.settings_diagnostics_summary, icon = R.drawable.ic_term_monitoring)
+    entry("updates", R.string.app_updates, R.string.update_settings_summary, icon = R.drawable.ic_term_download)
+    entry("about", R.string.app_info, R.string.app_info_summary, icon = R.drawable.ic_term_app_info)
     listOf(R.string.app_version, R.string.app_package_name, R.string.app_build_type, R.string.app_build_number,
         R.string.update_channel_label, R.string.app_build_revision, R.string.open_source_licenses).forEach {
-        entry("about", it, path = listOf(R.string.app_info), icon = R.drawable.ic_app_info_24)
+        entry("about", it, path = listOf(R.string.app_info), icon = R.drawable.ic_term_app_info)
     }
 
     val terminal = listOf(R.string.settings_terminal_title)
@@ -139,7 +139,7 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     entry("environments", R.string.avf_check_updates, R.string.avf_update_check_help, listOf(R.string.storage_title))
     entry("environments", R.string.avf_rollback_image, R.string.avf_rollback_image_help, listOf(R.string.storage_title))
     entry("avf", R.string.local_services_title, R.string.local_services_summary, listOf(R.string.settings_avf_title) + R.string.section_execution, section = 2,
-        icon = R.drawable.ic_material_symbol_lan_24)
+        icon = R.drawable.ic_term_lan)
     val diagnostics = listOf(R.string.settings_diagnostics_title)
     entry("diagnostics-native", R.string.runtime_native_title, R.string.native_diagnostics_description, diagnostics)
     entry("diagnostics-userspace", R.string.userspace_diagnostics_title, R.string.userspace_diagnostics_description, diagnostics)
@@ -155,7 +155,7 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
         entry("diagnostics-userspace", title, path = diagnostics + R.string.userspace_diagnostics_title)
     val userspace = listOf(R.string.settings_userspace_title)
     entry("labs", R.string.labs_ue2_engine, R.string.labs_ue2_engine_support,
-        listOf(R.string.settings_labs_title, R.string.settings_userspace_title), section = 1, icon = R.drawable.ic_material_symbol_science_24)
+        listOf(R.string.settings_labs_title, R.string.settings_userspace_title), section = 1, icon = R.drawable.ic_term_science)
     entry("rootless-dns", R.string.userspace_dns, R.string.userspace_dns_support, userspace + R.string.userspace_network)
     // The DNS editor (mode and server list) is item 1 of the DNS screen.
     val dns = userspace + R.string.userspace_network + R.string.userspace_dns

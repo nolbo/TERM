@@ -48,11 +48,11 @@ internal fun ListFilterField(query: String, onQueryChange: (String) -> Unit, pla
         singleLine = true,
         shape = CircleShape,
         placeholder = { Text(placeholder) },
-        leadingIcon = { Icon(painterResource(R.drawable.ic_material_symbol_search_24), contentDescription = null) },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_term_search), contentDescription = null) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_close_24), stringResource(R.string.settings_search_clear))
+                    Icon(painterResource(R.drawable.ic_term_close), stringResource(R.string.settings_search_clear))
                 }
             }
         },

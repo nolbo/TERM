@@ -57,7 +57,7 @@ fun SetupScreen(onStart: () -> Unit) {
                     ) {
                         Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.width(12.dp))
-                        Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null,
+                        Icon(painterResource(R.drawable.ic_term_chevron_right), null,
                             modifier = Modifier.size(24.dp))
                     }
                 }

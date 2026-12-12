@@ -74,7 +74,7 @@ internal fun SharedFoldersScreen(snapshot: SharedFoldersSnapshot?, error: String
                 item {
                     ProfileSection(R.string.shared_folders_title) {
                         SettingsNavigationRow(stringResource(R.string.shared_folder_create),
-                            leadingIcon = R.drawable.ic_material_symbol_add_24, onClick = onCreate)
+                            leadingIcon = R.drawable.ic_term_add, onClick = onCreate)
                     }
                 }
                 if (snapshot.folders.isNotEmpty()) item {

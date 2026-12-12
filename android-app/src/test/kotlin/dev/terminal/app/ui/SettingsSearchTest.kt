@@ -113,7 +113,7 @@ class SettingsSearchTest {
     @Test fun labsIsACategoryAndItsUe2SwitchOnlyOpensTheUserspaceLinuxSection() {
         val labs = settingsSearchEntries.filter { it.target.screen == "labs" }
         assertEquals(listOf(R.string.settings_labs_title, R.string.labs_ue2_engine), labs.map { it.title })
-        assertTrue(labs.all { it.icon == R.drawable.ic_material_symbol_science_24 })
+        assertTrue(labs.all { it.icon == R.drawable.ic_term_science })
         assertEquals(SettingsSearchTarget("labs"), labs.first().target)
         val engine = labs.last()
         assertEquals(SettingsSearchTarget("labs", 1), engine.target)

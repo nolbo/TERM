@@ -124,7 +124,7 @@ private fun ProfileMissingInstallationIcon(profile: SessionProfile,
     installationStatuses: Map<EnvironmentId, ProfileInstallationStatus>) {
     val missing = profile.runtime != SessionRuntime.NATIVE &&
         profile.environmentId?.let { installationStatuses[it]?.state } == ProfileInstallationState.MISSING
-    if (missing) Icon(painterResource(R.drawable.ic_material_symbol_download_24),
+    if (missing) Icon(painterResource(R.drawable.ic_term_download),
         stringResource(R.string.profile_installation_missing), Modifier.size(MenuDefaults.LeadingIconSize))
 }
 

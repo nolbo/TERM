@@ -79,7 +79,7 @@ import kotlinx.coroutines.withContext
         if (progress != null) AvfImageInstallProgress(progress)
         if ((installed == false || aptPending) && progress?.active != true) {
             val available = BundledAvfImageCatalog.find(distribution) != null
-            EnvironmentActionSetting(if (aptPending) R.string.avf_apt_retry else R.string.avf_image_install, R.drawable.ic_material_symbol_download_24,
+            EnvironmentActionSetting(if (aptPending) R.string.avf_apt_retry else R.string.avf_image_install, R.drawable.ic_term_download,
                 enabled = savedStorage && available && !requesting,
                 supporting = when {
                     !savedStorage -> R.string.avf_image_save_first
@@ -93,7 +93,7 @@ import kotlinx.coroutines.withContext
                     BundledAvfImageCatalog.find(distribution), revision, requesting || progress?.active == true,
                     canManage, onUpdate = { confirmedAction = it })
             }
-            EnvironmentActionSetting(R.string.environment_distribution_remove, R.drawable.ic_material_symbol_delete_24,
+            EnvironmentActionSetting(R.string.environment_distribution_remove, R.drawable.ic_term_delete,
                 enabled = canRemove && !requesting && progress?.active != true,
                 supporting = R.string.environment_software_protected, destructive = true, onClick = onRemove)
         }
@@ -101,10 +101,10 @@ import kotlinx.coroutines.withContext
     if ((installed == true || hasData) && hasPrevious) {
         EnvironmentSection(R.string.avf_recovery_section) {
             val enabled = canManage && !requesting && progress?.active != true
-            EnvironmentActionSetting(R.string.avf_rollback_image, R.drawable.ic_material_symbol_download_24,
+            EnvironmentActionSetting(R.string.avf_rollback_image, R.drawable.ic_term_download,
                 enabled = enabled, supporting = R.string.avf_rollback_image_summary,
                 onClick = { confirmedAction = "ROLLBACK_IMAGE" })
-            EnvironmentActionSetting(R.string.avf_discard_history, R.drawable.ic_material_symbol_delete_24,
+            EnvironmentActionSetting(R.string.avf_discard_history, R.drawable.ic_term_delete,
                 enabled = enabled, supporting = R.string.avf_discard_history_summary, destructive = true,
                 onClick = { confirmedAction = "DISCARD_IMAGE_HISTORY" })
         }

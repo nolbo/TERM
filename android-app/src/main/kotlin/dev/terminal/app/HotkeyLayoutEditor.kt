@@ -305,12 +305,12 @@ internal fun EditableHotkeyPreview(
         if (selectedIndex in layout.keys.indices) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(layout.keys[selectedIndex].name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                FloatingToolbarAction(stringResource(R.string.hotkey_edit), R.drawable.ic_toolbar_edit,
+                FloatingToolbarAction(stringResource(R.string.hotkey_edit), R.drawable.ic_term_toolbar_edit,
                     enabled = drag == null, onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                         onEdit(selectedIndex)
                     })
-                FloatingToolbarAction(stringResource(R.string.hotkey_remove), R.drawable.ic_material_symbol_delete_24,
+                FloatingToolbarAction(stringResource(R.string.hotkey_remove), R.drawable.ic_term_delete,
                     enabled = drag == null && layout.keys.size > 1, destructive = true, onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                         change(removeHotkey(layout, selectedIndex))

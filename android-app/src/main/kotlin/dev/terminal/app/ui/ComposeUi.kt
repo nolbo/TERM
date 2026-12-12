@@ -326,7 +326,7 @@ fun SettingsPageScaffold(
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
         ) {
-            Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24), stringResource(R.string.back))
+            Icon(painterResource(R.drawable.ic_term_arrow_back), stringResource(R.string.back))
         }
         // Outside the Scaffold so it clears both a keyboard-lifted toolbar and the keyboard itself.
         SnackbarHost(pageSnackbar.hostState, Modifier.align(Alignment.BottomCenter)
@@ -364,8 +364,8 @@ internal fun runtimeTabIcon(runtimeId: String): Int = when (runtimeId) {
     "ROOTLESS" -> R.drawable.ic_runtime_debian
     "ROOTLESS_UBUNTU" -> R.drawable.ic_runtime_ubuntu
     "ROOTLESS_ARCH" -> R.drawable.ic_runtime_arch
-    "AVF" -> R.drawable.ic_material_symbol_memory_24
-    else -> R.drawable.ic_material_symbol_terminal_24
+    "AVF" -> R.drawable.ic_term_memory
+    else -> R.drawable.ic_term_terminal
 }
 
 internal fun runtimeTitleResource(runtimeId: String): Int = when (runtimeId) {
@@ -459,7 +459,7 @@ fun TerminalEmptyState(
             )
             Spacer(Modifier.height(24.dp))
             Button(onClick = onNewSession, shapes = ButtonDefaults.shapes()) {
-                Icon(painterResource(R.drawable.ic_material_symbol_add_24), contentDescription = null,
+                Icon(painterResource(R.drawable.ic_term_add), contentDescription = null,
                     modifier = Modifier.size(ButtonDefaults.IconSize))
                 Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                 Text(stringResource(R.string.new_session))
@@ -556,13 +556,13 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
                     shape = CircleShape,
                     placeholder = { Text(stringResource(R.string.settings_search_hint)) },
                     leadingIcon = {
-                        Icon(painterResource(R.drawable.ic_material_symbol_search_24), contentDescription = null)
+                        Icon(painterResource(R.drawable.ic_term_search), contentDescription = null)
                     },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
                             IconButton(onClick = { query = "" }, shapes = IconButtonDefaults.shapes()) {
                                 Icon(
-                                    painterResource(R.drawable.ic_material_symbol_close_24),
+                                    painterResource(R.drawable.ic_term_close),
                                     stringResource(R.string.settings_search_clear),
                                 )
                             }
@@ -626,7 +626,7 @@ private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (Se
             }
         },
         trailingContent = if (destination.entry.path.isEmpty()) null else {
-            { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) }
+            { Icon(painterResource(R.drawable.ic_term_chevron_right), null) }
         },
         verticalAlignment = Alignment.CenterVertically,
         shapes = terminalListItemShapes(),
@@ -652,10 +652,10 @@ internal fun CrashScreen(onBack: () -> Unit, report: String, onCopy: (PageSnackb
         floatingActionButton = {
             val snackbar = LocalPageSnackbar.current
             HorizontalFloatingToolbar(expanded = true) {
-                FloatingToolbarAction(stringResource(R.string.copy_error), R.drawable.ic_material_symbol_content_copy_24,
+                FloatingToolbarAction(stringResource(R.string.copy_error), R.drawable.ic_term_content_copy,
                     enabled = canCopy && !deleting, onClick = { onCopy(snackbar) })
                 FloatingToolbarSeparator()
-                FloatingToolbarAction(stringResource(R.string.crash_report_delete), R.drawable.ic_material_symbol_delete_24,
+                FloatingToolbarAction(stringResource(R.string.crash_report_delete), R.drawable.ic_term_delete,
                     enabled = canCopy && !deleting, destructive = true, onClick = { confirmDeletion = true })
             }
         },

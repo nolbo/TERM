@@ -43,7 +43,7 @@ internal fun SettingsExpansionIcon(expanded: Boolean) {
         label = "settingsExpansionRotation",
     )
     Icon(
-        painterResource(R.drawable.ic_material_symbol_expand_more_24),
+        painterResource(R.drawable.ic_term_expand_more),
         contentDescription = null,
         modifier = Modifier.size(24.dp).rotate(rotation.value),
     )

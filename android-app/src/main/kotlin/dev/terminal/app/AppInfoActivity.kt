@@ -88,7 +88,7 @@ class AppInfoActivity : TerminalActivity() {
     @Composable
     private fun NavigationRow(title: String, summary: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
         ListItem(onClick = onClick, supportingContent = { Text(summary) },
-            trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) },
+            trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
             verticalAlignment = Alignment.CenterVertically,
             shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
             modifier = modifier.fillMaxWidth()) { Text(title) }

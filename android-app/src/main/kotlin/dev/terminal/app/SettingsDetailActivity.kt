@@ -288,7 +288,7 @@ class SettingsDetailActivity : TerminalActivity() {
                     fontToDelete = null
                 },
                 onDismiss = { fontToDelete = null },
-                icon = R.drawable.ic_material_symbol_delete_24,
+                icon = R.drawable.ic_term_delete,
             )
         }
     }
@@ -409,7 +409,7 @@ class SettingsDetailActivity : TerminalActivity() {
                         },
                         trailingContent = { font ->
                             IconButton(onClick = { onRemove(font) }, shapes = IconButtonDefaults.shapes(), enabled = !editingFonts) {
-                                Icon(painterResource(R.drawable.ic_material_symbol_delete_24), stringResource(R.string.remove_custom_font, font.name))
+                                Icon(painterResource(R.drawable.ic_term_delete), stringResource(R.string.remove_custom_font, font.name))
                             }
                         })
                 }
@@ -728,7 +728,7 @@ class SettingsDetailActivity : TerminalActivity() {
             supportingContent = { Text(supportingText ?: supporting?.let { stringResource(it) }.orEmpty()) },
             trailingContent = {
                 if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                else Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
+                else Icon(painterResource(R.drawable.ic_term_chevron_right), null)
             },
             verticalAlignment = Alignment.CenterVertically,
             shapes = terminalListItemShapes(),

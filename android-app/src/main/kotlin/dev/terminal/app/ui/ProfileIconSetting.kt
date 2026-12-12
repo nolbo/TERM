@@ -104,7 +104,7 @@ internal fun ProfileIconSetting(value: String, runtime: String, onChange: (Strin
                                     .clickable(enabled = !busy, role = Role.Button) { removeError = null; pendingRemoval = icon }
                                     .semantics { contentDescription = deleteLabel },
                                     contentAlignment = Alignment.Center) {
-                                    Icon(painterResource(R.drawable.ic_material_symbol_delete_24),
+                                    Icon(painterResource(R.drawable.ic_term_delete),
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error)
                                 }

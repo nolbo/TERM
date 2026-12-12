@@ -153,7 +153,7 @@ internal fun SettingsNavigationRow(title: String, supporting: String? = null, en
     ListItem(onClick = onClick, enabled = enabled,
         supportingContent = supporting?.let { { Text(it) } },
         leadingContent = leadingIcon?.let { { Icon(painterResource(it), contentDescription = null) } },
-        trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), contentDescription = null) },
+        trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), contentDescription = null) },
         verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(title) }
 }
@@ -196,12 +196,12 @@ internal fun SettingsEditorPage(title: String, description: String, error: Strin
         snackbarMessage = error, onSnackbarMessageShown = onErrorShown,
         floatingActionButton = {
             if (toolbar) HorizontalFloatingToolbar(expanded = true) {
-                if (!immediate) FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
+                if (!immediate) FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_term_save,
                     enabled = !saving && canSave, onClick = onSave)
                 // Destructive actions come last, after a separator.
                 if (!newItem) onDelete?.let { remove ->
                     if (!immediate) FloatingToolbarSeparator()
-                    FloatingToolbarAction(stringResource(R.string.delete), R.drawable.ic_material_symbol_delete_24,
+                    FloatingToolbarAction(stringResource(R.string.delete), R.drawable.ic_term_delete,
                         enabled = !saving, destructive = true, onClick = remove)
                 }
             }

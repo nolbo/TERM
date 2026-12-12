@@ -74,7 +74,7 @@ private fun EngineSection(@StringRes title: Int, groupModifier: Modifier = Modif
 @Composable
 private fun EngineLink(@StringRes title: Int, summary: String? = null, onClick: () -> Unit) {
     ListItem(onClick = onClick, supportingContent = summary?.let { { Text(it) } },
-        trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) },
+        trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
         verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(title)) }
 }
@@ -157,7 +157,7 @@ private fun DnsEditor(saved: RootlessDnsPolicy, reverts: Int, error: String?,
                             ListItem(trailingContent = {
                                 FloatingToolbarAction(stringResource(R.string.userspace_dns_remove_server, server),
                                     // Custom DNS keeps at least one server; Android mode clears the list.
-                                    R.drawable.ic_material_symbol_remove_24, enabled = server in servers && servers.size > 1,
+                                    R.drawable.ic_term_remove, enabled = server in servers && servers.size > 1,
                                     onClick = { change(newServers = servers.filter { it != server }) },
                                     iconSize = 20.dp)
                             }, verticalAlignment = Alignment.CenterVertically, colors = terminalSettingsListItemColors(),
@@ -168,7 +168,7 @@ private fun DnsEditor(saved: RootlessDnsPolicy, reverts: Int, error: String?,
                         } }
                         ListItem(onClick = { serverInput = ""; adding = true },
                             enabled = servers.size < RootlessDnsPolicy.MAX_SERVERS,
-                            leadingContent = { Icon(painterResource(R.drawable.ic_material_symbol_add_24), null) },
+                            leadingContent = { Icon(painterResource(R.drawable.ic_term_add), null) },
                             // Custom mode cannot be saved without a server; say so where the server is added.
                             supportingContent = { Text(stringResource(when {
                                 servers.size >= RootlessDnsPolicy.MAX_SERVERS -> R.string.userspace_dns_limit

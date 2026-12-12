@@ -55,7 +55,7 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
     val title = workspaceFilterName(state)
     val selected = state.workspaces.firstOrNull { it.id == state.selected }
     val selectedIcon = when (state.selected) {
-        WorkspaceRegistry.ALL, WorkspaceRegistry.UNASSIGNED -> R.drawable.ic_material_symbol_team_dashboard_24
+        WorkspaceRegistry.ALL, WorkspaceRegistry.UNASSIGNED -> R.drawable.ic_term_team_dashboard
         else -> workspaceIconDrawable(selected?.icon ?: WorkspaceIcon.DEFAULT)
     }
     val menuMaxWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(48.dp)
@@ -97,7 +97,7 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
                         SelectableDropdownMenuItem(selected = state.selected == WorkspaceRegistry.UNASSIGNED, text = {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(painterResource(R.drawable.ic_material_symbol_team_dashboard_24), null,
+                                Icon(painterResource(R.drawable.ic_term_team_dashboard), null,
                                     modifier = Modifier.size(MenuDefaults.LeadingIconSize))
                                 Text(stringResource(R.string.workspace_unassigned), modifier = Modifier.weight(1f))
                             }
@@ -117,7 +117,7 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
                     DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 2), modifier = Modifier.fillMaxWidth()) {
                         DropdownMenuItem(shape = MenuDefaults.trailingItemShape,
                             text = { Text(stringResource(R.string.workspace_create_temporary)) },
-                            leadingIcon = { Icon(painterResource(R.drawable.ic_material_symbol_add_24), null,
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_term_add), null,
                                 modifier = Modifier.size(MenuDefaults.LeadingIconSize)) },
                             onClick = { expanded = false; creating = true })
                     }
@@ -155,15 +155,15 @@ internal fun SessionWorkspaceMenu(expanded: Boolean, onRename: () -> Unit, onMov
             modifier = Modifier.fillMaxWidth()) {
             DropdownMenuItem(shape = MenuDefaults.leadingItemShape,
                 text = { Text(stringResource(R.string.rename_session_action)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_toolbar_edit), null,
+                leadingIcon = { Icon(painterResource(R.drawable.ic_term_toolbar_edit), null,
                     modifier = Modifier.size(MenuDefaults.LeadingIconSize)) }, onClick = onRename)
             DropdownMenuItem(shape = MenuDefaults.middleItemShape,
                 text = { Text(stringResource(R.string.workspace_move)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_material_symbol_layers_24), null,
+                leadingIcon = { Icon(painterResource(R.drawable.ic_term_layers), null,
                     modifier = Modifier.size(MenuDefaults.LeadingIconSize)) }, onClick = onMove)
             DropdownMenuItem(shape = MenuDefaults.trailingItemShape,
                 text = { Text(stringResource(R.string.session_info_title)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_app_info_24), null,
+                leadingIcon = { Icon(painterResource(R.drawable.ic_term_app_info), null,
                     modifier = Modifier.size(MenuDefaults.LeadingIconSize)) }, onClick = onInfo)
         }
         if (splitContent != null) {
@@ -188,7 +188,7 @@ internal fun WorkspaceMoveDialog(state: WorkspaceRegistry.State, sessionId: Stri
         return
     }
     AlertDialog(onDismissRequest = onDismiss,
-        icon = { Icon(painterResource(R.drawable.ic_material_symbol_layers_24), null) },
+        icon = { Icon(painterResource(R.drawable.ic_term_layers), null) },
         title = { Text(stringResource(R.string.workspace_move)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.workspace_move_description, sessionTitle))
@@ -196,7 +196,7 @@ internal fun WorkspaceMoveDialog(state: WorkspaceRegistry.State, sessionId: Stri
                 SettingsGroup {
                     WorkspaceMoveChoice(stringResource(R.string.workspace_unassigned), destination == null,
                         onSelect = { destination = null },
-                        icon = { Icon(painterResource(R.drawable.ic_material_symbol_team_dashboard_24), null) })
+                        icon = { Icon(painterResource(R.drawable.ic_term_team_dashboard), null) })
                     state.workspaces.forEach { workspace ->
                         WorkspaceMoveChoice(workspace.name, destination == workspace.id,
                             temporary = workspace.temporary, onSelect = { destination = workspace.id },
@@ -207,7 +207,7 @@ internal fun WorkspaceMoveDialog(state: WorkspaceRegistry.State, sessionId: Stri
             SettingsGroup {
                 ListItem(onClick = { creating = true }, shapes = terminalListItemShapes(),
                     colors = terminalSettingsListItemColors(), verticalAlignment = Alignment.CenterVertically,
-                    leadingContent = { Icon(painterResource(R.drawable.ic_material_symbol_add_24), null) }) {
+                    leadingContent = { Icon(painterResource(R.drawable.ic_term_add), null) }) {
                     Text(stringResource(R.string.workspace_create_temporary))
                 }
             }
@@ -274,7 +274,7 @@ internal fun WorkspacesScreen(state: WorkspaceRegistry.State?, error: String?, c
             } else {
                 ProfileSection(R.string.workspaces_title) {
                     SettingsNavigationRow(stringResource(R.string.workspace_create), enabled = enabled,
-                        leadingIcon = R.drawable.ic_material_symbol_add_24, onClick = onCreate)
+                        leadingIcon = R.drawable.ic_term_add, onClick = onCreate)
                 }
                 if (state.workspaces.isNotEmpty()) Column(Modifier.fillMaxWidth()) {
                     SettingsSectionTitle(R.string.workspace_list)
@@ -428,7 +428,7 @@ private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<Ses
                 if (updated != rows) change(newLaunches = updated)
             }
             SettingsNavigationRow(stringResource(R.string.workspace_add_launch), enabled = editable && profiles.isNotEmpty() && rows.size < 64,
-                leadingIcon = R.drawable.ic_material_symbol_add_24, onClick = {
+                leadingIcon = R.drawable.ic_term_add, onClick = {
                     editLaunch(JSONObject().put("id", UUID.randomUUID().toString()).put("name", "")
                         .put("profileId", profiles.first().id).put("directory", "").put("_new", true).toString())
                 })
@@ -458,10 +458,10 @@ private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<Ses
                         IconButton(onClick = { onRun(Workspace.parse(original), launch) },
                             // A saved workspace runs once its last change is saved.
                             enabled = !editing && !saving && !newItem && !dirty && profile != null) {
-                            Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
+                            Icon(painterResource(R.drawable.ic_term_play_arrow),
                                 stringResource(R.string.workspace_run, names.getValue(launch.id)))
                         }
-                        Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), contentDescription = null)
+                        Icon(painterResource(R.drawable.ic_term_chevron_right), contentDescription = null)
                     }
                 })
         }

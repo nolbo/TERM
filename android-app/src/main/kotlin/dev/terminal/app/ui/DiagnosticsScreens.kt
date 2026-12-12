@@ -45,7 +45,7 @@ internal fun DiagnosticsMenuScreen(onBack: () -> Unit, onOpen: (String) -> Unit)
                     SettingsGroup {
                         entries.forEach { (destination, title) ->
                             ListItem(onClick = { onOpen(destination) },
-                                trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) },
+                                trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
                                 verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
                                 colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(title)) }
                         }
@@ -66,7 +66,7 @@ internal fun DiagnosticsRefreshRow(loading: Boolean, onRefresh: () -> Unit) {
     SettingsGroup {
         ListItem(onClick = onRefresh, enabled = !loading, leadingContent = {
             if (loading) TermLoadingIndicator(Modifier.size(24.dp))
-            else Icon(painterResource(R.drawable.ic_material_symbol_refresh_24), null)
+            else Icon(painterResource(R.drawable.ic_term_refresh), null)
         }, verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
             colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(if (loading) R.string.diagnostics_refreshing else R.string.refresh))
@@ -212,7 +212,7 @@ internal fun CrashReportsScreen(reports: List<CrashReport>, loading: Boolean, er
                             val date = remember(report.createdAt, locale) { java.text.DateFormat.getDateTimeInstance(
                                 java.text.DateFormat.MEDIUM, java.text.DateFormat.MEDIUM, locale).format(java.util.Date(report.createdAt)) }
                             ListItem(onClick = { onOpen(report) }, supportingContent = { Text(date) },
-                                trailingContent = { Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null) },
+                                trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
                                 shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
                                 verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Text(report.summary.ifBlank { stringResource(R.string.crash_report_title) })

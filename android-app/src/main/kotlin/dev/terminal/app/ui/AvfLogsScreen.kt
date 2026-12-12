@@ -47,13 +47,13 @@ internal fun AvfLogsScreen(snapshot: ConnectionLogSnapshot?, loading: Boolean, c
             HorizontalFloatingToolbar(expanded = true,
                 modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.systemBars))) {
                 FloatingToolbarAction(stringResource(if (loading) R.string.diagnostics_refreshing else R.string.refresh),
-                    R.drawable.ic_material_symbol_refresh_24, enabled = !busy, loading = loading, onClick = onRefresh)
-                FloatingToolbarAction(stringResource(R.string.avf_logs_copy), R.drawable.ic_material_symbol_content_copy_24,
+                    R.drawable.ic_term_refresh, enabled = !busy, loading = loading, onClick = onRefresh)
+                FloatingToolbarAction(stringResource(R.string.avf_logs_copy), R.drawable.ic_term_content_copy,
                     enabled = !busy && logText.isNotEmpty(), onClick = {
                         if (onCopy != null) onCopy(logText) else copyToClipboard(context, copyLabel, logText, snackbar)
                     })
                 FloatingToolbarSeparator()
-                FloatingToolbarAction(stringResource(R.string.avf_logs_clear), R.drawable.ic_material_symbol_delete_24,
+                FloatingToolbarAction(stringResource(R.string.avf_logs_clear), R.drawable.ic_term_delete,
                     enabled = !busy && (snapshot == null || snapshot.entries.isNotEmpty()), destructive = true,
                     onClick = { confirmingClear = true })
             }

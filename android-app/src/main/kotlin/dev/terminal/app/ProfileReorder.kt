@@ -97,7 +97,7 @@ internal fun SettingsListEditButton(editing: Boolean, onEditingChange: (Boolean)
 }
 
 internal fun settingsEditIcon(editing: Boolean) =
-    if (editing) R.drawable.ic_material_symbol_check_circle_24 else R.drawable.ic_toolbar_edit
+    if (editing) R.drawable.ic_term_check_circle else R.drawable.ic_term_toolbar_edit
 
 /** Content that appears or disappears with edit mode: it expands and fades instead of popping. */
 @Composable
@@ -245,7 +245,7 @@ internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
                                         })
                                     }
                                 }, contentAlignment = Alignment.Center) {
-                                Icon(painterResource(R.drawable.ic_toolbar_drag), null, Modifier.size(20.dp))
+                                Icon(painterResource(R.drawable.ic_term_toolbar_drag), null, Modifier.size(20.dp))
                             }
                         }
                     }
@@ -255,7 +255,7 @@ internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
             val supporting: (@Composable () -> Unit)? = if (hasSupportingContent(item)) { { supportingContent(item) } } else null
             val trailing: @Composable () -> Unit = {
                 Box(Modifier.graphicsLayer { alpha = 1f - editAlpha }) {
-                    trailingContent?.invoke(item) ?: Icon(painterResource(R.drawable.ic_material_symbol_chevron_right_24), null)
+                    trailingContent?.invoke(item) ?: Icon(painterResource(R.drawable.ic_term_chevron_right), null)
                 }
             }
             // Items without a detail screen (for example fonts) are not announced as clickable.

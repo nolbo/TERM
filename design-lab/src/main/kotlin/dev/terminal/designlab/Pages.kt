@@ -557,6 +557,25 @@ private fun DoDont(modifier: Modifier, good: Boolean, label: String, content: @C
 @Composable
 fun ComponentsPage() {
     LabPage("컴포넌트", "M3 Expressive 컴포넌트는 그대로 쓰고, 셀 언어가 의미를 더하는 곳에만 TERM 컴포넌트를 둔다.") {
+        SpecCard("아이콘", caption = "TERM이 직접 그린 아이콘. 24 그리드, 1.5 선(Material Symbols보다 얇게), 둥근 끝·둥근 꺾임, 모서리는 Material보다 더 둥글게(사각형 반경 3~3.5, 꺾임 1.6~2.6). tools/icons/generate_term_icons.py에서 생성한다.") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val names = listOf("add", "remove", "close", "check", "check_circle", "chevron_right", "expand_more", "chevron_line_down", "arrow_back", "more_vert", "delete", "download", "content_copy", "save", "play_arrow", "stop", "refresh", "search", "settings", "layers", "team_dashboard", "deployed_code", "terminal", "science", "memory", "lan", "code", "visibility", "visibility_off", "undo", "monitoring", "link", "language", "folder_data", "filter_alt", "edit", "block", "app_info", "terminal_single", "terminal_split", "toolbar_drag", "toolbar_edit", "toolbar_remove")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                names.forEach { name ->
+                    val id = context.resources.getIdentifier("ic_term_$name", "drawable", context.packageName)
+                    Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center) {
+                            Icon(painterResource(id), contentDescription = name, modifier = Modifier.size(36.dp))
+                        }
+                        Icon(painterResource(id), contentDescription = null, modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
         SpecCard("M3 컴포넌트 그대로", caption = "버튼·진행 막대·스위치·칩은 M3 Expressive 기본 컴포넌트를 형태와 동작 그대로 쓴다. TERM이 더하는 것은 컴포넌트가 놓이는 배경과 테두리뿐이다.") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {}, shapes = ButtonDefaults.shapes()) {

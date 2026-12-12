@@ -228,12 +228,12 @@ class EnvironmentBackupActivity : TerminalActivity() {
                         }
                     } else {
                         ProfileSection(R.string.backup_import) {
-                            EnvironmentActionSetting(R.string.backup_choose_source, R.drawable.ic_material_symbol_download_24, !running) {
+                            EnvironmentActionSetting(R.string.backup_choose_source, R.drawable.ic_term_download, !running) {
                                 trusted = false; chooseFile(create = false)
                             }
                             selectedUri?.let { BackupInfo(R.string.backup_selected_file, selectedName.ifBlank { getString(R.string.backup_file) }) }
                             PasswordField(password, { password = it }, R.string.backup_password_optional, !running)
-                            EnvironmentActionSetting(R.string.backup_inspect, R.drawable.ic_material_symbol_search_24,
+                            EnvironmentActionSetting(R.string.backup_inspect, R.drawable.ic_term_search,
                                 runtime != null && !running && selectedUri != null) {
                                 adopted = true
                                 submit(JSONObject().put("operation", "INSPECT").put("uri", selectedUri), password)
@@ -255,7 +255,7 @@ class EnvironmentBackupActivity : TerminalActivity() {
                                     modifier = Modifier.settingsItemSurface().fillMaxWidth().padding(16.dp))
                                 BackupToggle(R.string.backup_import_profiles, R.string.backup_import_profiles_summary, importProfiles, !running) { importProfiles = it }
                                 BackupToggle(R.string.backup_trusted, R.string.backup_trusted_summary, trusted, !running) { trusted = it }
-                                EnvironmentActionSetting(R.string.backup_restore_new, R.drawable.ic_material_symbol_download_24,
+                                EnvironmentActionSetting(R.string.backup_restore_new, R.drawable.ic_term_download,
                                     runtime != null && !running && trusted && restoredName.isNotBlank()) {
                                     submit(JSONObject().put("operation", "RESTORE").put("uri", selectedUri).put("profiles", importProfiles).put("name", restoredName), password)
                                 }
@@ -263,7 +263,7 @@ class EnvironmentBackupActivity : TerminalActivity() {
                             Text(stringResource(R.string.backup_preview_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         ProfileSection(R.string.backup_create) {
-                            EnvironmentActionSetting(R.string.backup_open_environments, R.drawable.ic_material_symbol_deployed_code_24, !running) {
+                            EnvironmentActionSetting(R.string.backup_open_environments, R.drawable.ic_term_deployed_code, !running) {
                                 startActivity(Intent(this@EnvironmentBackupActivity, EnvironmentActivity::class.java))
                             }
                         }
@@ -272,19 +272,19 @@ class EnvironmentBackupActivity : TerminalActivity() {
                         ProfileSection(R.string.backup_result) {
                             BackupResult(record)
                             val state = record.getString("state")
-                            if (state == "RUNNING") EnvironmentActionSetting(R.string.cancel, R.drawable.ic_material_symbol_close_24,
+                            if (state == "RUNNING") EnvironmentActionSetting(R.string.cancel, R.drawable.ic_term_close,
                                 runtime != null && record.optString("phase") !in setOf("CANCELLING", "ACTIVATING")) {
                                 lifecycleScope.launch { runStorageOperation { withContext(Dispatchers.IO) {
                                     requireRuntime(runtime).cancelEnvironmentBackup(record.getString("id"))
                                 } }.onFailure { error = userFacingMessage(it, R.string.env_backup_cancel_failed) } }
                             }
                             record.optString("resultEnvironmentId").takeIf(String::isNotEmpty)?.let { id ->
-                                EnvironmentActionSetting(R.string.backup_open_restored, R.drawable.ic_material_symbol_deployed_code_24, true) {
+                                EnvironmentActionSetting(R.string.backup_open_restored, R.drawable.ic_term_deployed_code, true) {
                                     startActivity(EnvironmentDetailActivity.intent(this@EnvironmentBackupActivity, id))
                                 }
                             }
                             if (state in setOf("FAILED", "CANCELLED", "INTERRUPTED")) EnvironmentActionSetting(R.string.backup_retry,
-                                R.drawable.ic_material_symbol_refresh_24, !running) {
+                                R.drawable.ic_term_refresh, !running) {
                                 operationId = null; error = null
                                 val request = record.getJSONObject("request")
                                 if (request.getString("operation") == "EXPORT") {
@@ -408,7 +408,7 @@ class EnvironmentBackupActivity : TerminalActivity() {
         isError = error != null, supportingText = error?.let { { Text(it) } },
         trailingIcon = {
             IconButton(onClick = { visible = !visible }, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(if (visible) R.drawable.ic_material_symbol_visibility_off_24 else R.drawable.ic_material_symbol_visibility_24),
+                Icon(painterResource(if (visible) R.drawable.ic_term_visibility_off else R.drawable.ic_term_visibility),
                     stringResource(if (visible) R.string.env_backup_password_hide else R.string.env_backup_password_show))
             }
         },

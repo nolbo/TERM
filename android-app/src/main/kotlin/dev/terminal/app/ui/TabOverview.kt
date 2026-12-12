@@ -250,7 +250,7 @@ private fun TabOverviewTopBar(
         FloatingSessionSurface(colors, CircleShape) {
             IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onClose() },
                 enabled = active, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(R.drawable.ic_material_symbol_arrow_back_24),
+                Icon(painterResource(R.drawable.ic_term_arrow_back),
                     stringResource(R.string.session_tab_switcher_close), tint = colors.appBarIcon)
             }
         }
@@ -266,7 +266,7 @@ private fun TabOverviewTopBar(
                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                     onDeleteEmptyTemporaryWorkspace(emptyTemporary.id)
                 }, enabled = active, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_delete_24),
+                    Icon(painterResource(R.drawable.ic_term_delete),
                         stringResource(R.string.workspace_delete_temporary_description, emptyTemporary.name),
                         tint = colors.appBarIcon)
                 }
@@ -296,14 +296,14 @@ private fun TabOverviewToolbar(
     val closable = sessions.any { it.id !in terminatingSessionIds && (!it.pendingLaunch || it.launchError != null) }
     // Like the overview's top buttons, the floating toolbar casts a shadow over the tab list.
     HorizontalFloatingToolbar(expanded = true, modifier = modifier, expandedShadowElevation = FloatingSessionShadow) {
-        FloatingToolbarAction(stringResource(R.string.new_session), R.drawable.ic_material_symbol_add_24,
+        FloatingToolbarAction(stringResource(R.string.new_session), R.drawable.ic_term_add,
             enabled = active, onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onNew() })
         FloatingToolbarSeparator()
         if (runStartups) FloatingToolbarAction(stringResource(R.string.workspace_run_default_sessions),
-            R.drawable.ic_material_symbol_play_arrow_24, enabled = active && workspaceSessionStateKnown,
+            R.drawable.ic_term_play_arrow, enabled = active && workspaceSessionStateKnown,
             onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onRunWorkspaceStartups() })
         else FloatingToolbarAction(stringResource(R.string.workspace_close_sessions_description, workspaceFilterName(workspaceState)),
-            R.drawable.ic_material_symbol_close_24, enabled = active && closable, destructive = true,
+            R.drawable.ic_term_close, enabled = active && closable, destructive = true,
             onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onCloseWorkspaceSessions() })
     }
 }
@@ -439,7 +439,7 @@ private fun TabBarItem(
                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                     menu = true
                 }, enabled = menuEnabled, shape = CircleShape) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_more_vert_24), menuLabel, tint = foreground)
+                    Icon(painterResource(R.drawable.ic_term_more_vert), menuLabel, tint = foreground)
                 }
                 SessionWorkspaceMenu(expanded = menu && menuEnabled,
                     onRename = { menu = false; onRename(session) }, onMove = { menu = false; onMove(session) },
@@ -452,7 +452,7 @@ private fun TabBarItem(
                 haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                 onTerminate(session)
             }, enabled = enabled && !terminating, shape = CircleShape) {
-                Icon(painterResource(R.drawable.ic_material_symbol_close_24), closeLabel, tint = foreground)
+                Icon(painterResource(R.drawable.ic_term_close), closeLabel, tint = foreground)
             }
         }
     }
@@ -476,7 +476,7 @@ private fun TabBarSplitMenu(
             topEnd = pill, bottomEnd = pill)).background(colors.selectedTabContainer), contentAlignment = Alignment.Center) {
             IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); menu = true },
                 enabled = enabled, shape = CircleShape) {
-                Icon(painterResource(R.drawable.ic_material_symbol_more_vert_24), label,
+                Icon(painterResource(R.drawable.ic_term_more_vert), label,
                     tint = colors.unfocusedSplitTabContent)
             }
             SessionWorkspaceMenu(expanded = menu && enabled,

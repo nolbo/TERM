@@ -314,7 +314,7 @@ internal fun ToolbarCompletionMessage(completion: ToolbarTaskCompletion?, colors
                 }.padding(horizontal = 16.dp, vertical = 8.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_app_info_24), contentDescription = null,
+                Icon(painterResource(R.drawable.ic_term_app_info), contentDescription = null,
                     tint = colors.foreground, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(text, color = colors.foreground, style = MaterialTheme.typography.labelMedium,

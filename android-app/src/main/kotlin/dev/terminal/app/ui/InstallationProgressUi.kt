@@ -151,7 +151,7 @@ private fun InstallationProgressDialog(title: String, onDismiss: () -> Unit,
     onCancel: (() -> Unit)?, cancelling: Boolean, onRetry: (() -> Unit)?, content: @Composable () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painterResource(R.drawable.ic_material_symbol_download_24), contentDescription = null) },
+        icon = { Icon(painterResource(R.drawable.ic_term_download), contentDescription = null) },
         title = { Text(title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
         text = {
             CompositionLocalProvider(LocalSettingsGroup provides false) {
@@ -184,7 +184,7 @@ internal fun InstallationConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painterResource(R.drawable.ic_material_symbol_download_24), contentDescription = null) },
+        icon = { Icon(painterResource(R.drawable.ic_term_download), contentDescription = null) },
         title = { Text(title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(message, style = MaterialTheme.typography.bodyMedium)

@@ -79,7 +79,7 @@ internal fun ProfilePickerIcon(
     val badgeSize = 16.dp
     val symbolSize = 12.dp
     val downloadIcon = if (state == ProfileInstallationState.MISSING)
-        ImageVector.vectorResource(R.drawable.ic_material_symbol_download_24) else null
+        ImageVector.vectorResource(R.drawable.ic_term_download) else null
     val downloadPath = downloadIcon?.let { icon ->
         remember(icon) { PathParser().addPathNodes((icon.root[0] as VectorPath).pathData).toPath() }
     }

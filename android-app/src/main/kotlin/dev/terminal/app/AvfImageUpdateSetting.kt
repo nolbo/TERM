@@ -83,7 +83,7 @@ private val AvfImageUpdateResultSaver = Saver<AvfImageUpdateResult?, String>(
             checking = false
         }
     }
-    EnvironmentActionSetting(R.string.avf_check_updates, R.drawable.ic_material_symbol_download_24,
+    EnvironmentActionSetting(R.string.avf_check_updates, R.drawable.ic_term_download,
         enabled = approved && !working && !checking,
         supporting = when {
             release == null -> R.string.avf_image_catalog_missing
@@ -98,7 +98,7 @@ private val AvfImageUpdateResultSaver = Saver<AvfImageUpdateResult?, String>(
     (result as? AvfImageUpdateResult.Available)?.let { update ->
         val components = update.kind == AvfImageUpdateKind.COMPONENTS
         EnvironmentActionSetting(if (components) R.string.avf_update_components else R.string.avf_update_image,
-            R.drawable.ic_material_symbol_download_24, enabled = approved && canManage && !working && !checking,
+            R.drawable.ic_term_download, enabled = approved && canManage && !working && !checking,
             supporting = if (components) R.string.avf_update_components_help else R.string.avf_update_image_help,
             onClick = { onUpdate(if (components) "UPDATE_COMPONENTS" else "UPDATE_IMAGE") })
     }

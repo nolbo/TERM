@@ -269,19 +269,19 @@ internal fun HotkeySettings(preferences: SharedPreferences, onBack: () -> Unit) 
             val snackbar = LocalPageSnackbar.current
             val savedMessage = stringResource(R.string.settings_saved)
             HorizontalFloatingToolbar(expanded = true) {
-                FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
+                FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_term_save,
                     enabled = draft != saved, onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                         preferences.edit().putString(KEY_HOTKEYS, draft).apply()
                         saved = draft
                         snackbar?.show(savedMessage)
                     })
-                FloatingToolbarAction(stringResource(R.string.hotkey_add), R.drawable.ic_material_symbol_add_24,
+                FloatingToolbarAction(stringResource(R.string.hotkey_add), R.drawable.ic_term_add,
                     enabled = layout.keys.size < MAX_HOTKEYS, onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                         editingIndex = layout.keys.size
                     })
-                FloatingToolbarAction(stringResource(R.string.hotkey_restore_saved), R.drawable.ic_material_symbol_undo_24,
+                FloatingToolbarAction(stringResource(R.string.hotkey_restore_saved), R.drawable.ic_term_undo,
                     enabled = draft != saved, onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                         draft = saved
