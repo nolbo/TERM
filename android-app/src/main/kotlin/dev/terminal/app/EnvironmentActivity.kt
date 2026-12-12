@@ -55,6 +55,8 @@ import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.settingsItemSurface
 import dev.terminal.app.ui.terminalSettingsListItemColors
 import dev.terminal.app.ui.terminalListItemShapes
+import dev.terminal.app.ui.settingsValueMaxLines
+import androidx.compose.ui.text.style.TextOverflow
 import dev.terminal.runtime.ipc.IRuntimeChangeListener
 import dev.terminal.runtime.ipc.IRuntimeService
 import dev.terminal.runtime.session.StorageRegistry
@@ -395,21 +397,22 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         // Actions act on this screen's own read, never on the cached copy shown before it.
         val ready = runtime != null && fresh
         val loadProblem = loadError ?: if (runtimeUnavailable && !fresh) stringResource(R.string.runtime_disconnected) else null
+        val detailStarting = detail != null && detail.environment.runtime == EnvironmentRuntime.AVF &&
+            ((operating?.first == detail.id && operating.second == "START") ||
+                detail.runtimeState in setOf("PREPARING", "BOOTING"))
+        // Rename, run and delete wait for any other change to this Environment to finish.
+        val detailActionsEnabled = ready && renaming == null && deleting == null && operating == null && !softwareBusy && !detailStarting
         SettingsPageScaffold(stringResource(titleResource), { finish() },
             floatingActionButtonPosition = if (selectedKey == null) FabPosition.End else FabPosition.Center,
             snackbarMessage = error, onSnackbarMessageShown = { error = null },
             floatingActionButton = {
                 if (selectedKey == null && !entries.isNullOrEmpty()) SettingsEditFab(editing, { editing = it })
                 detail?.let { row ->
-                    val starting = row.environment.runtime == EnvironmentRuntime.AVF &&
-                        ((operating?.first == row.id && operating.second == "START") ||
-                            row.runtimeState in setOf("PREPARING", "BOOTING"))
                     EnvironmentActions(
-                        enabled = ready && renaming == null && deleting == null && operating == null && !softwareBusy && !starting,
-                        canStart = row.canStart, canStop = row.canStop, starting = starting,
+                        enabled = detailActionsEnabled,
+                        canStart = row.canStart, canStop = row.canStop, starting = detailStarting,
                         onStart = { mutations.operate(runtime, row.id, "START") }, onStop = { mutations.operate(runtime, row.id, "STOP") },
                         canDelete = row.canDelete,
-                        onRename = { editingName = true },
                         onDelete = { confirmDeleteId = row.id },
                     )
                 }
@@ -455,7 +458,8 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                     EnvironmentSection(R.string.storage_title) { EnvironmentEmpty(R.string.storage_missing) }
                 } else if (detail != null) {
                     item(key = "information") { EnvironmentSection(R.string.storage_information) {
-                        EnvironmentInfoRow(R.string.storage_name, detail.name ?: stringResource(R.string.profile_not_set))
+                        EnvironmentNameRow(detail.name ?: stringResource(R.string.profile_not_set), enabled = detailActionsEnabled,
+                            onClick = { editingName = true })
                         EnvironmentInfoRow(R.string.profile_runtime, environmentDescription(detail.environment))
                         EnvironmentInfoRow(R.string.environment_runtime_state, environmentState(detail.runtimeState))
                         EnvironmentCopyableRow(R.string.storage_id, detail.id)
@@ -710,6 +714,13 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             contentPadding = PaddingValues(horizontal = 16.dp),
             shapes = terminalListItemShapes(), modifier = Modifier.fillMaxWidth(), colors = colors) { Text(row.name ?: runtimeTitle) }
     }
+    /** The name is edited in place: tapping its row opens the rename dialog. */
+    @Composable private fun EnvironmentNameRow(value: String, enabled: Boolean, onClick: () -> Unit) {
+        ListItem(onClick = onClick, enabled = enabled,
+            supportingContent = { Text(value, maxLines = settingsValueMaxLines(true), overflow = TextOverflow.Ellipsis) },
+            verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+            colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.storage_name)) }
+    }
     @Composable private fun EnvironmentInfoRow(label: Int, value: String) {
         SettingsValueListItem(stringResource(label), null, value)
     }
@@ -726,9 +737,9 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 }
             }, verticalAlignment = Alignment.CenterVertically) { Text(title) }
     }
-    /** Run actions, then edit, then the destructive action after a separator. */
+    /** Run actions, then the destructive action after a separator. The name is edited from its row. */
     @Composable private fun EnvironmentActions(enabled: Boolean, canDelete: Boolean, canStart: Boolean, canStop: Boolean, starting: Boolean,
-        onStart: () -> Unit, onStop: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+        onStart: () -> Unit, onStop: () -> Unit, onDelete: () -> Unit) {
         HorizontalFloatingToolbar(expanded = true) {
             if (canStart || starting) FloatingToolbarAction(
                 stringResource(if (starting) R.string.environment_starting else R.string.environment_start),
@@ -736,9 +747,8 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 enabled = enabled && !starting, onClick = onStart, iconSize = 32.dp, loading = starting)
             if (canStop && !starting) FloatingToolbarAction(stringResource(R.string.environment_stop), R.drawable.ic_material_symbol_stop_24,
                 enabled = enabled, onClick = onStop)
-            FloatingToolbarAction(stringResource(R.string.storage_rename), R.drawable.ic_toolbar_edit,
-                enabled = enabled, onClick = onRename)
-            FloatingToolbarSeparator()
+            // Only separates Delete from run actions; it never leads the toolbar.
+            if (canStart || canStop || starting) FloatingToolbarSeparator()
             FloatingToolbarAction(stringResource(R.string.storage_delete), R.drawable.ic_material_symbol_delete_24,
                 enabled = enabled && canDelete, onClick = onDelete, destructive = true)
         }

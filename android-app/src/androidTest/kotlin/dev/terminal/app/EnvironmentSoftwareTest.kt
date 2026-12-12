@@ -140,7 +140,6 @@ class EnvironmentSoftwareTest {
                 bind(scenario)
                 await { action(R.string.environment_start)?.isEnabled == true }
                 val startBounds = bounds(requireNotNull(action(R.string.environment_start)))
-                val renameBounds = bounds(requireNotNull(action(R.string.storage_rename)))
                 val deleteBounds = bounds(requireNotNull(action(R.string.storage_delete)))
                 assertTrue(action(R.string.environment_start)!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 await { requests.size == 1 && find { it.contentDescription?.toString() == context.getString(R.string.environment_starting) } != null }
@@ -157,8 +156,9 @@ class EnvironmentSoftwareTest {
                     assertTrue(startBounds.contains(indicatorBounds))
                     assertNull(action(R.string.environment_start))
                     assertNull(action(R.string.environment_stop))
-                    assertFalse(requireNotNull(action(R.string.storage_rename)).isEnabled)
-                    assertEquals(renameBounds, bounds(requireNotNull(action(R.string.storage_rename))))
+                    assertNull("Rename is edited from the name row, not the toolbar", action(R.string.storage_rename))
+                    assertFalse("The name row waits for startup", requireNotNull(clickable(find {
+                        it.text?.toString() == context.getString(R.string.storage_name) })).isEnabled)
                     assertEquals(deleteBounds, bounds(requireNotNull(action(R.string.storage_delete))))
                 }
                 assertLoading()

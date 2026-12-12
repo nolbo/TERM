@@ -232,15 +232,15 @@ class StorageManagerTest {
                 scrollToText(defaultName, forward = false)
                 scenario.onActivity { it.startActivity(EnvironmentDetailActivity.intent(context, environmentId.value)) }
                 await { resumedActivity() is EnvironmentDetailActivity && find { it.text?.toString() == environmentId.value } != null }
-                val nameRow = requireNotNull(find { it.text?.toString() == context.getString(R.string.storage_name) })
-                assertFalse("Storage name is a read-only settings row", nameRow.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
-                val renameLabel = context.getString(R.string.storage_rename)
+                val nameLabel = context.getString(R.string.storage_name)
+                assertTrue("Storage name row opens the rename dialog",
+                    clickableAncestor(requireNotNull(find { it.text?.toString() == nameLabel })).isClickable)
+                assertNull("Rename is not a toolbar action", find { it.hasLabel(context.getString(R.string.storage_rename)) })
                 val deleteLabel = context.getString(R.string.storage_delete)
                 fun buttonBounds(label: String) = android.graphics.Rect().also {
                     clickableAncestor(requireNotNull(find { it.hasLabel(label) })).getBoundsInScreen(it)
                 }
-                val toolbarBounds = buttonBounds(renameLabel).apply {
-                    union(buttonBounds(deleteLabel))
+                val toolbarBounds = buttonBounds(deleteLabel).apply {
                     listOf(R.string.environment_start, R.string.environment_stop).forEach { label ->
                         if (find { it.hasLabel(context.getString(label)) } != null) union(buttonBounds(context.getString(label)))
                     }
@@ -258,7 +258,10 @@ class StorageManagerTest {
                 assertNull(find { it.text?.toString() == context.getString(R.string.storage_sessions) })
                 assertEquals(defaultEnvironmentName(profile.name), defaultName)
                 fun editName(value: String, save: Boolean) {
-                    clickContaining(renameLabel)
+                    scrollToText(nameLabel, forward = false)
+                    await { find { it.text?.toString() == nameLabel }?.let(::clickableAncestor)?.let { row ->
+                        row.isEnabled && row.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                    } == true }
                     await { find { it.isEditable } != null }
                     assertTrue(requireNotNull(find { it.isEditable }).performAction(
                         android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,

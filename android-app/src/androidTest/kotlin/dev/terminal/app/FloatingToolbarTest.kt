@@ -44,7 +44,7 @@ class FloatingToolbarTest {
         try {
             ActivityScenario.launch<EnvironmentDetailActivity>(environmentDetailIntent(context,
                 profile.runtime.wireName, profile.storageId)).use {
-                listOf(R.string.storage_rename, R.string.storage_delete).forEach { label ->
+                listOf(R.string.storage_delete).forEach { label ->
                     assertTooltipGestures(label)
                     assertNull(find { it.isEditable })
                     assertNull(find { it.text?.toString() == context.getString(R.string.storage_delete_confirm, profile.storageId) })
