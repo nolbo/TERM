@@ -32,10 +32,13 @@ class WorkspaceStartupDeviceTest {
         val details = if (succeeded) "" else buildString {
             fun visit(node: AccessibilityNodeInfo?) {
                 if (node == null || length > 2500) return
-                node.text?.let { append("\n${it.toString().take(90)} [visible=${node.isVisibleToUser}, checkable=${node.isCheckable}, enabled=${node.isEnabled}]") }
+                (node.text ?: node.contentDescription)?.let { append("\n${it.toString().take(90)} [visible=${node.isVisibleToUser}, checkable=${node.isCheckable}, enabled=${node.isEnabled}]") }
                 for (index in 0 until node.childCount) visit(node.getChild(index))
             }
-            visit(instrumentation.uiAutomation.rootInActiveWindow)
+            instrumentation.uiAutomation.windows.forEach { window ->
+                append("\n[window ${window.title}]"); visit(window.root)
+            }
+            if (instrumentation.uiAutomation.windows.isEmpty()) visit(instrumentation.uiAutomation.rootInActiveWindow)
         }
         assertTrue(message + details, succeeded)
     }
@@ -48,7 +51,9 @@ class WorkspaceStartupDeviceTest {
             for (index in 0 until node.childCount) visit(node.getChild(index))?.let { return it }
             return null
         }
-        return visit(instrumentation.uiAutomation.rootInActiveWindow)
+        // Menus are popup windows that are not always the active window.
+        return (instrumentation.uiAutomation.windows.mapNotNull { it.root } +
+            listOfNotNull(instrumentation.uiAutomation.rootInActiveWindow)).firstNotNullOfOrNull(::visit)
     }
     private fun tap(scroll: Boolean = false, predicate: (AccessibilityNodeInfo) -> Boolean) {
         var target: AccessibilityNodeInfo? = null
@@ -62,6 +67,37 @@ class WorkspaceStartupDeviceTest {
     }
     // Compose can expose supporting text separately or merge it with the row label.
     private fun text(value: String) = tap { it.text?.toString()?.startsWith(value) == true }
+    /**
+     * Switches the filter from [current] to [target] with the tab overview's selector: the session
+     * area hides its Workspace button while the filter has tabs. The overview is closed afterwards.
+     */
+    private fun chooseWorkspace(current: String, target: String) {
+        val close = context.getString(R.string.session_tab_switcher_close)
+        tap { node -> node.contentDescription?.toString()?.let { it in tabSwitcherLabels() } == true }
+        // The session area's own (disabled) selector stays behind the overview; use the enabled one.
+        // A click during the overview's opening transition can be lost, so retry until the menu shows.
+        val selector = context.getString(R.string.workspace_selector, current)
+        repeat(3) {
+            if (node { it.text?.toString()?.startsWith(target) == true && it.isEnabled &&
+                    generateSequence(it) { parent -> parent.parent }.any { parent -> parent.isClickable } } != null) return@repeat
+            tap { it.isEnabled && it.contentDescription?.toString() == selector }
+            val shown = SystemClock.elapsedRealtime() + 3_000
+            while (SystemClock.elapsedRealtime() < shown && node { it.text?.toString() == target } == null) SystemClock.sleep(100)
+        }
+        text(target)
+        await("The tab overview closes after choosing a Workspace") {
+            node { it.contentDescription?.toString() == close }?.let { button ->
+                var target: AccessibilityNodeInfo? = button
+                while (target != null && !target.isClickable) target = target.parent
+                target?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                SystemClock.sleep(300)
+            }
+            node { it.contentDescription?.toString() == close } == null
+        }
+    }
+    private fun tabSwitcherLabels() = (0..100).mapTo(mutableSetOf()) {
+        context.resources.getQuantityString(R.plurals.session_tab_switcher_open, it, it)
+    }
     private fun startupChoice(name: String) = tap(scroll = true) {
         it.text?.toString()?.startsWith(name) == true &&
             generateSequence(it) { node -> node.parent }.any { node -> node.isCheckable }
@@ -176,11 +212,9 @@ class WorkspaceStartupDeviceTest {
                     rows(runtime).none { it.getString("id") in initiallyStarted }
                 }
                 owned.clear()
-                tap { it.contentDescription?.toString() == context.getString(R.string.workspace_selector, workspace.name) }
-                text(context.getString(R.string.workspace_unassigned))
+                chooseWorkspace(workspace.name, context.getString(R.string.workspace_unassigned))
                 await("Unassigned filter is explicitly selected") { state(runtime).selected == WorkspaceRegistry.UNASSIGNED }
-                tap { it.contentDescription?.toString() == context.getString(R.string.workspace_selector, context.getString(R.string.workspace_unassigned)) }
-                text(workspace.name)
+                chooseWorkspace(context.getString(R.string.workspace_unassigned), workspace.name)
                 await("Explicitly selecting the empty Workspace offers default sessions") {
                     state(runtime).selected == workspace.id && node {
                         it.contentDescription?.toString() == runDescription && it.isEnabled
@@ -196,11 +230,9 @@ class WorkspaceStartupDeviceTest {
                 }
                 assertEquals(profile, SessionProfiles(context).find(workspace.launches.first().profileId))
                 scenario.recreate()
-                tap { it.contentDescription?.toString() == context.getString(R.string.workspace_selector, workspace.name) }
-                text(context.getString(R.string.workspace_unassigned))
+                chooseWorkspace(workspace.name, context.getString(R.string.workspace_unassigned))
                 await("Unassigned sessions filter is selected") { state(runtime).selected == WorkspaceRegistry.UNASSIGNED }
-                tap { it.contentDescription?.toString() == context.getString(R.string.workspace_selector, context.getString(R.string.workspace_unassigned)) }
-                text(workspace.name)
+                chooseWorkspace(context.getString(R.string.workspace_unassigned), workspace.name)
                 await("Occupied Workspace is selected again") { state(runtime).selected == workspace.id }
                 instrumentation.waitForIdleSync()
                 val ids = rows(runtime).filter { state(runtime).memberships[it.getString("id")] == workspace.id }.mapTo(mutableSetOf()) { it.getString("id") }

@@ -3,12 +3,14 @@ package dev.terminal.app
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.terminal.app.ui.DroidTheme
 import dev.terminal.app.ui.FloatingSessionBar
+import dev.terminal.app.ui.SessionUi
 import dev.terminal.app.ui.TerminalChromeColors
 import dev.terminal.app.ui.TerminalHapticFeedbackProvider
 import dev.terminal.app.ui.TerminalPaneState
@@ -18,13 +20,14 @@ import dev.terminal.runtime.workspace.Workspace
 import dev.terminal.runtime.workspace.WorkspaceLaunch
 import dev.terminal.runtime.workspace.WorkspaceRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Long-pressing the tab switcher button adds a session from a menu instead of the tab overview. */
+/** The session area adds sessions from its + menu; the tab switcher button only opens the tab overview. */
 @RunWith(AndroidJUnit4::class)
 class FloatingSessionBarNewSessionMenuTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -34,15 +37,17 @@ class FloatingSessionBarNewSessionMenuTest {
     private val state = WorkspaceRegistry.State(listOf(Workspace(workspaceId, "Project", false, listOf(launch))),
         selected = workspaceId)
 
-    @Test fun longPressOpensNewSessionMenuAndTapStillOpensTabs() {
+    @Test fun newSessionButtonOpensMenuAndTabButtonOnlyOpensTabs() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             var tabs = 0
             var prepared = 0
             val selectedProfiles = mutableListOf<String>()
             val launched = mutableListOf<String>()
-            var button = ""
+            var tabButton = ""
+            var newSession = ""
             scenario.onActivity { activity ->
-                button = activity.resources.getQuantityString(R.plurals.session_tab_switcher_open, 0, 0)
+                tabButton = activity.resources.getQuantityString(R.plurals.session_tab_switcher_open, 0, 0)
+                newSession = activity.getString(R.string.new_session)
                 activity.setContent {
                     DroidTheme { TerminalHapticFeedbackProvider {
                         FloatingSessionBar(sessions = emptyList(), activeSessionId = null, active = true,
@@ -59,14 +64,16 @@ class FloatingSessionBarNewSessionMenuTest {
                 }
             }
             settle()
-            assertTrue(button(button).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val tabs0 = button(tabButton)
+            assertFalse("The tab switcher button no longer adds sessions on long press", tabs0.isLongClickable)
+            assertTrue(tabs0.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             settle()
-            assertEquals("A tap still opens the tab overview", 1, tabs)
-            assertNull("A tap does not open the menu", find { it.text?.toString() == profile.name })
+            assertEquals("A tap opens the tab overview", 1, tabs)
+            assertNull("The tab switcher button does not open the menu", find { it.text?.toString() == profile.name })
 
-            assertTrue(button(button).performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+            assertTrue(button(newSession).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             settle()
-            assertEquals("A long press does not open the tab overview", 1, tabs)
+            assertEquals("The new-session button does not open the tab overview", 1, tabs)
             assertEquals(1, prepared)
             assertNotNull("The menu lists the Workspace launch configuration", find { it.text?.toString() == launch.name })
             click(profile.name)
@@ -75,7 +82,7 @@ class FloatingSessionBarNewSessionMenuTest {
             assertEquals("Choosing a profile does not launch the configuration", emptyList<String>(), launched)
             assertNull("Choosing a profile closes the menu", find { it.text?.toString() == profile.name })
 
-            assertTrue(button(button).performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+            assertTrue(button(newSession).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             settle()
             click(launch.name)
             settle()
@@ -84,7 +91,39 @@ class FloatingSessionBarNewSessionMenuTest {
         }
     }
 
-    /** Waits for the tab switcher button; a failure lists what accessibility exposes instead. */
+    @Test fun workspaceButtonIsHiddenWhileTheFilterHasTabs() {
+        val sessions = mutableStateOf(emptyList<SessionUi>())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var selector = ""
+            scenario.onActivity { activity ->
+                selector = activity.getString(R.string.workspace_selector, "Project")
+                activity.setContent {
+                    DroidTheme { TerminalHapticFeedbackProvider {
+                        FloatingSessionBar(sessions = sessions.value, activeSessionId = sessions.value.firstOrNull()?.id,
+                            active = true, terminatingSessionIds = emptySet(), onSelect = {}, onRename = {}, onMove = {},
+                            onTerminate = {}, onTabs = {}, onSettings = {}, colors = TerminalChromeColors(Color.Black),
+                            workspaceState = state, onSelectWorkspace = {}, onCreateWorkspace = {},
+                            workspaceSessionStateKnown = true, onRunWorkspaceStartups = {}, onInfo = {},
+                            paneState = TerminalPaneState(), canSplit = { false }, onSplit = {}, onUnsplit = {},
+                            onSplitDirection = {})
+                    } }
+                }
+            }
+            settle()
+            assertNotNull("An empty Workspace shows its button", find { it.contentDescription?.toString() == selector })
+            scenario.onActivity { sessions.value = listOf(SessionUi("menu-session", "NATIVE", "Menu tab", "RUNNING")) }
+            settle()
+            assertNotNull("The tab is shown", find { it.text?.toString()?.contains("Menu tab") == true ||
+                it.contentDescription?.toString()?.contains("Menu tab") == true })
+            assertNull("A Workspace with tabs hides its button", find { it.contentDescription?.toString() == selector })
+            scenario.onActivity { sessions.value = emptyList() }
+            settle()
+            assertNotNull("The button returns when the Workspace is empty again",
+                find { it.contentDescription?.toString() == selector })
+        }
+    }
+
+    /** Waits for a session area button; a failure lists what accessibility exposes instead. */
     private fun button(description: String): AccessibilityNodeInfo {
         val end = SystemClock.uptimeMillis() + 5_000
         while (SystemClock.uptimeMillis() < end) {
@@ -93,7 +132,7 @@ class FloatingSessionBarNewSessionMenuTest {
                 var node: AccessibilityNodeInfo? = labelled
                 while (node != null && !node.isClickable) node = node.parent
                 assertNotNull("The button is clickable", node)
-                assertTrue("The button offers a long press", node!!.isEnabled && node.isLongClickable)
+                assertTrue("The button is enabled", node!!.isEnabled)
                 return node
             }
             SystemClock.sleep(100)

@@ -90,6 +90,8 @@ class WorkspaceLaunchTitleDeviceTest {
                     tap { it.contentDescription?.toString() == context.getString(R.string.workspace_selector,
                         context.getString(R.string.workspace_unassigned)) }
                     tap { it.text?.toString() == workspace.name }
+                    // Selecting a Workspace no longer starts its default sessions; Run default sessions does.
+                    tap { it.contentDescription?.toString() == context.getString(R.string.workspace_run_default_sessions) }
                     await("Automatic launch starts with its custom name") {
                         members().singleOrNull()?.let { it.optString("title") == automatic.name && it.optBoolean("explicitTitle") } == true
                     }

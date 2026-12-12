@@ -1369,7 +1369,7 @@ class MainActivity : TerminalActivity() {
                     onSplitDirection = { applyPaneState(paneState.copy(direction = it)) },
                     profiles = profiles,
                     profileInstallationStatuses = profileInstallationStatuses,
-                    // The long-press menu adds a session in place, without the new-session page.
+                    // The session area's + menu adds a session in place, without the new-session page.
                     onPrepareNewSessionMenu = ::refreshRuntimeChoicesForNewSession,
                     onSelectProfile = ::selectProfile,
                     onLaunchWorkspace = ::selectWorkspaceLaunch,

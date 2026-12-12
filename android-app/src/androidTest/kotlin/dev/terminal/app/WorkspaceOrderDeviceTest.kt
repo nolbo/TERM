@@ -142,8 +142,12 @@ class WorkspaceOrderDeviceTest {
                         selector = description(context.getString(R.string.workspace_selector, first.name)); selector != null
                     }
                     click(selector!!)
-                    await("The requested Workspace is available") { text(first.name) != null }
-                    click(requireNotNull(text(first.name)))
+                    // The empty Workspace's selector also shows its name, so wait for the menu window.
+                    // The current Workspace's row is not exposed as clickable; close the menu instead.
+                    await("The requested Workspace is available") {
+                        description(context.getString(R.string.workspace_selector, first.name)) == null && text(first.name) != null
+                    }
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                     await("Workspace selector") {
                         selector = description(context.getString(R.string.workspace_selector, first.name)); selector != null
                     }

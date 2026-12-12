@@ -335,8 +335,8 @@ internal fun FloatingSessionBar(
 ) {
     val haptics = LocalTerminalHaptics.current
     var newSessionMenu by remember { mutableStateOf(false) }
-    // Screen y of the tab switcher button's bottom edge, the new-session menu's top.
-    var tabButtonBottom by remember { mutableFloatStateOf(0f) }
+    // Screen y of the new-session button's bottom edge, the new-session menu's top.
+    var newSessionButtonBottom by remember { mutableFloatStateOf(0f) }
     val view = LocalView.current
     // Material's menu placement fits menus within the visible display frame's height (system
     // bars excluded) minus its vertical margin, measured against the anchor's screen position.
@@ -367,9 +367,8 @@ internal fun FloatingSessionBar(
                     }
                 }
             } else {
-                FloatingSessionSurface(colors, CircleShape) {
-                    WorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon)
-                }
+                // With tabs the Workspace button is hidden and the tabs use its space; Workspaces
+                // are still switched from the tab overview.
                 // No box around the tabs: each tab is its own pill, and the scroll edges fade the
                 // tabs themselves to transparent so the terminal behind continues through them.
                 val fadeBackward by animateFloatAsState(if (tabScroll.canScrollBackward) 1f else 0f,
@@ -423,13 +422,13 @@ internal fun FloatingSessionBar(
                                 stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
                         }
                     }
-                    Box(Modifier.onGloballyPositioned { tabButtonBottom = it.positionOnScreen().y + it.size.height }) {
-                        TabSwitcherButton(sessions.size, active, colors.appBarIcon, onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (onPrepareNewSessionMenu()) newSessionMenu = true
-                        }) {
+                    Box(Modifier.onGloballyPositioned { newSessionButtonBottom = it.positionOnScreen().y + it.size.height }) {
+                        IconButton(onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                            onTabs()
+                            if (onPrepareNewSessionMenu()) newSessionMenu = true
+                        }, enabled = active, shapes = IconButtonDefaults.shapes()) {
+                            Icon(painterResource(R.drawable.ic_material_symbol_add_24),
+                                stringResource(R.string.new_session), tint = colors.appBarIcon)
                         }
                         NewSessionMenu(newSessionMenu && active, { newSessionMenu = false }, selectedWorkspace,
                             profiles, profileInstallationStatuses,
@@ -441,8 +440,12 @@ internal fun FloatingSessionBar(
                                 onSelectProfile(profile)
                             },
                             // Open below the button and keep Material's bottom margin.
-                            maxHeight = (with(density) { (visibleHeight - tabButtonBottom).toDp() } -
+                            maxHeight = (with(density) { (visibleHeight - newSessionButtonBottom).toDp() } -
                                 NewSessionMenuVerticalMargin).coerceAtLeast(48.dp))
+                    }
+                    TabSwitcherButton(sessions.size, active, colors.appBarIcon) {
+                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                        onTabs()
                     }
                     TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
                 }
@@ -461,24 +464,12 @@ internal fun FloatingSessionSurface(colors: TerminalChromeColors, shape: android
     }
 }
 
-/**
- * Chrome-style tab switcher button: the open tab count inside a rounded square. A long press,
- * when [onLongClick] is set, opens the quick new-session menu instead of the tab overview.
- */
+/** Chrome-style tab switcher button: the open tab count inside a rounded square. */
 @Composable
-internal fun TabSwitcherButton(count: Int, enabled: Boolean, tint: Color, onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit) {
+internal fun TabSwitcherButton(count: Int, enabled: Boolean, tint: Color, onClick: () -> Unit) {
     val label = androidx.compose.ui.res.pluralStringResource(R.plurals.session_tab_switcher_open, count, count)
-    val longClickLabel = stringResource(R.string.new_session)
-    // IconButton has no long press; keep its 48dp target, circular ripple and button role.
-    Box(Modifier.size(48.dp).semantics { contentDescription = label }.clip(CircleShape).combinedClickable(
-        enabled = enabled,
-        role = androidx.compose.ui.semantics.Role.Button,
-        hapticFeedbackEnabled = false,
-        onLongClickLabel = if (onLongClick != null) longClickLabel else null,
-        onLongClick = onLongClick,
-        onClick = onClick,
-    ), contentAlignment = Alignment.Center) {
+    IconButton(onClick = onClick, enabled = enabled, shapes = IconButtonDefaults.shapes(),
+        modifier = Modifier.semantics { contentDescription = label }) {
         val color = if (enabled) tint else tint.copy(alpha = 0.38f)
         Box(Modifier.size(22.dp).border(2.dp, color, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
             Text(if (count > 99) ":D" else count.toString(), color = color, maxLines = 1,

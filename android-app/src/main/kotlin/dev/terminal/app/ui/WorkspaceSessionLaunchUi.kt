@@ -54,7 +54,7 @@ internal fun LazyListScope.workspaceLaunchItems(workspace: Workspace?, profiles:
 }
 
 /**
- * The quick new-session menu opened by long-pressing the tab switcher button: the current
+ * The quick new-session menu opened by the session area's new-session button: the current
  * Workspace's launch configurations, then profiles, without opening the new-session page.
  * Rows stay one line (names only) so the menu remains a quick list.
  */

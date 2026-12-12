@@ -417,7 +417,7 @@
     <string name="session_skip_close_confirmation_summary">탭의 닫기 버튼을 누르면 확인 없이 세션과 실행 중인 작업을 종료합니다.</string>
     <string name="toolbar_hidden">숨김</string>
     <string name="session_area">세션 영역</string>
-    <string name="session_area_summary">터미널 위에 떠 있는 워크스페이스·탭·탭 화면·설정</string>
+    <string name="session_area_summary">터미널 위에 떠 있는 워크스페이스·탭·새 세션·탭 화면·설정</string>
     <string name="session_area_pinned">세션 영역 고정</string>
     <string name="session_area_pinned_summary">세션 영역이 터미널 위에 떠 있지 않고 별도 공간을 차지합니다. 끄면 터미널을 두 손가락으로 쓸어내려 표시하고 두 손가락으로 쓸어올려 숨깁니다.</string>
     <string name="session_tab_switcher_close">탭 화면 닫기</string>
