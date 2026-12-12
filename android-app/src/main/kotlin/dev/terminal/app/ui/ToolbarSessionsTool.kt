@@ -54,11 +54,14 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -332,6 +335,15 @@ internal fun FloatingSessionBar(
 ) {
     val haptics = LocalTerminalHaptics.current
     var newSessionMenu by remember { mutableStateOf(false) }
+    // Screen y of the tab switcher button's bottom edge, the new-session menu's top.
+    var tabButtonBottom by remember { mutableFloatStateOf(0f) }
+    val view = LocalView.current
+    // Material's menu placement fits menus within the visible display frame's height (system
+    // bars excluded) minus its vertical margin, measured against the anchor's screen position.
+    val visibleHeight = remember(newSessionMenu) {
+        android.graphics.Rect().also(view::getWindowVisibleDisplayFrame).height()
+    }
+    val density = LocalDensity.current
     val presentation = rememberSessionTabPresentation(sessions, paneState.splitSessionIds, workspaceState.selected)
     val tabExits = sessionTabExits(presentation)
     val displayed = presentation.displayed
@@ -411,7 +423,7 @@ internal fun FloatingSessionBar(
                                 stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
                         }
                     }
-                    Box {
+                    Box(Modifier.onGloballyPositioned { tabButtonBottom = it.positionOnScreen().y + it.size.height }) {
                         TabSwitcherButton(sessions.size, active, colors.appBarIcon, onLongClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (onPrepareNewSessionMenu()) newSessionMenu = true
@@ -427,7 +439,10 @@ internal fun FloatingSessionBar(
                             }, onSelectProfile = { profile ->
                                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                                 onSelectProfile(profile)
-                            })
+                            },
+                            // Open below the button and keep Material's bottom margin.
+                            maxHeight = (with(density) { (visibleHeight - tabButtonBottom).toDp() } -
+                                NewSessionMenuVerticalMargin).coerceAtLeast(48.dp))
                     }
                     TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
                 }

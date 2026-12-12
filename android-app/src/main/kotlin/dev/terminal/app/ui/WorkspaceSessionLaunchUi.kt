@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.R
 import dev.terminal.runtime.session.EnvironmentId
@@ -61,13 +62,17 @@ internal fun LazyListScope.workspaceLaunchItems(workspace: Workspace?, profiles:
 internal fun NewSessionMenu(expanded: Boolean, onDismiss: () -> Unit, workspace: Workspace?,
     profiles: List<SessionProfile>,
     installationStatuses: Map<EnvironmentId, ProfileInstallationStatus>,
-    onLaunchWorkspace: (WorkspaceLaunch) -> Unit, onSelectProfile: (SessionProfile) -> Unit) {
+    onLaunchWorkspace: (WorkspaceLaunch) -> Unit, onSelectProfile: (SessionProfile) -> Unit,
+    maxHeight: Dp = Dp.Unspecified) {
     val launches = workspace?.launches.orEmpty()
     val groups = (if (launches.isNotEmpty()) 1 else 0) + (if (profiles.isNotEmpty()) 1 else 0)
     val menuMaxWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(48.dp)
-    DropdownMenuPopup(expanded && groups > 0, onDismiss) {
+    // Open below the button; [maxHeight] makes a long list fit there instead of covering it.
+    val menuPosition = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below)
+    DropdownMenuPopup(expanded && groups > 0, onDismiss, popupPositionProvider = menuPosition) {
+        // A long list scrolls inside the menu instead of growing over its anchor and the status bar.
         Column(Modifier.widthIn(min = minOf(240.dp, menuMaxWidth), max = menuMaxWidth)
-            .width(IntrinsicSize.Max).verticalScroll(rememberScrollState())) {
+            .heightIn(max = maxHeight).width(IntrinsicSize.Max).verticalScroll(rememberScrollState())) {
             if (workspace != null && launches.isNotEmpty()) {
                 DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, groups), modifier = Modifier.fillMaxWidth()) {
                     MenuDefaults.DropdownMenuGroupLabel {
@@ -122,3 +127,6 @@ private fun ProfileMissingInstallationIcon(profile: SessionProfile,
     if (missing) Icon(painterResource(R.drawable.ic_material_symbol_download_24),
         stringResource(R.string.profile_installation_missing), Modifier.size(MenuDefaults.LeadingIconSize))
 }
+
+/** Material's menu margin from the window's top and bottom edges (`MenuVerticalMargin`). */
+internal val NewSessionMenuVerticalMargin = 48.dp
