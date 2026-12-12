@@ -156,10 +156,14 @@ GAP = 1.5     # space left where two strokes would otherwise touch
 
 def _refresh():
     # Tail: an arc from the right going clockwise round to the upper right. The arrowhead's rounded
-    # corner sits exactly on the tail's end and points along the turn (down-right, into the gap).
-    end = math.radians(-45)
-    e = (12 + 7.25 * math.cos(end), 12 + 7.25 * math.sin(end))
-    return [arc(12, 12, 7.25, 0, 315), arrowhead(e, 45, arm=4.25, spread=45)]
+    # point sits exactly on the tail's end. Its wings are set symmetrically about the direction the
+    # tail actually travels over the arrowhead's length (the chord back along the arc), not the
+    # end tangent, so on a curved tail they look even rather than skewed.
+    r, end, back = 7.25, -45.0, 30.0
+    e = (12 + r * math.cos(math.radians(end)), 12 + r * math.sin(math.radians(end)))
+    p = (12 + r * math.cos(math.radians(end - back)), 12 + r * math.sin(math.radians(end - back)))
+    heading = math.degrees(math.atan2(e[1] - p[1], e[0] - p[0]))
+    return [arc(12, 12, r, 0, 315), arrowhead(e, heading, arm=4, spread=40)]
 
 
 def _deployed_code():
