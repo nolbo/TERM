@@ -557,7 +557,7 @@ private fun DoDont(modifier: Modifier, good: Boolean, label: String, content: @C
 @Composable
 fun ComponentsPage() {
     LabPage("컴포넌트", "M3 Expressive 컴포넌트는 그대로 쓰고, 셀 언어가 의미를 더하는 곳에만 TERM 컴포넌트를 둔다.") {
-        SpecCard("아이콘", caption = "TERM이 직접 그린 아이콘. 24 그리드, 1.5 선(Material Symbols보다 얇게), 둥근 끝·둥근 꺾임, 모서리는 Material보다 더 둥글게(사각형 반경 3~3.5, 꺾임 1.6~2.6). tools/icons/generate_term_icons.py에서 생성한다.") {
+        SpecCard("아이콘", caption = "TERM이 직접 그린 아이콘. 24 그리드, 1.5 선, 둥근 끝·둥근 꺾임. 곡률은 세 단계(몸체 3 · 꺾임 2 · 작은 부속 1.25)로 통일하고, 읽히는 최소한의 선만 남긴다. 닿기만 할 선은 잇지 않고 간격을 두며, 화살 몸통은 화살촉의 둥근 꼭짓점에 정확히 맞물린다. tools/icons/generate_term_icons.py에서 생성한다.") {
             val context = androidx.compose.ui.platform.LocalContext.current
             val names = listOf("add", "remove", "close", "check", "check_circle", "chevron_right", "expand_more", "chevron_line_down", "arrow_back", "more_vert", "delete", "download", "content_copy", "save", "play_arrow", "stop", "refresh", "search", "settings", "layers", "team_dashboard", "deployed_code", "terminal", "science", "memory", "lan", "code", "visibility", "visibility_off", "undo", "monitoring", "link", "language", "folder_data", "filter_alt", "edit", "block", "app_info", "terminal_single", "terminal_split", "toolbar_drag", "toolbar_edit", "toolbar_remove")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

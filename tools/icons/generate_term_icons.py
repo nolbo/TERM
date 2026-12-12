@@ -2,8 +2,11 @@
 """Generate the TERM UI icon set as Android VectorDrawables.
 
 TERM icons are drawn, not picked from a font: a 24-unit grid, a 1.5-unit stroke (thinner than
-Material Symbols' ~2), round caps and joins, and corners rounded further than Material
-(rounded rectangles use radius 3-3.5, polyline bends 1.6-2.6). Dots are small filled circles.
+Material Symbols' ~2), round caps and joins, and corners rounded further than Material. Every
+rounded corner uses one of three radii (R_LG 3 for bodies, R_MD 2 for bends, R_SM 1.25 for small
+parts). Icons are reduced to the fewest strokes that still read; where two strokes would merely
+touch, they are separated by a gap instead of joined, and arrow shafts meet the rounded point of
+their arrowhead exactly so nothing pokes out. Dots are small filled circles.
 
 Each icon is defined below from a handful of primitives, so the whole set stays consistent and
 can be regenerated:
@@ -91,87 +94,132 @@ def arc(cx, cy, r, start, sweep):
     return f"M{pt(p0)}A{f(r)},{f(r)} 0 {large} {flag} {pt(p1)}"
 
 
+def unit(dx, dy):
+    length = math.hypot(dx, dy) or 1.0
+    return dx / length, dy / length
+
+
+def rounded_tip(b, a, c, r):
+    """Where a bend at b (between a and c) actually ends up after rounding with radius r."""
+    ua, uc = unit(a[0] - b[0], a[1] - b[1]), unit(c[0] - b[0], c[1] - b[1])
+    rr = min(r, math.hypot(a[0] - b[0], a[1] - b[1]) / 2, math.hypot(c[0] - b[0], c[1] - b[1]) / 2)
+    return (b[0] + 0.25 * rr * (ua[0] + uc[0]), b[1] + 0.25 * rr * (ua[1] + uc[1]))
+
+
+def arrowhead(tip, angle, arm=4.5, spread=45, r=None):
+    """Chevron whose rounded point lands exactly on tip, so a shaft ending at tip joins cleanly."""
+    r = R_MD if r is None else r
+    back = math.radians(angle + 180)
+    ua = (math.cos(back - math.radians(spread)), math.sin(back - math.radians(spread)))
+    uc = (math.cos(back + math.radians(spread)), math.sin(back + math.radians(spread)))
+    rr = min(r, arm / 2)
+    b = (tip[0] - 0.25 * rr * (ua[0] + uc[0]), tip[1] - 0.25 * rr * (ua[1] + uc[1]))
+    a = (b[0] + ua[0] * arm, b[1] + ua[1] * arm)
+    c = (b[0] + uc[0] * arm, b[1] + uc[1] * arm)
+    return poly([a, b, c], r)
+
+
 def gear(cx, cy, outer, inner, teeth, r):
     pts = []
     step = 360 / teeth
     for i in range(teeth):
         a = i * step - 90
-        for da, rad in ((-step * 0.32, inner), (-step * 0.18, outer), (step * 0.18, outer), (step * 0.32, inner)):
+        for da, rad in ((-step * 0.3, inner), (-step * 0.16, outer), (step * 0.16, outer), (step * 0.3, inner)):
             t = math.radians(a + da)
             pts.append((cx + rad * math.cos(t), cy + rad * math.sin(t)))
     return poly(pts, r, closed=True)
 
+
+# Curvature tokens: every rounded corner in the set uses one of these three radii.
+R_LG = 3.0    # bodies and closed shapes
+R_MD = 2.0    # bends: chevrons, arrowheads, polygons
+R_SM = 1.25   # small parts
+GAP = 1.5     # space left where two strokes would otherwise touch
+
+
+def _refresh():
+    a0 = math.radians(-80)
+    p = (12 + 7 * math.cos(a0), 12 + 7 * math.sin(a0))
+    return [arc(12, 12, 7, -80, -280), arrowhead(p, 10, arm=3.75, spread=50)]
+
+
+def _deployed_code():
+    a, b, c = (7.5, 9.6), (12, 12.2), (16.5, 9.6)
+    t = rounded_tip(b, a, c, R_MD)
+    return [poly([(12, 3.75), (19.25, 8), (19.25, 16), (12, 20.25), (4.75, 16), (4.75, 8)], R_LG, closed=True),
+            poly([a, b, c], R_MD), line(t[0], t[1], 12, 17.25)]
+
+
+EYE = "M2.75,12C5.5,7 8.5,5.25 12,5.25C15.5,5.25 18.5,7 21.25,12C18.5,17 15.5,18.75 12,18.75C8.5,18.75 5.5,17 2.75,12Z"
+PENCIL = poly([(4.5, 19.5), (5, 15.75), (15.25, 5.5), (18.5, 8.75), (8.25, 19)], R_MD, closed=True)
 
 # name -> (stroke paths, filled dot paths, auto-mirrored)
 ICONS = {
     "add": ([line(12, 5, 12, 19), line(5, 12, 19, 12)], [], False),
     "remove": ([line(5, 12, 19, 12)], [], False),
     "close": ([line(6.5, 6.5, 17.5, 17.5), line(17.5, 6.5, 6.5, 17.5)], [], False),
-    "check": ([poly([(5, 12.5), (9.5, 17), (19, 7.5)], 1.6)], [], False),
-    "check_circle": ([circle(12, 12, 8.75), poly([(8, 12.25), (10.8, 15), (16.25, 9.5)], 1.2)], [], False),
-    "chevron_right": ([poly([(9.5, 5.5), (16, 12), (9.5, 18.5)], 2.2)], [], True),
-    "expand_more": ([poly([(5.5, 9.25), (12, 15.75), (18.5, 9.25)], 2.2)], [], False),
-    "chevron_line_down": ([poly([(6, 7), (12, 13), (18, 7)], 2.2), line(6, 17.5, 18, 17.5)], [], False),
-    "arrow_back": ([line(19, 12, 5.5, 12), poly([(11.25, 6.25), (5.5, 12), (11.25, 17.75)], 1.8)], [], True),
+    "check": ([poly([(5, 12.5), (9.5, 17), (19, 7.5)], R_MD)], [], False),
+    "check_circle": ([circle(12, 12, 8.75), poly([(8, 12.25), (10.75, 15), (16.25, 9.5)], R_SM)], [], False),
+    "chevron_right": ([poly([(9.5, 5.5), (16, 12), (9.5, 18.5)], R_MD)], [], True),
+    "expand_more": ([poly([(5.5, 9.25), (12, 15.75), (18.5, 9.25)], R_MD)], [], False),
+    "chevron_line_down": ([poly([(6, 7), (12, 13), (18, 7)], R_MD), line(6, 17.5, 18, 17.5)], [], False),
+    "arrow_back": ([line(19, 12, 5.5, 12), arrowhead((5.5, 12), 180, arm=8)], [], True),
     "more_vert": ([], [circle(12, 5.75, DOT + 0.1), circle(12, 12, DOT + 0.1), circle(12, 18.25, DOT + 0.1)], False),
-    "delete": ([line(4.5, 6.5, 19.5, 6.5), poly([(9.25, 6.5), (9.25, 4.25), (14.75, 4.25), (14.75, 6.5)], 1.5),
-                poly([(6.3, 6.5), (6.9, 19.5), (17.1, 19.5), (17.7, 6.5)], 2.8),
-                line(10.25, 10.25, 10.25, 15.75), line(13.75, 10.25, 13.75, 15.75)], [], False),
-    "download": ([line(12, 4.5, 12, 14.5), poly([(7.75, 10.5), (12, 14.75), (16.25, 10.5)], 1.6),
-                  poly([(4.75, 15), (4.75, 19.25), (19.25, 19.25), (19.25, 15)], 3)], [], False),
-    "content_copy": ([rrect(8.75, 8.25, 10.5, 12, 3),
-                      poly([(7.75, 16), (4.75, 16), (4.75, 3.75), (15.25, 3.75), (15.25, 6.75)], 3)], [], True),
-    "save": ([poly([(4.5, 4.5), (15.5, 4.5), (19.5, 8.5), (19.5, 19.5), (4.5, 19.5)], 2.6, closed=True),
-              poly([(8.5, 4.5), (8.5, 8.25), (14.5, 8.25), (14.5, 4.5)], 1.4), circle(12, 14.5, 2.25)], [], False),
-    "play_arrow": ([poly([(8, 5.5), (18.75, 12), (8, 18.5)], 2.6, closed=True)], [], False),
-    "stop": ([rrect(6, 6, 12, 12, 3.5)], [], False),
-    # Open circle with the gap at top-end; the arrowhead at the top tip points along the turn.
-    "refresh": ([arc(12, 12, 7, -80, -280), poly([(11.1, 2.6), (13.85, 5.1), (11.1, 7.6)], 1.3)], [], False),
-    "search": ([circle(10.5, 10.5, 6.25), line(15.25, 15.25, 19.5, 19.5)], [], False),
-    "settings": ([gear(12, 12, 8.75, 6.75, 8, 1.0), circle(12, 12, 2.75)], [], False),
-    "layers": ([poly([(12, 4.25), (19.75, 8.6), (12, 12.95), (4.25, 8.6)], 1.6, closed=True),
-                poly([(4.25, 12.75), (12, 17.1), (19.75, 12.75)], 1.6),
-                poly([(4.25, 16.4), (12, 20.75), (19.75, 16.4)], 1.6)], [], False),
-    "team_dashboard": ([rrect(4.5, 4.5, 6.5, 8.5, 2.2), rrect(13, 4.5, 6.5, 5, 2.2),
-                        rrect(13, 11.5, 6.5, 8, 2.2), rrect(4.5, 15, 6.5, 4.5, 2.2)], [], False),
-    "deployed_code": ([poly([(12, 3.75), (19.5, 8), (19.5, 16), (12, 20.25), (4.5, 16), (4.5, 8)], 2, closed=True),
-                       poly([(4.75, 8.15), (12, 12.25), (19.25, 8.15)], 1), line(12, 12.25, 12, 20)], [], False),
-    "terminal": ([rrect(3.75, 4.75, 16.5, 14.5, 3.5), poly([(7.5, 9.5), (10, 12), (7.5, 14.5)], 1.1),
+    # Lid and handle float above the body: three strokes, no joints.
+    "delete": ([line(4.75, 6.25, 19.25, 6.25), line(10, 3.5, 14, 3.5),
+                poly([(6.75, 8.75), (6.75, 19.75), (17.25, 19.75), (17.25, 8.75)], R_LG)], [], False),
+    "download": ([line(12, 4.25, 12, 14), arrowhead((12, 14), 90, arm=5.5),
+                  poly([(4.75, 15.25), (4.75, 19.25), (19.25, 19.25), (19.25, 15.25)], R_LG)], [], False),
+    "content_copy": ([rrect(9, 9, 10.5, 10.5, R_LG), poly([(5, 14.5), (5, 5), (14.5, 5)], R_LG)], [], True),
+    # A disk with its corner clipped and one label line: the floppy reduced to its two cues.
+    "save": ([poly([(4.75, 4.75), (14.25, 4.75), (19.25, 9.75), (19.25, 19.25), (4.75, 19.25)], R_LG, closed=True),
+              line(8.75, 15, 15.25, 15)], [], False),
+    "play_arrow": ([poly([(8, 5.5), (18.75, 12), (8, 18.5)], R_LG, closed=True)], [], False),
+    "stop": ([rrect(6, 6, 12, 12, R_LG)], [], False),
+    "refresh": (_refresh(), [], False),
+    "search": ([circle(10.5, 10.5, 6.25), line(16.1, 16.1, 19.5, 19.5)], [], False),
+    "settings": ([gear(12, 12, 8.5, 6.5, 6, R_SM), circle(12, 12, 2.75)], [], False),
+    "layers": ([poly([(12, 4.5), (19.75, 9), (12, 13.5), (4.25, 9)], R_MD, closed=True),
+                poly([(4.25, 14.25), (12, 18.75), (19.75, 14.25)], R_MD)], [], False),
+    "team_dashboard": ([rrect(4.5, 4.5, 6.5, 8.5, R_MD), rrect(13, 4.5, 6.5, 5, R_MD),
+                        rrect(13, 11.5, 6.5, 8, R_MD), rrect(4.5, 15, 6.5, 4.5, R_MD)], [], False),
+    "deployed_code": (_deployed_code(), [], False),
+    "terminal": ([rrect(3.75, 4.75, 16.5, 14.5, R_LG), poly([(7.5, 9.5), (10, 12), (7.5, 14.5)], R_MD),
                   line(12, 14.5, 16, 14.5)], [], False),
-    "science": ([poly([(9.75, 4.5), (9.75, 9.75), (5, 18), (6.5, 19.75), (17.5, 19.75), (19, 18), (14.25, 9.75),
-                       (14.25, 4.5)], 1.8), line(8.5, 4.5, 15.5, 4.5), line(7.6, 14.5, 16.4, 14.5)], [], False),
-    "memory": ([rrect(6.5, 6.5, 11, 11, 2.6), rrect(9.5, 9.5, 5, 5, 1.3)]
-               + [line(x, 4.5, x, 6.5) for x in (9.75, 14.25)] + [line(x, 17.5, x, 19.5) for x in (9.75, 14.25)]
-               + [line(4.5, y, 6.5, y) for y in (9.75, 14.25)] + [line(17.5, y, 19.5, y) for y in (9.75, 14.25)],
+    # Flask outline only; the liquid line floats between the walls.
+    "science": ([poly([(10, 4.25), (10, 9.75), (5.25, 18.25), (6.75, 19.75), (17.25, 19.75), (18.75, 18.25),
+                       (14, 9.75), (14, 4.25)], R_MD), line(8.75, 15.25, 15.25, 15.25)], [], False),
+    # Pins stand off the die by a gap instead of growing out of it.
+    "memory": ([rrect(6.75, 6.75, 10.5, 10.5, R_LG)]
+               + [line(x, 3.75, x, 5.25) for x in (10, 14)] + [line(x, 18.75, x, 20.25) for x in (10, 14)]
+               + [line(3.75, y, 5.25, y) for y in (10, 14)] + [line(18.75, y, 20.25, y) for y in (10, 14)],
                [], False),
-    "lan": ([rrect(9.5, 3.75, 5, 4.5, 1.6), rrect(3.75, 15.75, 5, 4.5, 1.6), rrect(15.25, 15.75, 5, 4.5, 1.6),
-             line(12, 8.25, 12, 12), poly([(6.25, 15.75), (6.25, 12), (17.75, 12), (17.75, 15.75)], 2)], [], False),
-    "code": ([poly([(8.5, 7), (3.75, 12), (8.5, 17)], 1.6), poly([(15.5, 7), (20.25, 12), (15.5, 17)], 1.6)], [], False),
-    "visibility": (["M2.75,12C5.5,7 8.5,5.25 12,5.25C15.5,5.25 18.5,7 21.25,12C18.5,17 15.5,18.75 12,18.75C8.5,18.75 5.5,17 2.75,12Z",
-                    circle(12, 12, 3)], [], False),
-    "visibility_off": (["M2.75,12C5.5,7 8.5,5.25 12,5.25C15.5,5.25 18.5,7 21.25,12C18.5,17 15.5,18.75 12,18.75C8.5,18.75 5.5,17 2.75,12Z",
-                        circle(12, 12, 3), line(4.5, 4.5, 19.5, 19.5)], [], False),
-    "undo": ([poly([(8.5, 5.25), (4.75, 9), (8.5, 12.75)], 1.6), "M4.75,9H14.25A5,5 0 0 1 14.25,19H9.5"], [], True),
-    "monitoring": ([poly([(4, 4.25), (4, 19.75), (19.75, 19.75)], 2.6),
-                    poly([(7.75, 15.25), (11, 11.75), (13.75, 14.5), (19, 9)], 1.4)], [], False),
+    "lan": ([rrect(9.5, 3.75, 5, 4.5, R_SM), rrect(3.75, 15.75, 5, 4.5, R_SM), rrect(15.25, 15.75, 5, 4.5, R_SM),
+             line(12, 9.75, 12, 12), poly([(6.25, 14.25), (6.25, 12), (17.75, 12), (17.75, 14.25)], R_MD)], [], False),
+    "code": ([poly([(8.5, 7), (3.75, 12), (8.5, 17)], R_MD), poly([(15.5, 7), (20.25, 12), (15.5, 17)], R_MD)], [], False),
+    "visibility": ([EYE, circle(12, 12, 3)], [], False),
+    # Hidden = the eye closed: one lid curve and three lashes, nothing crossing.
+    "visibility_off": (["M3.5,10.5C6.5,14.75 9,16 12,16C15,16 17.5,14.75 20.5,10.5",
+                        line(12, 17.75, 12, 19.75), line(6.9, 15.9, 5.75, 17.6), line(17.1, 15.9, 18.25, 17.6)], [], False),
+    "undo": ([arrowhead((4.75, 9), 180, arm=4.5), "M4.75,9H14.25A5,5 0 0 1 14.25,19H9.5"], [], True),
+    "monitoring": ([poly([(4, 4.25), (4, 19.75), (19.75, 19.75)], R_LG),
+                    poly([(7.75, 15.25), (11, 11.75), (13.75, 14.5), (19, 9)], R_SM)], [], False),
     "link": (["M10.25,8.25H7.25A3.75,3.75 0 0 0 7.25,15.75H10.25", "M13.75,8.25H16.75A3.75,3.75 0 0 1 16.75,15.75H13.75",
               line(8.75, 12, 15.25, 12)], [], False),
-    "language": ([circle(12, 12, 8.75), ellipse(12, 12, 3.75, 8.75), line(3.25, 12, 20.75, 12),
-                  line(4.65, 7.75, 19.35, 7.75), line(4.65, 16.25, 19.35, 16.25)], [], False),
-    "folder_data": ([poly([(3.75, 5.25), (9.25, 5.25), (11.25, 7.25), (20.25, 7.25), (20.25, 18.75), (3.75, 18.75)], 2.2,
-                          closed=True), line(8, 11.75, 16, 11.75), line(8, 14.75, 13.5, 14.75)], [], False),
-    "filter_alt": ([poly([(4.25, 5.25), (19.75, 5.25), (14, 12.75), (14, 18.25), (10, 20), (10, 12.75)], 1.8,
+    # Globe: the meridian and equator float inside the rim.
+    "language": ([circle(12, 12, 8.75), ellipse(12, 12, 3.5, 7), line(4.75, 12, 19.25, 12)], [], False),
+    # Folder: body plus a floating tab.
+    "folder_data": ([rrect(3.75, 8, 16.5, 11.5, R_LG), poly([(5, 5.25), (9.75, 5.25)], 0)], [], False),
+    "filter_alt": ([poly([(4.25, 5.25), (19.75, 5.25), (14, 12.75), (14, 18.25), (10, 20), (10, 12.75)], R_MD,
                          closed=True)], [], False),
-    "edit": ([poly([(4.25, 19.75), (4.75, 16), (15.25, 5.5), (18.5, 8.75), (8, 19.25)], 1.6, closed=True),
-              line(13, 7.75, 16.25, 11)], [], False),
-    "block": ([circle(12, 12, 8.5), line(6, 6, 18, 18)], [], False),
+    "edit": ([PENCIL], [], False),
+    "block": ([circle(12, 12, 8.5), line(7.25, 7.25, 16.75, 16.75)], [], False),
     # Formerly custom drawables.
     "app_info": ([circle(12, 12, 8.75), line(12, 11, 12, 16.5)], [circle(12, 7.75, DOT)], False),
-    "terminal_single": ([rrect(3, 5, 18, 14, 3.5)], [], False),
-    "terminal_split": ([rrect(3, 5, 8, 14, 3), rrect(13, 5, 8, 14, 3)], [], False),
+    "terminal_single": ([rrect(3, 5, 18, 14, R_LG)], [], False),
+    "terminal_split": ([rrect(3, 5, 8, 14, R_LG), rrect(13, 5, 8, 14, R_LG)], [], False),
     "toolbar_drag": ([line(5, 9, 19, 9), line(5, 15, 19, 15)], [], False),
-    "toolbar_edit": ([poly([(4.25, 19.75), (4.75, 16), (15.25, 5.5), (18.5, 8.75), (8, 19.25)], 1.6, closed=True),
-                      line(13, 7.75, 16.25, 11)], [], False),
+    "toolbar_edit": ([PENCIL], [], False),
     "toolbar_remove": ([line(5.5, 12, 18.5, 12)], [], False),
 }
 
