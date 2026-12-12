@@ -11,8 +11,8 @@
             <aapt:attr name="android:fillColor">
                 <gradient android:type="linear" android:startX="21" android:startY="28" android:endX="87" android:endY="80">
                     <item android:offset="0" android:color="#FFF1F3F5" />
-                    <item android:offset="0.55" android:color="#FFBFD3FF" />
-                    <item android:offset="1" android:color="#FF8AB4F8" />
+                    <item android:offset="0.55" android:color="#FFC8D7FF" />
+                    <item android:offset="1" android:color="#FF7BA4FF" />
                 </gradient>
             </aapt:attr>
         </path>
@@ -20,8 +20,8 @@
             <aapt:attr name="android:fillColor">
                 <gradient android:type="linear" android:startX="21" android:startY="28" android:endX="87" android:endY="80">
                     <item android:offset="0" android:color="#FFF1F3F5" />
-                    <item android:offset="0.55" android:color="#FFBFD3FF" />
-                    <item android:offset="1" android:color="#FF8AB4F8" />
+                    <item android:offset="0.55" android:color="#FFC8D7FF" />
+                    <item android:offset="1" android:color="#FF7BA4FF" />
                 </gradient>
             </aapt:attr>
         </path>

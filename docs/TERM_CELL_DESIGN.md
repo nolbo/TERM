@@ -43,20 +43,77 @@ TERM은 Material 3 Expressive(명시적 다크 색상표, Google Sans, `MotionSc
    테두리에는 쓰지 않는다. 그라데이션은 화면 배경의 옅은 ambient(화면 전체의 상태 색 포함)와 로고·채널
    아이콘 같은 브랜드 마크 자체에만 쓴다.
 
-## 4. 토큰
+## 4. 색상표 (TERM Palette)
+
+기존 제품 색상표는 무채색 primary(`#F1F3F5`)와 회색 표면 중심이었다. TERM 색상표는 **파란색을 primary**로 삼고,
+다크·라이트 모두에서 채도가 옅어지지 않게 HCT에서 직접 구성한다(`design-lab/.../TermPalette.kt`).
+
+### 원칙
+
+- **키 고정, 톤만 변화** — 각 키의 색조와 채도를 고정하고 `Hct.from(hue, chroma, tone)`으로 톤만 바꿔 역할을 뽑는다.
+  색 해석기는 그 톤에서 sRGB가 허용하는 가장 높은 채도를 돌려주므로, 일부러 채도를 깎는 단계가 없다.
+- **채도가 막히는 톤은 피한다** — sRGB에서 파랑은 톤 80에서 채도 약 35, 톤 90에서 약 20으로 막힌다. M3 관례 톤
+  (다크 accent 80, 라이트 container 90)을 그대로 쓰면 파스텔이 되므로, 다크 accent는 톤 72~76(채도 약 45~48),
+  라이트 blue container는 톤 80~82(채도 약 35)로 옮긴다.
+- **시인성은 톤 간격으로** — 채도를 희생하지 않고 on 색의 톤을 더 멀리 둔다(다크 on-accent 톤 15, 라이트
+  on-container 톤 15). 모든 텍스트 쌍 ≥ 4.5:1, on-color 쌍 ≥ 6:1, 비텍스트(outline) ≥ 3:1을 단위 테스트로 검증한다.
+- **중립도 파랑을 띤다** — neutral(chroma 10)·neutral variant(chroma 18)가 primary 색조를 따라, 표면이 회색이 아니라
+  푸른 흑·백으로 읽힌다.
+
+### 키
+
+| 키 | hue | chroma | 비고 |
+| --- | --- | --- | --- |
+| Primary | 268 | 80 | 톤 40과 72 모두에서 채도가 가장 높게 남는 파랑 |
+| Secondary | 248 | 48 | 약간 초록 쪽 파랑. 내비게이션 인디케이터·tonal 버튼이 파랑 계열을 유지 |
+| Tertiary | 190 | 52 | 아쿠아. 파랑과 구분되는 두 번째 의미 |
+| Error | 25 | 84 | |
+| Neutral / Neutral variant | 266 | 10 / 18 | 푸른 표면 |
+| Success / Warning (확장) | 150 / 75 | 56 / 64 | M3 역할 밖의 의미 색 |
+
+### 역할 톤
+
+| 역할 | 다크 | 라이트 |
+| --- | --- | --- |
+| primary / onPrimary | P72 / P15 | P40 / P100 |
+| primaryContainer / on | P30 / P92 | P80 / P15 |
+| secondary / on, container / on | S76 / S15, S30 / S92 | S40 / S100, S82 / S15 |
+| tertiary / on, container / on | T80 / T15, T30 / T92 | T38 / T100, T86 / T15 |
+| error / on, container / on | E80 / E20, E30 / E92 | E40 / E100, E88 / E18 |
+| surface · containers (lowest → highest) | N6 · N4/10/12/17/22 | N98 · N100/96/94/92/90 |
+| onSurface / onSurfaceVariant | N92 / NV82 | N10 / NV30 |
+| outline / outlineVariant | NV62 / NV30 | NV48 / NV80 |
+
+측정값(TermPaletteTest): 다크 primary 채도 46.8(관례 톤 80이면 35.8), 라이트 primaryContainer 35.1(관례 톤 90이면 약 20),
+secondaryContainer 38/35. 대비는 텍스트 최소 5.3:1(라이트 primary on surfaceContainerHigh), on-color 최소 6.4:1.
+
+### 의미 색의 변화
+
+기존 규칙은 "파랑은 활성·준비·진행 상태 전용"이었다. 파랑이 primary가 되면 이 규칙은 다음으로 바뀐다:
+활성·진행·연결 = primary, 성공 = success, 주의 = warning, 오류 = error. 제품 적용 시 DESIGN_SYSTEM.md의 해당 규칙을
+함께 갱신해야 한다. 터미널 캔버스와 그 크롬은 지금처럼 사용자 팔레트를 따르며 앱 색상표의 영향을 받지 않는다
+(데모의 터미널 시안은 항상 다크 크롬).
+
+### 대안
+
+- M3 tonal-spot / expressive 동적 스킴에 파랑 seed — secondary·neutral·container 채도가 낮게 파생되어 라이트에서
+  특히 옅어진다. 기각하고 키별 채도를 명시.
+- 관례 톤 유지 + 채도만 높게 요청 — 색 공간 한계 때문에 실제 채도가 오르지 않는다(톤 80 파랑의 최대 ≈ 35).
+
+## 5. 토큰
 
 ### 그라데이션
 
 | 토큰 | 정지점 | 용도 |
 | --- | --- | --- |
 | Ambient wash | 방사형, ≤ 8 % | 화면 배경 — 빈 화면·실행 화면 |
-| Signal | `#8AB4F8 → #7DE2D1` | 화면 상태 — 진행 중인 화면의 ambient 색(`screenStateWash(Active)`) |
-| Ember | `#FFB4AB → #FF8A65` | 화면 상태 — 오류 화면의 ambient 색(`screenStateWash(Error)`) |
+| Signal | `#84AAFF → #26D7CC` (P70 → T78) | 화면 상태 — 진행 중인 화면의 ambient 색(`screenStateWash(Active)`) |
+| Ember | `#FFACA2 → #FDAB00` (E78 → Warning76) | 화면 상태 — 오류 화면의 ambient 색(`screenStateWash(Error)`) |
 | Stable | `#E3E4E8 → #B4BAC3` | 브랜드 마크 — 채널 아이콘 마크(배지 칩 자체는 단색) |
 | Debug (main) | `#A9D8C4 → #8DB7C2` | 〃 |
 | Preview | `#E6BE9C → #CB9E92` | 〃 |
 | Debug (dev) | `#DDA3B4 → #A9A0CC` | 〃 |
-| Prompt | `#F1F3F5 → #BFD3FF → #8AB4F8` | 브랜드 마크 자체(실행 화면·아이콘)만. 컴포넌트 안의 작은 마크는 단색 |
+| Prompt | `#F1F3F5 → #C8D7FF → #7BA4FF` (→ P86 → P68) | 브랜드 마크 자체(실행 화면·아이콘)만. 컴포넌트 안의 작은 마크는 단색 |
 
 규칙: 컴포넌트의 채우기·배경·테두리에는 쓰지 않는다. 화면 상태 색은 화면 시작 모서리에서 번지며 상태가 끝나면
 중립으로 돌아간다. 선택은 M3 tonal 채우기와 체크, 행·카드의 상태는 LinkIndicator와 문구로 표현한다. 텍스트에는 쓰지 않고, 대기 중 shimmer는 금지한다.
@@ -84,7 +141,7 @@ M3 emphasized 곡선 `cubic(0.2, 0, 0, 1)`으로 키프레임한다. 한 동작�
 셀 16dp → 모서리 3.2dp·점 6.4dp(상태 그래픽), 셀 40dp → 모서리 8dp(extra key).
 TERM 표면·카드의 테두리 반경에도 셀 비율(0.2)을 적용할 수 있다. M3 컴포넌트의 형태는 바꾸지 않는다.
 
-## 5. 컴포넌트 (데모 구현)
+## 6. 컴포넌트 (데모 구현)
 
 | 컴포넌트 | 의미 | 대체/보완 대상 |
 | --- | --- | --- |
@@ -105,7 +162,7 @@ TERM 표면·카드의 테두리 반경에도 셀 비율(0.2)을 적용할 수 �
 이어진다. 밑줄의 뒤 끝은 셀들과 함께 나타나고 앞 끝이 달려 나가(spring 0.78/200) 선으로 그려진다.
 마크 전체는 0.9 → 1로 살짝 정착한다. 셀이 흩어졌다 모이는 이동이나 밑줄의 분리·융합 연출은 쓰지 않는다.
 
-## 6. 대안과 판단
+## 7. 대안과 판단
 
 - **M3 위에 층을 얹음(채택)** — 색 역할·타입·Shapes·MotionScheme과 기본 컴포넌트는 그대로 두고,
   기하·그라데이션·모션 이름·소수 컴포넌트만 추가한다. 접근성·플랫폼 동작을 M3에서 계속 물려받는다.
@@ -119,11 +176,11 @@ TERM 표면·카드의 테두리 반경에도 셀 비율(0.2)을 적용할 수 �
 - `RoundedPolygon` 모핑 재사용 — M3 `LoadingIndicator` 방식이지만 아이콘의 이음·필렛을 표현할 수 없어
   셀 경로를 직접 생성한다.
 
-## 7. 한계와 적용 시 고려 사항
+## 8. 한계와 적용 시 고려 사항
 
 - 데모의 문구는 한국어 하드코딩이며 문자열 리소스·RTL 미러링·접근성 감사(애니메이션 줄이기 포함)는
   제품 적용 시 별도로 수행해야 한다.
-- 터미널 화면의 동적 색상표·사용자 팔레트와의 상호작용(Prompt/Signal을 동적 primary에 맞출지)은 미정이다.
+- 터미널 화면의 동적 색상표(TUI 배경 추종)와 TERM 색상표의 관계는 미정이다. 현재 데모는 터미널 크롬을 항상 다크로 둔다.
 - 적용은 단계적으로 권장한다: ① 로딩 ② 세션 탭 LinkIndicator/ReadyIndicator
   ③ 화면 상태 배경·빈 화면·실행 시퀀스 ④ 커서 모양 "셀" 옵션. 각 단계는 DESIGN_SYSTEM.md 갱신을 동반한다.
 - 데모 앱 빌드: `./gradlew :design-lab:assembleDebug` (제품 APK·정식 검증 명령에는 포함되지 않음).

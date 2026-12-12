@@ -10,6 +10,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -41,8 +42,8 @@ import kotlin.math.sin
  * the icon's cell geometry, a small gradient vocabulary, and named cell motions.
  */
 
-/** Product dark scheme, copied verbatim from DroidTheme so mockups match the shipping app. */
-val TermDarkColors = darkColorScheme(
+/** The shipping product's achromatic dark scheme, kept only to compare against the TERM palette. */
+val LegacyDarkColors = darkColorScheme(
     primary = Color(0xFFF1F3F5), onPrimary = Color(0xFF111418),
     primaryContainer = Color(0xFF30343A), onPrimaryContainer = Color(0xFFF1F3F5),
     inversePrimary = Color(0xFF5F6368),
@@ -100,11 +101,11 @@ object TermCell {
 
 /** Gradient vocabulary: screen backgrounds and brand marks only. Components stay solid. */
 enum class TermGradient(val label: String, val stops: List<Color>, val role: String) {
-    Prompt("Prompt", listOf(Color(0xFFF1F3F5), TermColors.Ice, TermColors.StatusBlue),
+    Prompt("Prompt", listOf(Color(0xFFF1F3F5), TermKeys.Primary.tone(86), TermKeys.Primary.tone(68)),
         "브랜드 마크 전용 — 실행 화면과 아이콘"),
-    Signal("Signal", listOf(TermColors.StatusBlue, TermColors.Aqua),
+    Signal("Signal", listOf(TermKeys.Primary.tone(70), TermKeys.Tertiary.tone(78)),
         "상태 — 진행 중인 화면의 ambient 배경 색"),
-    Ember("Ember", listOf(Color(0xFFFFB4AB), TermColors.Coral),
+    Ember("Ember", listOf(TermKeys.Error.tone(78), TermKeys.Warning.tone(76)),
         "상태 — 오류 화면의 ambient 배경 색"),
     // Channel badges keep each channel's hue but drop its neon chroma: low-saturation,
     // near-equal lightness stops so a badge reads as a tint, not a highlight.
@@ -126,7 +127,7 @@ enum class TermGradient(val label: String, val stops: List<Color>, val role: Str
 }
 
 /** Ambient wash: the only gradient allowed on large surfaces, capped at 8 % alpha. */
-fun ambientWash(size: Size, color: Color = TermColors.StatusBlue, alpha: Float = 0.08f): Brush =
+fun ambientWash(size: Size, color: Color = TermKeys.Primary.tone(70), alpha: Float = 0.08f): Brush =
     Brush.radialGradient(
         listOf(color.copy(alpha = alpha.coerceAtMost(0.08f)), Color.Transparent),
         center = Offset(size.width * 0.15f, 0f),
@@ -196,15 +197,25 @@ private val LabMonoFamily = FontFamily((300..800 step 100).map {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LabTheme(content: @Composable () -> Unit) {
+fun LabTheme(dark: Boolean = true, content: @Composable () -> Unit) {
     val typography = remember { Typography(fontFamily = LabSansFamily) }
-    CompositionLocalProvider(LocalMonoFamily provides LabMonoFamily) {
+    CompositionLocalProvider(
+        LocalMonoFamily provides LabMonoFamily,
+        LocalTermDark provides dark,
+        LocalTermSemantic provides if (dark) TermDarkSemantic else TermLightSemantic,
+    ) {
         MaterialExpressiveTheme(
-            colorScheme = TermDarkColors,
+            colorScheme = if (dark) TermDarkScheme else TermLightScheme,
             motionScheme = MotionScheme.expressive(),
             typography = typography,
             shapes = Shapes(),
             content = content,
         )
     }
+}
+
+/** Terminal chrome follows the canvas, which is dark regardless of the app theme (as in the product). */
+@Composable
+fun TerminalChromeTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = TermDarkScheme, typography = MaterialTheme.typography, content = content)
 }

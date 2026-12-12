@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,11 +54,12 @@ fun PromptMark(
     guides: Boolean = false,
 ) {
     val guideColor = MaterialTheme.colorScheme.outlineVariant
+    val accent = TermKeys.Primary.tone(72)
     Canvas(modifier) {
         val layout = glyphLayout()
         val brush = gradient?.brush(layout.size, origin = layout.origin) ?: SolidColor(color)
         drawPromptGlyph(state, brush, layout)
-        if (guides) drawGlyphGuides(layout, guideColor, TermColors.StatusBlue)
+        if (guides) drawGlyphGuides(layout, guideColor, accent)
     }
 }
 
@@ -137,7 +139,7 @@ fun LinkIndicator(state: LinkState, modifier: Modifier = Modifier, size: Dp = 24
     val target = when (state) { LinkState.Disconnected -> 0f; LinkState.Connecting -> 0.55f; LinkState.Connected -> 1f }
     val link by animateFloatAsState(target, if (target > 0.5f) TermMotion.link() else TermMotion.breakApart(), label = "link")
     val color by animateColorAsState(
-        if (state == LinkState.Disconnected) MaterialTheme.colorScheme.outline else TermColors.StatusBlue,
+        if (state == LinkState.Disconnected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
         TermMotion.tint(), label = "linkColor",
     )
     Canvas(modifier.size(size).semantics { contentDescription = state.label }) {
@@ -159,8 +161,8 @@ fun LinkIndicator(state: LinkState, modifier: Modifier = Modifier, size: Dp = 24
 }
 
 /** States a screen can be in. Expressed only by the screen-level ambient background. */
-enum class SurfaceState(val label: String, val color: Color?) {
-    Idle("대기", null), Active("진행 중", TermColors.StatusBlue), Error("오류", TermColors.Coral),
+enum class SurfaceState(val label: String, val role: ((ColorScheme) -> Color)?) {
+    Idle("대기", null), Active("진행 중", { it.primary }), Error("오류", { it.error }),
 }
 
 /**
@@ -169,8 +171,9 @@ enum class SurfaceState(val label: String, val color: Color?) {
  */
 @Composable
 fun Modifier.screenStateWash(state: SurfaceState): Modifier {
-    val strength by animateFloatAsState(if (state.color == null) 0f else 1f, TermMotion.tint(), label = "wash")
-    val color by animateColorAsState(state.color ?: TermColors.StatusBlue, TermMotion.tint(), label = "washColor")
+    val scheme = MaterialTheme.colorScheme
+    val strength by animateFloatAsState(if (state.role == null) 0f else 1f, TermMotion.tint(), label = "wash")
+    val color by animateColorAsState(state.role?.invoke(scheme) ?: scheme.primary, TermMotion.tint(), label = "washColor")
     return drawBehind { if (strength > 0.01f) drawRect(ambientWash(size, color, 0.08f * strength)) }
 }
 

@@ -90,9 +90,9 @@ fun MockupsPage() {
             modifier = Modifier.padding(horizontal = 8.dp))
         PhoneFrame {
             when (mock) {
-                Mock.Launch -> LaunchMock()
+                Mock.Launch -> TerminalChromeTheme { LaunchMock() }
                 Mock.Empty -> EmptyMock()
-                Mock.Terminal -> TerminalMock()
+                Mock.Terminal -> TerminalChromeTheme { TerminalMock() }
                 Mock.Install -> InstallMock()
                 Mock.Settings -> SettingsMock()
             }
@@ -184,7 +184,8 @@ private fun EmptyMock() {
     var connecting by remember { mutableStateOf(false) }
     val link by animateFloatAsState(if (connecting) 1f else 0f, if (connecting) TermMotion.link() else TermMotion.breakApart(), label = "link")
     LaunchedEffect(connecting) { if (connecting) { delay(2600); connecting = false } }
-    Box(Modifier.fillMaxSize().drawBehind { drawRect(ambientWash(size)) }) {
+    val wash = MaterialTheme.colorScheme.primary
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(ambientWash(size, wash)) }) {
         SessionArea {}
         Column(Modifier.align(Alignment.Center).padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -272,14 +273,14 @@ private fun CellCursor(busy: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun KeyCap(label: String, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
     val container by animateColorAsState(
-        if (active) TermColors.StatusBlueContainer else MaterialTheme.colorScheme.surfaceContainerHigh, TermMotion.tint(), label = "key",
+        if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, TermMotion.tint(), label = "key",
     )
     Box(
         modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(container).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMonoFamily.current),
-            color = if (active) Color(0xFFD7E3FF) else MaterialTheme.colorScheme.onSurface)
+            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -370,7 +371,7 @@ private fun SettingsMock() {
                         Text(t, style = MaterialTheme.typography.titleMedium)
                         Text(s, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (selectedEnv == i) Ico(R.drawable.ic_material_symbol_check_24, TermColors.StatusBlue, 20.dp)
+                    if (selectedEnv == i) Ico(R.drawable.ic_material_symbol_check_24, MaterialTheme.colorScheme.primary, 20.dp)
                 }
             }
             Spacer(Modifier.height(12.dp))

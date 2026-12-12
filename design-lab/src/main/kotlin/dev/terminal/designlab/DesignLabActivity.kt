@@ -3,6 +3,14 @@ package dev.terminal.designlab
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import android.os.Bundle
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -47,13 +55,25 @@ class DesignLabActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val initial = intent.getStringExtra("section")?.let { name -> Section.entries.firstOrNull { it.name.equals(name, true) } }
-        setContent { LabTheme { DesignLab(initial ?: Section.Overview) } }
+        val initialDark = intent.getStringExtra("theme")?.let { it != "light" }
+        setContent {
+            var dark by rememberSaveable { mutableStateOf(initialDark ?: true) }
+            val view = LocalView.current
+            SideEffect {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            LabTheme(dark) { DesignLab(initial ?: Section.Overview, dark) { dark = !dark } }
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DesignLab(initial: Section) {
-    var section by rememberSaveable { androidx.compose.runtime.mutableStateOf(initial) }
+private fun DesignLab(initial: Section, dark: Boolean, onToggleTheme: () -> Unit) {
+    var section by rememberSaveable { mutableStateOf(initial) }
     // Surface provides onSurface as LocalContentColor for every page and mockup.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Box(Modifier.fillMaxSize()) {
         AnimatedContent(section, transitionSpec = { fadeIn(TermMotion.tint()) togetherWith fadeOut(TermMotion.tint()) }, label = "section") { s ->
@@ -67,6 +87,13 @@ private fun DesignLab(initial: Section) {
             }
         }
         CellNavBar(section, { section = it }, Modifier.align(Alignment.BottomCenter))
+        FilledTonalIconButton(
+            onClick = onToggleTheme, shapes = IconButtonDefaults.shapes(),
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 16.dp, end = 16.dp),
+        ) {
+            Icon(painterResource(if (dark) R.drawable.ic_material_symbol_sunny_24 else R.drawable.ic_material_symbol_dark_mode_24),
+                contentDescription = if (dark) "라이트 테마" else "다크 테마")
+        }
     } }
 }
 

@@ -62,6 +62,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.fillMaxHeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -210,7 +213,7 @@ fun OverviewPage() {
         SectionLabel("층위")
         SpecCard("세 개의 층", caption = "M3 Expressive를 대체하지 않고 그 위에 TERM만의 층을 얹는다.") {
             Layer("3", "화면 시안", "터미널 · 빈 화면 · 설치 · 설정 · 실행", MaterialTheme.colorScheme.surfaceContainerHighest)
-            Layer("2", "TERM Cell", "셀 기하 토큰 · 배경/상태 그라데이션 · 셀 모션 · 상태 그래픽(로딩·연결·커서)", TermColors.StatusBlueContainer)
+            Layer("2", "TERM Cell", "TERM 색상표 · 셀 기하 토큰 · 셀 모션 · 상태 그래픽(로딩·연결·커서)", MaterialTheme.colorScheme.primaryContainer)
             Layer("1", "Material 3 Expressive", "색상 역할 · Google Sans 타입 · Shapes · MotionScheme.expressive() · 기본 컴포넌트", MaterialTheme.colorScheme.surfaceContainerHigh)
         }
     }
@@ -243,7 +246,7 @@ private fun Principle(index: String, title: String, body: String, visual: @Compo
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(index, style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMonoFamily.current), color = TermColors.StatusBlue)
+            Text(index, style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMonoFamily.current), color = MaterialTheme.colorScheme.primary)
             Text(title, style = MaterialTheme.typography.titleLarge)
             Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -447,7 +450,7 @@ private fun CellGrid(bloomed: Boolean) {
 @Composable
 fun Rule(text: String, good: Boolean? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        val color = when (good) { true -> TermColors.Aqua; false -> MaterialTheme.colorScheme.error; null -> TermColors.StatusBlue }
+        val color = when (good) { true -> LocalTermSemantic.current.success; false -> MaterialTheme.colorScheme.error; null -> MaterialTheme.colorScheme.primary }
         Box(Modifier.padding(top = 7.dp).size(7.dp).clip(RoundedCornerShape(50)).background(color))
         Text(text, style = MaterialTheme.typography.bodyMedium)
     }
@@ -457,16 +460,9 @@ fun Rule(text: String, good: Boolean? = null) {
 
 @Composable
 fun ColorPage() {
-    LabPage("색 · 그라데이션", "컴포넌트는 단색을 지킨다. 그라데이션은 화면 배경과, 표면이 처한 상태를 표현할 때만 쓴다.") {
-        SpecCard("기반 색상", caption = "제품의 명시적 다크 색상표를 그대로 쓴다. 파란색은 활성·준비·진행 상태 전용이다.") {
-            val cs = MaterialTheme.colorScheme
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Swatch("surface", cs.surface); Swatch("container", cs.surfaceContainer); Swatch("high", cs.surfaceContainerHigh)
-                Swatch("highest", cs.surfaceContainerHighest); Swatch("primary", cs.primary); Swatch("outline", cs.outline)
-                Swatch("status", TermColors.StatusBlue); Swatch("glyph", TermColors.Glyph)
-            }
-        }
-        SectionLabel("상태 — 화면 배경으로")
+    LabPage("색", "파란색 primary의 TERM 색상표. 다크와 라이트 모두에서 채도를 지키고, 대비는 톤 간격으로 확보한다. 오른쪽 위 버튼으로 테마를 바꿔 볼 수 있다.") {
+        PaletteSections()
+        SectionLabel("그라데이션 — 화면 상태")
         GradientToken(TermGradient.Signal)
         GradientToken(TermGradient.Ember)
         SpecCard("화면 상태 배경", caption = "카드·행·버튼은 단색 그대로다. 화면 전체가 처한 상태(설치 진행 중, 오류)만 화면 배경의 ambient 색으로 번지고, 상태가 끝나면 중립으로 돌아간다.") {
@@ -637,7 +633,7 @@ fun ComponentsPage() {
         SpecCard("CellLoadingIndicator", caption = "로고와 무관한 로딩. 아이콘과 같은 0.9c 간격의 2×2 자리에서 한 대각선의 두 점이 사각형으로 자라 모서리가 이어지고, 이음이 풀리며 사라지는 동시에 다른 대각선이 자라 이어진다. 쉬는 점은 보이지 않는다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 CellLoadingIndicator(size = 24.dp); CellLoadingIndicator(size = 32.dp); CellLoadingIndicator(size = 48.dp)
-                CellLoadingIndicator(size = 48.dp, color = TermColors.StatusBlue)
+                CellLoadingIndicator(size = 48.dp, color = MaterialTheme.colorScheme.tertiary)
             }
         }
         SpecCard("상태 표면", caption = "행은 단색이다. 선택은 M3 tonal 채우기와 체크, 상태는 LinkIndicator와 설명 문구가 말한다.") {
@@ -664,6 +660,136 @@ fun ComponentsPage() {
         }
         SpecCard("내비게이션", caption = "하단 바는 M3 NavigationBar 그대로다. 떠 있는 둥근 배경과 그림자만 TERM 표면 규칙을 따른다.") {
             Text("이 앱의 하단 바가 실제 예시다.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 색상표
+
+@Composable
+private fun PaletteSections() {
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalTermDark.current
+    SpecCard("키 컬러", caption = "모든 역할은 키의 색조·채도를 고정한 채 톤만 바꿔 뽑는다(HCT). 중립도 무채색이 아니라 primary 색조를 띤다.") {
+        TermKeys.Core.plus(TermKeys.Extended).forEach { key ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(7.dp)).background(key.tone(if (dark) 72 else 40)))
+                Column(Modifier.weight(1f)) {
+                    Text(key.name, style = MaterialTheme.typography.titleSmall)
+                    Text("hue %.0f · chroma %.0f".format(key.hue, key.chroma), style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMonoFamily.current),
+                        color = cs.onSurfaceVariant)
+                }
+            }
+        }
+    }
+    SpecCard("톤 팔레트", caption = "0에서 100까지. 같은 키에서 톤만 다르므로 어느 톤에서도 색조가 흐트러지지 않는다.") {
+        Row(Modifier.fillMaxWidth().padding(start = 64.dp)) {
+            TermKeys.Tones.forEach { t ->
+                Text("$t", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalMonoFamily.current, fontSize = 8.sp),
+                    color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
+        }
+        TermKeys.Core.plus(TermKeys.Extended).forEach { key ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (key == TermKeys.NeutralVariant) "N. var" else key.name, Modifier.width(64.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Row(Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(6.dp))) {
+                    TermKeys.Tones.forEach { t -> Box(Modifier.weight(1f).fillMaxHeight().background(key.tone(t))) }
+                }
+            }
+        }
+    }
+    SpecCard("채도를 지키는 톤 선택", caption = "sRGB에서 파랑은 톤 80 부근에서 채도가 약 35로 막히고, 톤 90에서는 약 20까지 떨어진다. 관례 톤 대신 채도가 남는 톤을 고르고, 대비는 on 색의 톤을 더 멀리 두어 확보했다.") {
+        ChromaCompare("다크 primary", "M3 관례 톤 80", TermKeys.Primary.tone(80), "TERM 톤 72", TermDarkScheme.primary)
+        ChromaCompare("라이트 primaryContainer", "M3 관례 톤 90", TermKeys.Primary.tone(90), "TERM 톤 80", TermLightScheme.primaryContainer)
+        ChromaCompare("primary 역할", "기존 무채색", LegacyDarkColors.primary, "TERM 다크", TermDarkScheme.primary)
+    }
+    SpecCard("역할", caption = if (dark) "다크 테마의 역할 색과 on 색. 숫자는 WCAG 대비." else "라이트 테마의 역할 색과 on 색. 숫자는 WCAG 대비.") {
+        RoleRow(listOf(Triple("primary", cs.primary, cs.onPrimary), Triple("container", cs.primaryContainer, cs.onPrimaryContainer)))
+        RoleRow(listOf(Triple("secondary", cs.secondary, cs.onSecondary), Triple("container", cs.secondaryContainer, cs.onSecondaryContainer)))
+        RoleRow(listOf(Triple("tertiary", cs.tertiary, cs.onTertiary), Triple("container", cs.tertiaryContainer, cs.onTertiaryContainer)))
+        RoleRow(listOf(Triple("error", cs.error, cs.onError), Triple("container", cs.errorContainer, cs.onErrorContainer)))
+        val sem = LocalTermSemantic.current
+        RoleRow(listOf(Triple("success", sem.success, sem.onSuccess), Triple("warning", sem.warning, sem.onWarning)))
+        RoleRow(listOf(Triple("surface", cs.surface, cs.onSurface), Triple("container", cs.surfaceContainer, cs.onSurface),
+            Triple("high", cs.surfaceContainerHigh, cs.onSurface), Triple("highest", cs.surfaceContainerHighest, cs.onSurface)))
+    }
+    SpecCard("대비 검증", caption = "텍스트는 4.5:1(AA), 테두리 같은 비텍스트는 3:1 이상. 같은 표가 단위 테스트(TermPaletteTest)로 두 테마 모두에서 검증된다.") {
+        TextRolePairs.forEach { pair ->
+            val ratio = contrast(pair.fg(cs), pair.bg(cs))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(width = 34.dp, height = 22.dp).clip(RoundedCornerShape(5.dp)).background(pair.bg(cs)), contentAlignment = Alignment.Center) {
+                    Text("Aa", style = MaterialTheme.typography.labelSmall, color = pair.fg(cs))
+                }
+                Text(pair.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text("%.1f".format(ratio), style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMonoFamily.current))
+                val grade = when { ratio >= 7 -> "AAA"; ratio >= pair.min -> if (pair.min < 4.5) "3:1" else "AA"; else -> "미달" }
+                Text(grade, Modifier.width(34.dp), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End,
+                    color = if (ratio >= pair.min) cs.onSurfaceVariant else cs.error)
+            }
+        }
+    }
+    SpecCard("기존 무채색과 비교", caption = "같은 M3 컴포넌트를 세 색상표에 올렸다. 컴포넌트는 그대로이고 색상표만 다르다.") {
+        SchemePreview("기존 (무채색 다크)", LegacyDarkColors)
+        SchemePreview("TERM 다크", TermDarkScheme)
+        SchemePreview("TERM 라이트", TermLightScheme)
+    }
+}
+
+@Composable
+private fun ChromaCompare(title: String, beforeLabel: String, before: Color, afterLabel: String, after: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(Triple(beforeLabel, before, false), Triple(afterLabel, after, true)).forEach { (label, c, isAfter) ->
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(c)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)))
+                    Column {
+                        Text(label, style = MaterialTheme.typography.labelMedium, color = if (isAfter) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("chroma %.0f".format(chromaOf(c)), style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalMonoFamily.current),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoleRow(items: List<Triple<String, Color, Color>>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEach { (name, bg, fg) ->
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(bg)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(10.dp)).padding(10.dp),
+            ) {
+                Text(name, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1)
+                Text("%.1f:1".format(contrast(fg, bg)), style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalMonoFamily.current), color = fg)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SchemePreview(label: String, scheme: androidx.compose.material3.ColorScheme) {
+    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(scheme.surface)
+                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(20.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("새 세션") }
+                FilledTonalButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("Tonal") }
+                Spacer(Modifier.weight(1f))
+                Switch(true, {})
+            }
+            LinearProgressIndicator(progress = { 0.6f }, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = true, onClick = {}, label = { Text("Rootless") })
+                FilterChip(selected = false, onClick = {}, label = { Text("AVF") })
+            }
         }
     }
 }
