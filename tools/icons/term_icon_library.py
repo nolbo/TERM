@@ -451,16 +451,15 @@ def build(g):
     add("developer_mode", [rrect(6.25, 3.25, 11.5, 17.5, LG)] + chevrons((12, 12), 4.5, 2.0, 6.5))
     add("developer_board", [rrect(3.75, 5, 14, 14, MD)] + [line(17.75, y, 20.5, y) for y in (8.5, 12, 15.5)]
         + [rrect(7.5, 8.75, 6.5, 6.5, SM)])
-    # Bug: one outline; the sides curve smoothly in and up into a full round head.
-    bug, body_r, bot_c, head_r, head_y = [], 4.25, 16.0, 2.75, 9.0
-    hl, hr2 = 12 - head_r, 12 + head_r
-    bug.append(f"M7.75,{_f(bot_c)}V12.75C7.75,11 {_f(hl)},11.1 {_f(hl)},{_f(head_y)}"
-               f"A{_f(head_r)},{_f(head_r)} 0 0 1 {_f(hr2)},{_f(head_y)}C{_f(hr2)},11.1 16.25,11 16.25,12.75"
-               f"V{_f(bot_c)}A{_f(body_r)},{_f(body_r)} 0 0 1 7.75,{_f(bot_c)}Z")
-    for y, dy_tip in ((13.25, -1.75), (15.5, 0), (17.75, 1.75)):
-        xe = 7.75 if y <= bot_c else 12 - math.sqrt(body_r ** 2 - (y - bot_c) ** 2)
-        bug.append(line(xe, y, 4.25, y + dy_tip))
-        bug.append(line(24 - xe, y, 19.75, y + dy_tip))
+    # Bug: one capsule outline; its whole top dome is the head (as wide as the body, no neck),
+    # marked off by a seam line across, with three legs a side.
+    bug, body_r, top_c, bot_c = [], 4.75, 9.75, 15.25
+    bug.append(rrect(12 - body_r, top_c - body_r, 2 * body_r, bot_c - top_c + 2 * body_r, body_r))
+    bug.append(line(12 - body_r, top_c, 12 + body_r, top_c))
+    for y, dy_tip in ((12.75, -1.75), (15.25, 0), (17.75, 1.75)):
+        xe = 12 - body_r if y <= bot_c else 12 - math.sqrt(body_r ** 2 - (y - bot_c) ** 2)
+        bug.append(line(xe, y, 3.75, y + dy_tip))
+        bug.append(line(24 - xe, y, 20.25, y + dy_tip))
     add("bug_report", bug)
     add("schema", [rrect(4, 4, 6.5, 4.5, SM), rrect(4, 15.5, 6.5, 4.5, SM), rrect(13.5, 9.75, 6.5, 4.5, SM),
                    line(7.25, 8.5, 7.25, 15.5), line(7.25, 12, 13.5, 12)])
