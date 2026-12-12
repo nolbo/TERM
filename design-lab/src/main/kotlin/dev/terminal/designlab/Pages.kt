@@ -576,12 +576,12 @@ fun ComponentsPage() {
                 }
             }
         }
-        SpecCard("아이콘 라이브러리", caption = "프로필·워크스페이스에서 고를 수 있는 아이콘과 런타임 마크(Android · Userspace Linux · Debian · Ubuntu · Arch)도 같은 규칙으로 다시 그렸다. 브랜드 마크는 원본 로고를 옮기지 않고 그 브랜드를 알아보게 하는 형태 하나만 남겨 TERM 선으로 그린다.") {
+        SpecCard("아이콘 라이브러리", caption = "프로필·워크스페이스에서 고르는 아이콘도 같은 규칙으로 그린다. 키라인에 맞춰 크기를 고르게 하고 외곽 경계 기준으로 중앙 정렬하며, 떨어진 요소 사이에는 충분한 여백을 둔다. 아이콘 안의 아이콘은 작게 줄여 내부 중앙에 두거나(포함형), 외곽을 열어 그 틈으로 지나가게 한다(컷아웃형). tools/icons/term_icon_library.py에서 정의한다.") {
             val ui = remember { setOf("add", "remove", "close", "check", "check_circle", "chevron_right", "expand_more", "chevron_line_down", "arrow_back", "more_vert", "delete", "download", "content_copy", "save", "play_arrow", "stop", "refresh", "search", "settings", "layers", "team_dashboard", "deployed_code", "terminal", "science", "memory", "lan", "code", "visibility", "visibility_off", "undo", "monitoring", "link", "language", "folder_data", "filter_alt", "edit", "block", "app_info", "terminal_single", "terminal_split", "toolbar_drag", "toolbar_edit", "toolbar_remove") }
             val library = remember {
                 R.drawable::class.java.fields.map { it.name to it.getInt(null) }
                     .filter { (n, _) -> n.startsWith("ic_term_") && n.removePrefix("ic_term_") !in ui }
-                    .sortedWith(compareBy({ !it.first.startsWith("ic_term_runtime_") }, { it.first }))
+                    .sortedBy { it.first }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 library.forEach { (field, id) ->

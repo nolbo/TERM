@@ -35,11 +35,11 @@ internal fun profileIconDrawable(id: String): Int = when (id) {
     "layers" -> R.drawable.ic_term_layers
     "deployed_code" -> R.drawable.ic_term_deployed_code
     "lan" -> R.drawable.ic_term_lan
-    "native" -> R.drawable.ic_term_runtime_native
-    "rootless" -> R.drawable.ic_term_runtime_rootless_group
-    "debian" -> R.drawable.ic_term_runtime_debian
-    "ubuntu" -> R.drawable.ic_term_runtime_ubuntu
-    "arch" -> R.drawable.ic_term_runtime_arch
+    "native" -> R.drawable.ic_runtime_native
+    "rootless" -> R.drawable.ic_runtime_rootless_group
+    "debian" -> R.drawable.ic_runtime_debian
+    "ubuntu" -> R.drawable.ic_runtime_ubuntu
+    "arch" -> R.drawable.ic_runtime_arch
     "avf", "memory" -> R.drawable.ic_term_memory
     "keyboard" -> R.drawable.ic_term_keyboard
     "settings" -> R.drawable.ic_term_settings

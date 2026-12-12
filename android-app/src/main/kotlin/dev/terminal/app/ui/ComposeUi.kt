@@ -360,10 +360,10 @@ data class RuntimeChoiceUi(
 
 @DrawableRes
 internal fun runtimeTabIcon(runtimeId: String): Int = when (runtimeId) {
-    "NATIVE" -> R.drawable.ic_term_runtime_native
-    "ROOTLESS" -> R.drawable.ic_term_runtime_debian
-    "ROOTLESS_UBUNTU" -> R.drawable.ic_term_runtime_ubuntu
-    "ROOTLESS_ARCH" -> R.drawable.ic_term_runtime_arch
+    "NATIVE" -> R.drawable.ic_runtime_native
+    "ROOTLESS" -> R.drawable.ic_runtime_debian
+    "ROOTLESS_UBUNTU" -> R.drawable.ic_runtime_ubuntu
+    "ROOTLESS_ARCH" -> R.drawable.ic_runtime_arch
     "AVF" -> R.drawable.ic_term_memory
     else -> R.drawable.ic_term_terminal
 }

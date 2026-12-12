@@ -11,5 +11,5 @@
         android:strokeWidth="1.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M8,7L4.851,10.705Q3.75,12,4.851,13.295L8,17M16,7L19.149,10.705Q20.25,12,19.149,13.295L16,17M13.25,5.5L10.75,18.5" />
+        android:pathData="M7.75,7L4.454,10.662Q3.25,12,4.454,13.338L7.75,17M16.25,7L19.546,10.662Q20.75,12,19.546,13.338L16.25,17M13.5,5.25L10.5,18.75" />
 </vector>

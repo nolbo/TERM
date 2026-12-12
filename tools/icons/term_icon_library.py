@@ -1,22 +1,187 @@
-"""TERM icon library: the user-selectable profile/workspace icons and the runtime marks.
+"""TERM icon library: the user-selectable profile/workspace icons.
 
-Same grammar as the UI set in generate_term_icons.py (1.5 stroke, round caps and joins, the three
-curvature tokens R_LG/R_MD/R_SM as true radii, attached parts drawn attached). Runtime marks
-(Android, Userspace Linux, Debian, Ubuntu, Arch) are reduced to the one shape each brand is known
-by and redrawn as TERM line icons rather than copied artwork.
+Same grammar as the UI set in generate_term_icons.py: 1.5 stroke, round caps and joins, and the three
+curvature tokens R_LG/R_MD/R_SM as true radii. On top of that the library follows these rules:
+
+Keylines (stroke centrelines on the 24 grid)
+  circle r 8.75 · square 15.5 · landscape frame 16.5 x 14.5 · portrait frame 12.5 x 16.5.
+  Every icon's outer extent lands between ~16 and 19.5 and add() centres it on the grid by its
+  outer bounds, so a triangle, a circle and a square read as the same size.
+
+Joins and gaps
+  Attached parts end exactly on the other part's centreline (on the actual curve of a rounded
+  corner, via rounded_tip). Separate parts keep at least ~1.25 of clear space between stroke edges
+  (~1 px at 24 dp); nothing is left almost touching.
+
+Composite icons (a glyph inside or on top of another shape)
+  - Contained: the glyph is drawn smaller than a stand-alone icon, centred on the container's
+    interior (not the grid) and keeps at least ~1.25 clear space from the container on every side.
+  - Cut-out: when the glyph cannot fit, the container's outline opens around it with the same
+    clear space and the glyph passes through the opening (cloud arrows, a lightning bolt).
+  Glyph arrowheads are short (arm ~2.75) so the glyph stays smaller than its container.
 
 build(g) receives the generator module (for its primitives) and returns name -> (strokes, dots, mirrored).
 """
 import math
+import re
+
+
+def _f(v):
+    s = f"{v:.3f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def translate(path, dx, dy):
+    """Shift an absolute path (M L H V C S Q T A Z) by (dx, dy)."""
+    if not dx and not dy:
+        return path
+    out = []
+    for cmd, args in re.findall(r"([MLHVCSQTAZ])([^MLHVCSQTAZ]*)", path):
+        nums = [float(v) for v in re.findall(r"-?\d*\.?\d+(?:e-?\d+)?", args)]
+        if cmd == "H":
+            nums = [v + dx for v in nums]
+        elif cmd == "V":
+            nums = [v + dy for v in nums]
+        elif cmd == "A":
+            nums = [v + (dx if i % 7 == 5 else dy if i % 7 == 6 else 0) for i, v in enumerate(nums)]
+        elif cmd != "Z":
+            nums = [v + (dx if i % 2 == 0 else dy) for i, v in enumerate(nums)]
+        if cmd == "A":
+            groups = [nums[i:i + 7] for i in range(0, len(nums), 7)]
+            text = "".join(f"{_f(a)},{_f(b)} {_f(c)} {int(d)} {int(e)} {_f(x)},{_f(y)}" for a, b, c, d, e, x, y in groups)
+        else:
+            text = ",".join(_f(v) for v in nums)
+        out.append(cmd + text)
+    return "".join(out)
+
+
+def flatten(path):
+    """Sample an absolute path into points (enough for bounds and centring)."""
+    pts, x, y, sx, sy, cx2, cy2 = [], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    for cmd, args in re.findall(r"([MLHVCSQTAZ])([^MLHVCSQTAZ]*)", path):
+        v = [float(t) for t in re.findall(r"-?\d*\.?\d+(?:e-?\d+)?", args)]
+        if cmd == "M":
+            x, y = v[0], v[1]; sx, sy = x, y; pts.append((x, y))
+            for i in range(2, len(v), 2):
+                x, y = v[i], v[i + 1]; pts.append((x, y))
+        elif cmd == "L":
+            for i in range(0, len(v), 2):
+                x, y = v[i], v[i + 1]; pts.append((x, y))
+        elif cmd == "H":
+            x = v[-1]; pts.append((x, y))
+        elif cmd == "V":
+            y = v[-1]; pts.append((x, y))
+        elif cmd in "CS":
+            step = 6 if cmd == "C" else 4
+            for i in range(0, len(v), step):
+                if cmd == "C":
+                    x1, y1, x2, y2, x3, y3 = v[i:i + 6]
+                else:
+                    x1, y1 = 2 * x - cx2, 2 * y - cy2
+                    x2, y2, x3, y3 = v[i:i + 4]
+                for k in range(1, 25):
+                    t = k / 24; u = 1 - t
+                    pts.append((u**3 * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t**3 * x3,
+                                u**3 * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3))
+                cx2, cy2, x, y = x2, y2, x3, y3
+            continue
+        elif cmd == "Q":
+            for i in range(0, len(v), 4):
+                x1, y1, x2, y2 = v[i:i + 4]
+                for k in range(1, 17):
+                    t = k / 16; u = 1 - t
+                    pts.append((u * u * x + 2 * u * t * x1 + t * t * x2, u * u * y + 2 * u * t * y1 + t * t * y2))
+                x, y = x2, y2
+        elif cmd == "A":
+            for i in range(0, len(v), 7):
+                rx, ry, phi, fa, fs, x2, y2 = v[i:i + 7]
+                rx, ry = abs(rx), abs(ry)
+                c, sn = math.cos(math.radians(phi)), math.sin(math.radians(phi))
+                dx, dy = (x - x2) / 2, (y - y2) / 2
+                x1p, y1p = c * dx + sn * dy, -sn * dx + c * dy
+                lam = x1p**2 / rx**2 + y1p**2 / ry**2
+                if lam > 1:
+                    rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
+                num = max(0.0, rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p)
+                co = math.sqrt(num / (rx * rx * y1p * y1p + ry * ry * x1p * x1p))
+                if fa == fs:
+                    co = -co
+                cxp, cyp = co * rx * y1p / ry, -co * ry * x1p / rx
+                ccx, ccy = c * cxp - sn * cyp + (x + x2) / 2, sn * cxp + c * cyp + (y + y2) / 2
+                ang = lambda ux, uy, vx, vy: math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+                t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
+                dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
+                if not fs and dt > 0:
+                    dt -= 2 * math.pi
+                if fs and dt < 0:
+                    dt += 2 * math.pi
+                for k in range(1, 49):
+                    a = t1 + dt * k / 48
+                    pts.append((ccx + rx * math.cos(a) * c - ry * math.sin(a) * sn, ccy + rx * math.cos(a) * sn + ry * math.sin(a) * c))
+                x, y = x2, y2
+        elif cmd == "Z":
+            x, y = sx, sy; pts.append((x, y))
+        cx2, cy2 = x, y
+    return pts
+
+
+def bounds(strokes, dots, half_stroke=0.75):
+    xs, ys = [], []
+    for path, pad in [(p, half_stroke) for p in strokes] + [(p, 0.0) for p in dots]:
+        for px, py in flatten(path):
+            xs += [px - pad, px + pad]
+            ys += [py - pad, py + pad]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def clip_out(path, cx, cy, radius):
+    """Remove the parts of a single-subpath outline that fall inside a circle (for cut-out badges).
+
+    The outline is resampled into short straight steps; each cut ends exactly on the circle."""
+    pts = flatten(path)
+    closed = path.rstrip().endswith("Z")
+    inside = lambda p: math.hypot(p[0] - cx, p[1] - cy) < radius
+    if closed:
+        start = next(i for i, p in enumerate(pts) if not inside(p))
+        pts = pts[start:] + pts[1:start + 1]
+
+    def hit(a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        fx, fy = a[0] - cx, a[1] - cy
+        A, B, C = dx * dx + dy * dy, 2 * (fx * dx + fy * dy), fx * fx + fy * fy - radius * radius
+        disc = math.sqrt(max(0.0, B * B - 4 * A * C))
+        for t in sorted(((-B - disc) / (2 * A), (-B + disc) / (2 * A))):
+            if 0 <= t <= 1:
+                return a[0] + dx * t, a[1] + dy * t
+        return b
+
+    runs, cur = [], []
+    for i, p in enumerate(pts):
+        if not inside(p):
+            if not cur and i > 0 and inside(pts[i - 1]):
+                cur.append(hit(p, pts[i - 1]))
+            cur.append(p)
+        elif cur:
+            cur.append(hit(pts[i - 1], p))
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+    return ["M" + "L".join(f"{_f(x)},{_f(y)}" for x, y in run) for run in runs if len(run) > 1]
 
 
 def build(g):
     line, poly, rrect, circle, ellipse, arc = g.line, g.poly, g.rrect, g.circle, g.ellipse, g.arc
-    arrowhead, rounded_tip = g.arrowhead, g.rounded_tip
+    arrowhead, rounded_tip, pt = g.arrowhead, g.rounded_tip, g.pt
     LG, MD, SM, DOT = g.R_LG, g.R_MD, g.R_SM, g.DOT
 
+    # ------------------------------------------------------------------ geometry helpers
     def dot(x, y, r=DOT):
         return circle(x, y, r)
+
+    def on(c, r, deg):
+        a = math.radians(deg)
+        return c[0] + r * math.cos(a), c[1] + r * math.sin(a)
 
     def rot(points, deg, c=(12, 12)):
         a = math.radians(deg)
@@ -27,449 +192,526 @@ def build(g):
         return [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
 
     def regular(n, cx, cy, r, start=-90):
-        return [(cx + r * math.cos(math.radians(start + i * 360 / n)), cy + r * math.sin(math.radians(start + i * 360 / n)))
-                for i in range(n)]
+        return [on((cx, cy), r, start + i * 360 / n) for i in range(n)]
 
     def star(n, cx, cy, r_out, r_in, start=-90):
-        pts = []
-        for i in range(n * 2):
-            r = r_out if i % 2 == 0 else r_in
-            a = math.radians(start + i * 180 / n)
-            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-        return pts
+        return [on((cx, cy), r_out if i % 2 == 0 else r_in, start + i * 180 / n) for i in range(n * 2)]
 
-    def on_circle(cx, cy, r, deg):
-        a = math.radians(deg)
-        return cx + r * math.cos(a), cy + r * math.sin(a)
+    def toward(p, q, d):
+        """Point at distance d from p towards q."""
+        length = math.hypot(q[0] - p[0], q[1] - p[1])
+        return p[0] + (q[0] - p[0]) * d / length, p[1] + (q[1] - p[1]) * d / length
 
-    def cloud(dx=0.0, dy=0.0):
-        return (f"M{7.5 + dx},{18.5 + dy}A4.25,4.25 0 0 1 {6.9 + dx},{10.05 + dy}"
-                f"A5.75,5.75 0 0 1 {17.9 + dx},{9.6 + dy}A4.5,4.5 0 0 1 {17.5 + dx},{18.5 + dy}Z")
+    def seg(p, q):
+        return line(p[0], p[1], q[0], q[1])
+
+    def heading(p, q):
+        return math.degrees(math.atan2(q[1] - p[1], q[0] - p[0]))
+
+    def circles_meet(c1, r1, c2, r2):
+        """Upper intersection of two circles."""
+        d = math.hypot(c2[0] - c1[0], c2[1] - c1[1])
+        a = (r1 * r1 - r2 * r2 + d * d) / (2 * d)
+        h = math.sqrt(max(0.0, r1 * r1 - a * a))
+        m = (c1[0] + a * (c2[0] - c1[0]) / d, c1[1] + a * (c2[1] - c1[1]) / d)
+        p1 = (m[0] + h * (c2[1] - c1[1]) / d, m[1] - h * (c2[0] - c1[0]) / d)
+        p2 = (m[0] - h * (c2[1] - c1[1]) / d, m[1] + h * (c2[0] - c1[0]) / d)
+        return min(p1, p2, key=lambda p: p[1])
+
+    def sparkle(c, r, waist=0.3):
+        """Four-pointed sparkle with concave sides (quadratic edges through a pinched waist)."""
+        tips = [on(c, r, a) for a in (-90, 0, 90, 180)]
+        ctrl = [on(c, r * waist, a) for a in (-45, 45, 135, 225)]
+        d = f"M{pt(tips[0])}"
+        for i in range(4):
+            d += f"Q{pt(ctrl[i])},{pt(tips[(i + 1) % 4])}"
+        return d + "Z"
+
+    # ------------------------------------------------------------------ shared shapes
+    def cloud(base=18.5, gap=None):
+        """Cloud from three lobes on a flat base. gap=(x0, x1) opens the base for a glyph to pass."""
+        lc, lr = (7.0, base - 3.75), 3.75
+        mc, mr = (12.25, base - 7.75), 5.5
+        rc, rr = (16.75, base - 4.0), 4.0
+        lm, mrp = circles_meet(lc, lr, mc, mr), circles_meet(mc, mr, rc, rr)
+        body = (f"A{_f(lr)},{_f(lr)} 0 0 1 {pt(lm)}A{_f(mr)},{_f(mr)} 0 0 1 {pt(mrp)}"
+                f"A{_f(rr)},{_f(rr)} 0 0 1 {_f(rc[0])},{_f(base)}")
+        if gap is None:
+            return f"M{_f(lc[0])},{_f(base)}{body}Z"
+        return f"M{_f(gap[0])},{_f(base)}H{_f(lc[0])}{body}H{_f(gap[1])}"
+
+    folder_pts = [(3.75, 5.25), (9.25, 5.25), (11.25, 7.5), (20.25, 7.5), (20.25, 18.75), (3.75, 18.75)]
 
     def folder():
-        return poly([(3.75, 5.25), (9.25, 5.25), (11.25, 7.5), (20.25, 7.5), (20.25, 18.75), (3.75, 18.75)],
-                    [LG, SM, SM, LG, LG, LG], closed=True)
+        return poly(folder_pts, [LG, SM, SM, LG, LG, LG], closed=True)
 
-    SHIELD = ("M12,3.75L18,5.9Q19.25,6.35 19.25,7.65V11.5C19.25,15.6 16.3,18.7 12,20.25"
+    fc = (12, 13.1)   # centre of the folder's body below the tab; glyphs stay within y 10.5..15.75
+
+    shield = ("M12,3.75L18,5.9Q19.25,6.35 19.25,7.65V11.5C19.25,15.6 16.3,18.7 12,20.25"
               "C7.7,18.7 4.75,15.6 4.75,11.5V7.65Q4.75,6.35 6,5.9Z")
-    TRAY = poly([(4.75, 15.25), (4.75, 19.25), (19.25, 19.25), (19.25, 15.25)], LG)
 
-    def check(cx, cy, s=1.0):
-        return poly([(cx - 3.25 * s, cy), (cx - 1 * s, cy + 2.25 * s), (cx + 3.25 * s, cy - 2)], SM)
+    def shield_x(y):
+        """Right edge of the shield's lower curve at height y (centreline)."""
+        if y <= 11.5:
+            return 19.25
+        p = [(19.25, 11.5), (19.25, 15.6), (16.3, 18.7), (12, 20.25)]
+        best = None
+        for i in range(2001):
+            t = i / 2000
+            u = 1 - t
+            w = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+            xx = sum(wi * pi[0] for wi, pi in zip(w, p))
+            yy = sum(wi * pi[1] for wi, pi in zip(w, p))
+            if best is None or abs(yy - y) < abs(best[1] - y):
+                best = (xx, yy)
+        return best[0]
 
-    def spiral():
-        # Debian: one continuous swirl of three tangent arcs with shrinking radii.
-        c1, r1 = (12.0, 12.0), 7.5
-        a0, s1 = -40.0, -260.0
-        def pt_(c, r, a):
-            return (c[0] + r * math.cos(math.radians(a)), c[1] + r * math.sin(math.radians(a)))
-        out = [arc(c1[0], c1[1], r1, a0, s1)]
-        p = pt_(c1, r1, a0 + s1)
-        c2 = (p[0] + (c1[0] - p[0]) * (5 / r1), p[1] + (c1[1] - p[1]) * (5 / r1))
-        a2 = a0 + s1
-        q = pt_(c2, 5, a2 - 200)
-        out.append(arc(c2[0], c2[1], 5, a2, -200))
-        c3 = (q[0] + (c2[0] - q[0]) * 0.5, q[1] + (c2[1] - q[1]) * 0.5)
-        out.append(arc(c3[0], c3[1], 2.5, a2 - 200, -150))
-        return out
+    def chevrons(c, h, w, spread):
+        """< > pair centred on c: each chevron h tall and w deep, with its tip spread/2 from c."""
+        cx, cy = c
+        return [poly([(cx - spread / 2 + w, cy - h / 2), (cx - spread / 2, cy), (cx - spread / 2 + w, cy + h / 2)], SM),
+                poly([(cx + spread / 2 - w, cy - h / 2), (cx + spread / 2, cy), (cx + spread / 2 - w, cy + h / 2)], SM)]
 
-    def ubuntu():
-        out, dots = [], []
-        ring, head_r, head_d = 5.5, 2.0, 7.25
-        for i in range(3):
-            node = -90 + i * 120
-            out.append(arc(12, 12, ring, node + 28, 64))
-            hx, hy = on_circle(12, 12, head_d, node)
-            out.append(circle(hx, hy, head_r))
-        return out
+    def glyph_arrow(x, y_tail, y_tip, arm=2.75):
+        return [line(x, y_tail, x, y_tip), arrowhead((x, y_tip), -90 if y_tip < y_tail else 90, arm=arm, r=SM)]
 
-    def android():
-        base_y, r = 17.5, 8.0
-        out = [f"M{12 - r},{base_y}A{r},{r} 0 0 1 {12 + r},{base_y}Z"]
-        for deg, sign in ((-123, -1), (-57, 1)):
-            x, y = on_circle(12, base_y, r, deg)
-            out.append(line(x, y, x + sign * 1.75, y - 2.9))
-        return out, [dot(9, 14), dot(15, 14)]
+    def person(cx, head_cy, head_r, sh_r, base):
+        return [circle(cx, head_cy, head_r), f"M{_f(cx - sh_r)},{_f(base)}A{_f(sh_r)},{_f(sh_r)} 0 0 1 {_f(cx + sh_r)},{_f(base)}"]
 
-    def penguin():
-        body = ("M12,3.75C15.1,3.75 16.4,6.4 16.4,9.4C16.4,11 17.6,12.4 18.4,14.4C19.4,17.2 17.6,20.25 12,20.25"
-                "C6.4,20.25 4.6,17.2 5.6,14.4C6.4,12.4 7.6,11 7.6,9.4C7.6,6.4 8.9,3.75 12,3.75Z")
-        return [body, ellipse(12, 15.5, 3.25, 3.25)], [dot(10.4, 8.25, 1.0), dot(13.6, 8.25, 1.0)]
-
-    def arch():
-        return ["M12,3.75L20,20C17.4,18.25 15.9,17.6 14.9,17.4C14.9,14.9 13.8,13.25 12,13.25"
-                "C10.2,13.25 9.1,14.9 9.1,17.4C8.1,17.6 6.6,18.25 4,20Z"]
+    def asterisk(c, r):
+        return [seg(on(c, r, a), on(c, r, a + 180)) for a in (90, 30, -30)]
 
     def snowflake():
-        out = []
+        out, c = [], (12, 12)
         for a in (90, 30, -30):
-            p1, p2 = on_circle(12, 12, 8.5, a), on_circle(12, 12, 8.5, a + 180)
-            out.append(line(*p1, *p2))
+            out.append(seg(on(c, 8.75, a), on(c, 8.75, a + 180)))
             for end in (a, a + 180):
-                tip = on_circle(12, 12, 6.25, end)
+                tip = on(c, 6.0, end)
                 for side in (-1, 1):
-                    w = on_circle(tip[0], tip[1], 2.25, end + side * 50)
-                    out.append(line(tip[0], tip[1], w[0], w[1]))
+                    out.append(seg(tip, on(tip, 2.5, end + side * 45)))
         return out
 
-    def asterisk(cx, cy, r):
+    def sync_arrows(c=(12, 12), r=7.25, arm=3.5):
         out = []
-        for a in (90, 30, -30):
-            p1, p2 = on_circle(cx, cy, r, a), on_circle(cx, cy, r, a + 180)
-            out.append(line(*p1, *p2))
+        for start in (200.0, 20.0):
+            sweep = 130.0
+            out.append(arc(c[0], c[1], r, start, sweep))
+            e, b = on(c, r, start + sweep), on(c, r, start + sweep - 30)
+            out.append(arrowhead(e, heading(b, e), arm=arm, spread=40))
         return out
-
-    def sync_arrows(r=7.0):
-        a1, s = 200.0, 130.0
-        out = []
-        for start in (a1, a1 - 180):
-            out.append(arc(12, 12, r, start, s))
-            end = start + s
-            e = on_circle(12, 12, r, end)
-            back = on_circle(12, 12, r, end - 30)
-            heading = math.degrees(math.atan2(e[1] - back[1], e[0] - back[0]))
-            out.append(arrowhead(e, heading, arm=3.5, spread=40))
-        return out
-
-    def person(cx, cy, head=3.25, span=6.75, base=20):
-        return [circle(cx, cy, head), f"M{cx - span},{base}A{span},{span * 0.95} 0 0 1 {cx + span},{base}"]
 
     icons = {}
 
-    def add(name, strokes, dots=(), mirrored=False):
-        icons[name] = (list(strokes), list(dots), mirrored)
+    def add(name, strokes, dots=(), mirrored=False, nudge=(0.0, 0.0)):
+        """Register an icon centred on the grid by its outer bounds (plus an optional optical nudge)."""
+        x0, y0, x1, y1 = bounds(strokes, dots)
+        dx = round((12 - (x0 + x1) / 2) / 0.05) * 0.05 + nudge[0]
+        dy = round((12 - (y0 + y1) / 2) / 0.05) * 0.05 + nudge[1]
+        icons[name] = ([translate(s, dx, dy) for s in strokes], [translate(d, dx, dy) for d in dots], mirrored)
 
-    # --- shapes and symbols
-    add("circle", [circle(12, 12, 8)])
-    add("square", [rrect(5, 5, 14, 14, LG)])
-    add("hexagon", [poly(regular(6, 12, 12, 8.5, -90), MD, closed=True)])
-    add("pentagon", [poly(regular(5, 12, 12.5, 8.5, -90), MD, closed=True)])
-    add("change_history", [poly([(12, 4.75), (20, 18.75), (4, 18.75)], MD, closed=True)])
-    add("star", [poly(star(5, 12, 12.75, 9.25, 4), SM, closed=True)])
-    add("diamond", [poly([(7, 4.75), (17, 4.75), (20.25, 9.25), (12, 19.75), (3.75, 9.25)], SM, closed=True),
-                    line(3.75, 9.25, 20.25, 9.25)])
-    add("favorite", ["M12,19.5C7,16 4,13 4,9.25A3.75,3.75 0 0 1 12,7.5A3.75,3.75 0 0 1 20,9.25C20,13 17,16 12,19.5Z"])
-    add("bolt", [poly([(13.5, 3.5), (6, 13.5), (11.5, 13.5), (10.5, 20.5), (18, 10.5), (12.5, 10.5)], SM, closed=True)])
-    add("all_inclusive", ["M12,12C10,9 8.5,8 7,8A4,4 0 0 0 7,16C8.5,16 10,15 12,12C14,9 15.5,8 17,8A4,4 0 0 1 17,16"
-                          "C15.5,16 14,15 12,12Z"])
-    add("emergency", asterisk(12, 12, 8.25))
+    frame = (3.75, 4.75, 16.5, 14.5)   # landscape frame, the same as the terminal icon
+
+    # ================================================================== shapes and symbols
+    add("circle", [circle(12, 12, 8.75)])
+    add("square", [rrect(4.25, 4.25, 15.5, 15.5, LG)])
+    add("hexagon", [poly(regular(6, 12, 12, 9.25), MD, closed=True)])
+    add("pentagon", [poly(regular(5, 12, 12.9, 9.5), MD, closed=True)])
+    add("change_history", [poly([(12, 3.5), (21, 19.25), (3, 19.25)], MD, closed=True)])
+    add("star", [poly(star(5, 12, 12.9, 10.25, 4.4), [SM, 0.75] * 5, closed=True)])
+    gem = [(7.25, 4.75), (16.75, 4.75), (20.75, 9.5), (12, 19.75), (3.25, 9.5)]
+    add("diamond", [poly(gem, [SM, SM, SM, MD, SM], closed=True),
+                    seg(rounded_tip(gem[4], gem[3], gem[0], SM), rounded_tip(gem[2], gem[1], gem[3], SM))])
+    add("favorite", ["M12,20C7,16.5 3.5,13.25 3.5,9.25A4.25,4.25 0 0 1 12,7.25A4.25,4.25 0 0 1 20.5,9.25"
+                     "C20.5,13.25 17,16.5 12,20Z"])
+    add("bolt", [poly([(14, 3.25), (5.75, 13.5), (11.5, 13.5), (10, 20.75), (18.25, 10.5), (12.5, 10.5)], SM, closed=True)])
+    add("all_inclusive", ["M12,12C10,8.75 8.5,7.75 6.75,7.75A4.25,4.25 0 0 0 6.75,16.25C8.5,16.25 10,15.25 12,12"
+                          "C14,8.75 15.5,7.75 17.25,7.75A4.25,4.25 0 0 1 17.25,16.25C15.5,16.25 14,15.25 12,12Z"])
+    add("emergency", asterisk((12, 12), 8.75))
     add("ac_unit", snowflake())
-    add("auto_awesome", [poly(star(4, 10, 13, 7.25, 2.1), SM, closed=True),
-                         poly(star(4, 17.5, 6.5, 3, 1), 0.6, closed=True)])
-    add("interests", [circle(8, 8, 3.25), rrect(13.25, 4.75, 6.5, 6.5, SM),
-                      poly([(8, 13.25), (11.25, 19.25), (4.75, 19.25)], SM, closed=True),
-                      "M16.5,19.25C14.25,17.75 13,16.5 13,15A1.75,1.75 0 0 1 16.5,14.5A1.75,1.75 0 0 1 20,15C20,16.5 18.75,17.75 16.5,19.25Z"])
-    add("category", [poly([(12, 4), (16.25, 10.75), (7.75, 10.75)], SM, closed=True), circle(8, 16.25, 3.25),
-                     rrect(13.25, 13, 6.5, 6.5, SM)])
-    add("widgets", [rrect(4, 5, 6.5, 6.5, SM), rrect(4, 13.5, 6.5, 6.5, SM), rrect(13.5, 13.5, 6.5, 6.5, SM),
-                    poly(regular(4, 16.75, 8.25, 4, -90), SM, closed=True)])
-    add("apps", [], [dot(x, y, 1.6) for x in (6.5, 12, 17.5) for y in (6.5, 12, 17.5)])
-    add("dashboard", [rrect(4.5, 4.5, 6.5, 6.5, MD), rrect(13, 4.5, 6.5, 6.5, MD), rrect(4.5, 13, 6.5, 6.5, MD),
-                      rrect(13, 13, 6.5, 6.5, MD)])
-    add("label", [poly([(4, 7), (15.5, 7), (20, 12), (15.5, 17), (4, 17)], [MD, SM, SM, SM, MD], closed=True)])
-    add("sell", [poly([(4, 12), (12, 4), (20, 4), (20, 12), (12, 20)], [SM, SM, MD, SM, SM], closed=True)], [dot(16.25, 7.75)])
-    add("bookmark", [poly([(6.5, 4), (17.5, 4), (17.5, 20), (12, 16), (6.5, 20)], [MD, MD, SM, SM, SM], closed=True)])
-    add("flag", [line(5.5, 3.75, 5.5, 20.25),
-                 poly([(5.5, 4.75), (18.5, 4.75), (15, 9), (18.5, 13.25), (5.5, 13.25)], [0, SM, SM, SM, 0], closed=True)])
-    add("priority_high", [line(12, 4.5, 12, 14.5)], [dot(12, 19, 1.3)])
-    add("warning", [poly([(12, 4), (20.5, 19.25), (3.5, 19.25)], MD, closed=True), line(12, 9.75, 12, 13.75)],
-        [dot(12, 16.6, 1.1)])
-    add("help", [circle(12, 12, 8.75), "M9.5,9.75A2.5,2.5 0 1 1 13,12C12.25,12.4 12,13 12,13.75"], [dot(12, 16.6, 1.1)])
+    add("auto_awesome", [sparkle((10, 14), 7.25), sparkle((17.75, 6.25), 3.25)])
+    # 2x2 cells on a 9-unit pitch, each glyph about 6.5 across, so neighbours keep ~1.5 clear.
+    add("interests", [circle(7.5, 7.5, 3.25), rrect(13.25, 4.25, 6.5, 6.5, SM),
+                      poly([(7.5, 13.5), (11, 19.75), (4, 19.75)], SM, closed=True),
+                      "M16.5,20C14.25,18.5 13,17.1 13,15.6A1.75,1.75 0 0 1 16.5,14.9A1.75,1.75 0 0 1 20,15.6"
+                      "C20,17.1 18.75,18.5 16.5,20Z"])
+    add("category", [poly([(12, 3.75), (16, 10.25), (8, 10.25)], SM, closed=True), circle(7.5, 16.5, 3.25),
+                     rrect(13.25, 13.25, 6.5, 6.5, SM)])
+    add("widgets", [rrect(4.25, 4.25, 6.5, 6.5, SM), rrect(4.25, 13.25, 6.5, 6.5, SM), rrect(13.25, 13.25, 6.5, 6.5, SM),
+                    poly(regular(4, 16.5, 7.5, 3.5), SM, closed=True)])
+    add("apps", [], [dot(x, y, 1.65) for x in (5.25, 12, 18.75) for y in (5.25, 12, 18.75)])
+    add("dashboard", [rrect(4.25, 4.25, 6.25, 8.25, MD), rrect(4.25, 15.5, 6.25, 4.25, MD),
+                      rrect(13.5, 4.25, 6.25, 4.25, MD), rrect(13.5, 11.5, 6.25, 8.25, MD)])
+    add("label", [poly([(3.5, 6.25), (15.75, 6.25), (20.75, 12), (15.75, 17.75), (3.5, 17.75)], [MD, SM, SM, SM, MD], closed=True)])
+    add("sell", [poly([(3.5, 12.25), (11.75, 4), (20, 4), (20, 12.25), (11.75, 20.5)], [SM, SM, MD, SM, SM], closed=True)],
+        [dot(16, 8)])
+    add("bookmark", [poly([(6, 3.75), (18, 3.75), (18, 20.25), (12, 15.75), (6, 20.25)], [MD, MD, SM, SM, SM], closed=True)])
+    add("flag", [line(5.25, 3.75, 5.25, 20.25),
+                 poly([(5.25, 4.5), (18.75, 4.5), (15.25, 9), (18.75, 13.5), (5.25, 13.5)], [0, SM, SM, SM, 0])])
+    add("priority_high", [line(12, 4.25, 12, 14.25)], [dot(12, 18.75, 1.4)])
+    add("warning", [poly([(12, 3.5), (21, 19.5), (3, 19.5)], MD, closed=True), line(12, 9.25, 12, 13.25)],
+        [dot(12, 16.5, 1.15)])
+    add("help", [circle(12, 12, 8.75), "M9.5,9.75A2.5,2.5 0 1 1 13.2,11.95C12.4,12.4 12,13 12,13.75"], [dot(12, 16.75, 1.15)])
     add("info", [circle(12, 12, 8.75), line(12, 11, 12, 16.5)], [dot(12, 7.75)])
-    add("regular_expression", asterisk(15.5, 8.5, 4), [dot(7.25, 17, 1.75)])
-    add("function", ["M15,4.5C12,4.5 11.5,6 11,8.5L9.5,16C9,18.5 8.5,19.5 6,19.5", line(8.5, 10, 14, 10)])
-    add("functions", [poly([(17.5, 6.75), (17.5, 4.5), (6.5, 4.5), (12.5, 12), (6.5, 19.5), (17.5, 19.5), (17.5, 17.25)], SM)])
-    add("token", [poly(regular(6, 12, 12, 8.5, -90), MD, closed=True), poly(regular(4, 12, 12, 3.75, -90), SM, closed=True)])
+    add("regular_expression", asterisk((15, 9), 5.25), [dot(6.75, 17.25, 2.1)])
+    add("function", ["M16.25,4.6C13.25,3.9 12,5.4 11.5,8L10,16C9.5,18.6 8.25,20.1 5.75,19.4", line(8, 10, 14.75, 10)])
+    add("functions", [poly([(17.75, 7), (17.75, 4.25), (6.25, 4.25), (12.5, 12), (6.25, 19.75), (17.75, 19.75), (17.75, 17)], SM)])
+    add("token", [poly(regular(6, 12, 12, 9.25), MD, closed=True), poly(regular(4, 12, 12, 4), SM, closed=True)])
 
-    # --- code and development
-    add("code_blocks", [rrect(3.75, 4.75, 16.5, 14.5, LG), poly([(10, 9.25), (7.5, 12), (10, 14.75)], MD),
-                        poly([(14, 9.25), (16.5, 12), (14, 14.75)], MD)])
-    add("data_object", ["M9,4.75C7,4.75 7,6 7,8V10C7,11.25 6.25,12 5,12C6.25,12 7,12.75 7,14V16C7,18 7,19.25 9,19.25",
-                        "M15,4.75C17,4.75 17,6 17,8V10C17,11.25 17.75,12 19,12C17.75,12 17,12.75 17,14V16C17,18 17,19.25 15,19.25"])
-    add("data_array", [poly([(9, 4.5), (5.5, 4.5), (5.5, 19.5), (9, 19.5)], SM), poly([(15, 4.5), (18.5, 4.5), (18.5, 19.5), (15, 19.5)], SM)])
-    add("css", [line(10, 4.5, 8.5, 19.5), line(15.5, 4.5, 14, 19.5), line(5, 9, 19.5, 9), line(4.5, 15, 19, 15)])
-    add("html", [poly([(8, 7), (3.75, 12), (8, 17)], MD), poly([(16, 7), (20.25, 12), (16, 17)], MD), line(13.25, 5.5, 10.75, 18.5)])
-    add("javascript", [rrect(3.75, 3.75, 16.5, 16.5, LG), "M11,8.5V14.75A1.75,1.75 0 0 1 7.5,14.75",
-                       "M17,9.25C16.6,8.75 16,8.5 15.4,8.5C14.4,8.5 13.75,9.1 13.75,9.9C13.75,11.75 17.25,11.25 17.25,13.6"
-                       "C17.25,14.75 16.4,15.5 15.3,15.5C14.5,15.5 13.85,15.1 13.5,14.5"])
-    add("api", [poly([(8, 7), (3.75, 12), (8, 17)], MD), poly([(16, 7), (20.25, 12), (16, 17)], MD),
-                poly(regular(4, 12, 12, 2.75, -90), SM, closed=True)])
-    add("integration_instructions", [rrect(5, 5, 14, 15.25, MD), poly([(9, 5), (9, 3.75), (15, 3.75), (15, 5)], SM),
-                                     poly([(10.25, 10.25), (8.25, 12.5), (10.25, 14.75)], MD),
-                                     poly([(13.75, 10.25), (15.75, 12.5), (13.75, 14.75)], MD)])
-    add("developer_mode", [rrect(6.5, 3.5, 11, 17, LG), poly([(10.5, 10), (8.75, 12), (10.5, 14)], SM),
-                           poly([(13.5, 10), (15.25, 12), (13.5, 14)], SM)])
-    add("developer_board", [rrect(3.75, 5, 14.5, 14, MD)] + [line(18.25, y, 20.5, y) for y in (8.5, 12, 15.5)]
-        + [rrect(7.25, 8.5, 7, 7, SM)])
-    add("bug_report", [rrect(7.5, 8.5, 9, 11.5, 4.5), "M9.25,9.44A2.75,2.75 0 0 1 14.75,9.44", line(12, 12, 12, 17),
-                       line(7.5, 13.25, 4.5, 12.25), line(7.6, 16.5, 4.75, 17.75), line(16.5, 13.25, 19.5, 12.25),
-                       line(16.4, 16.5, 19.25, 17.75)])
-    add("schema", [rrect(4, 4, 6, 4.5, SM), rrect(4, 15.5, 6, 4.5, SM), rrect(14, 9.75, 6, 4.5, SM),
-                   line(7, 8.5, 7, 15.5), line(7, 12, 14, 12)])
-    add("account_tree", [rrect(4, 3.75, 6, 5.25, SM), rrect(14, 10.25, 6, 5, SM), rrect(14, 16, 6, 4.25, SM),
-                         poly([(7, 9), (7, 18.1), (14, 18.1)], MD), line(7, 12.75, 14, 12.75)])
-    add("commit", [line(3.5, 12, 8.25, 12), circle(12, 12, 3.75), line(15.75, 12, 20.5, 12)])
-    add("merge", [line(12, 4.5, 12, 11), arrowhead((12, 4.5), -90, arm=4), "M12,11C12,14 7,15 7,20", "M12,11C12,14 17,15 17,20"])
-    add("fork_right", [line(8, 20.25, 8, 3.75), "M8,16C8,12 11,9.5 16.5,9.5", arrowhead((16.5, 9.5), 0, arm=3.5)])
-    add("difference", [rrect(8.75, 8, 10.75, 12.25, MD), poly([(4.75, 15.5), (4.75, 3.75), (15.25, 3.75)], LG),
-                       line(14.1, 11, 14.1, 14.5), line(12.35, 12.75, 15.85, 12.75), line(12.35, 17, 15.85, 17)])
+    # ================================================================== code and development
+    add("code_blocks", [rrect(*frame, LG)] + chevrons((12, 12), 5.5, 2.5, 8.5))
+    add("data_object", ["M9,4.25C7,4.25 6.75,5.5 6.75,7.75V9.75C6.75,11.1 6,12 4.5,12C6,12 6.75,12.9 6.75,14.25V16.25"
+                        "C6.75,18.5 7,19.75 9,19.75",
+                        "M15,4.25C17,4.25 17.25,5.5 17.25,7.75V9.75C17.25,11.1 18,12 19.5,12C18,12 17.25,12.9 17.25,14.25V16.25"
+                        "C17.25,18.5 17,19.75 15,19.75"])
+    add("data_array", [poly([(9.25, 4.25), (5.5, 4.25), (5.5, 19.75), (9.25, 19.75)], SM),
+                       poly([(14.75, 4.25), (18.5, 4.25), (18.5, 19.75), (14.75, 19.75)], SM)])
+    add("css", [line(10.25, 4.25, 8.75, 19.75), line(15.25, 4.25, 13.75, 19.75), line(5, 9, 19.75, 9), line(4.25, 15, 19, 15)])
+    add("html", [poly([(7.75, 7), (3.25, 12), (7.75, 17)], MD), poly([(16.25, 7), (20.75, 12), (16.25, 17)], MD),
+                 line(13.5, 5.25, 10.5, 18.75)])
+    add("javascript", [rrect(4.25, 4.25, 15.5, 15.5, LG), "M11,9V14.5A1.75,1.75 0 0 1 7.5,14.5",
+                       "M16.75,9.6C16.35,9.2 15.85,9 15.25,9C14.35,9 13.75,9.55 13.75,10.3C13.75,12.1 17,11.6 17,13.75"
+                       "C17,14.75 16.25,15.5 15.25,15.5C14.5,15.5 13.9,15.15 13.5,14.6"])
+    add("api", [poly([(7.75, 7), (3.25, 12), (7.75, 17)], MD), poly([(16.25, 7), (20.75, 12), (16.25, 17)], MD),
+                poly(regular(4, 12, 12, 3), SM, closed=True)])
+    # Clipboard: the clip sits on the board's top edge; the glyph centres on the board below the clip.
+    add("integration_instructions", [rrect(4.75, 5, 14.5, 15.25, LG), poly([(9, 5), (9, 3.5), (15, 3.5), (15, 5)], SM)]
+        + chevrons((12, 13), 4.5, 2.0, 7.0))
+    add("developer_mode", [rrect(6.25, 3.25, 11.5, 17.5, LG)] + chevrons((12, 12), 4.5, 2.0, 6.5))
+    add("developer_board", [rrect(3.75, 5, 14, 14, MD)] + [line(17.75, y, 20.5, y) for y in (8.5, 12, 15.5)]
+        + [rrect(7.5, 8.75, 6.5, 6.5, SM)])
+    # Bug: a capsule body, a half-round head clear above it, three legs a side and nothing else.
+    bug, body_r, body_x0 = [], 4.25, 7.75
+    top_c, bot_c = 14.0, 16.0             # centres of the capsule's top and bottom half-circles
+    bug.append(rrect(body_x0, top_c - body_r, 2 * body_r, bot_c - top_c + 2 * body_r, body_r))
+    bug.append("M9.25,7.25A2.75,2.75 0 0 1 14.75,7.25Z")
+    for y, dy_tip in ((12.75, -1.75), (15.25, 0), (17.75, 1.75)):
+        if y < top_c:
+            xe = 12 - math.sqrt(body_r ** 2 - (top_c - y) ** 2)
+        elif y > bot_c:
+            xe = 12 - math.sqrt(body_r ** 2 - (y - bot_c) ** 2)
+        else:
+            xe = body_x0
+        bug.append(line(xe, y, 4.25, y + dy_tip))
+        bug.append(line(24 - xe, y, 19.75, y + dy_tip))
+    add("bug_report", bug)
+    add("schema", [rrect(4, 4, 6.5, 4.5, SM), rrect(4, 15.5, 6.5, 4.5, SM), rrect(13.5, 9.75, 6.5, 4.5, SM),
+                   line(7.25, 8.5, 7.25, 15.5), line(7.25, 12, 13.5, 12)])
+    add("account_tree", [rrect(4, 3.5, 6.5, 5, SM), rrect(13.5, 9.5, 6.5, 4.5, SM), rrect(13.5, 16, 6.5, 4.5, SM),
+                         poly([(7.25, 8.5), (7.25, 18.25), (13.5, 18.25)], MD), line(7.25, 11.75, 13.5, 11.75)])
+    add("commit", [line(3.25, 12, 8.25, 12), circle(12, 12, 3.75), line(15.75, 12, 20.75, 12)])
+    add("merge", [line(12, 4.25, 12, 11), arrowhead((12, 4.25), -90, arm=3.75), "M12,11C12,14.25 6.75,15.25 6.75,19.75",
+                  "M12,11C12,14.25 17.25,15.25 17.25,19.75"])
+    add("fork_right", [line(7.5, 20.25, 7.5, 3.75), "M7.5,15.75C7.5,11.5 10.75,9.25 17.5,9.25",
+                       arrowhead((17.5, 9.25), 0, arm=3.75)])
+    # Two sheets: the back one shows only its top-left L; the front carries a small plus over a minus.
+    add("difference", [rrect(8.75, 7.75, 11, 12.5, MD), poly([(4.25, 16.25), (4.25, 3.75), (15, 3.75)], LG),
+                       line(14.25, 10.5, 14.25, 14.0), line(12.5, 12.25, 16, 12.25), line(12.5, 17.0, 16, 17.0)])
     add("build", ["M14.75,4.25A4.75,4.75 0 0 0 10.4,10.9L4.9,16.4A1.9,1.9 0 0 0 7.6,19.1L13.1,13.6"
                   "A4.75,4.75 0 0 0 19.75,9.25L16.6,12.4L11.6,11.1Z"])
     add("handyman", [rrect(3.75, 9, 16.5, 10.75, MD), poly([(9, 9), (9, 5.75), (15, 5.75), (15, 9)], SM),
-                     line(3.75, 13.75, 10.5, 13.75), line(13.5, 13.75, 20.25, 13.75), rrect(10.5, 12.5, 3, 2.5, 0.75)])
+                     line(3.75, 13.75, 10.25, 13.75), line(13.75, 13.75, 20.25, 13.75), rrect(10.25, 12.5, 3.5, 2.75, 0.75)])
     add("construction", [line(4.5, 19.5, 13.45, 10.55), poly(rot(rect_pts(10, 6.75, 10, 4.5), 45, (15, 9)), SM, closed=True)])
-    add("extension", ["M5,8.5H9V7A2,2 0 0 1 13,7V8.5H17V12.5H18.5A2,2 0 0 1 18.5,16.5H17V20H13V18.5A2,2 0 0 0 9,18.5V20H5Z"])
-    add("calculate", [rrect(4.5, 4.5, 15, 15, LG), line(7.75, 9, 11, 9), line(9.375, 7.375, 9.375, 10.625), line(13.25, 9, 16.5, 9),
-                      line(7.95, 13.65, 10.8, 16.5), line(10.8, 13.65, 7.95, 16.5), line(13.25, 14.1, 16.5, 14.1),
-                      line(13.25, 16.4, 16.5, 16.4)])
-    add("tune", [line(4, 7, 20, 7), line(4, 12, 20, 12), line(4, 17, 20, 17)], [dot(15, 7, 2), dot(8.5, 12, 2), dot(13, 17, 2)])
-    add("webhook", [circle(12, 6.75, 2.5), circle(6.5, 16.75, 2.5), circle(17.5, 16.75, 2.5),
-                    line(10.8, 8.95, 7.7, 14.55), line(13.2, 8.95, 16.3, 14.55), line(9, 16.75, 15, 16.75)])
-    add("hub", [circle(12, 12, 2.5)] + [circle(*on_circle(12, 12, 7, a), 1.75) for a in (-90, 30, 150)]
-        + [line(*on_circle(12, 12, 2.5, a), *on_circle(12, 12, 5.25, a)) for a in (-90, 30, 150)])
+    # Connectors end on each node's ring.
+    nodes, nr = [(12, 6.5), (6.25, 16.75), (17.75, 16.75)], 2.5
+    wh = [circle(*n, nr) for n in nodes]
+    for a, b in ((0, 1), (0, 2), (1, 2)):
+        wh.append(seg(toward(nodes[a], nodes[b], nr), toward(nodes[b], nodes[a], nr)))
+    add("webhook", wh)
+    hub_c, hub = (12, 13.25), [circle(12, 13.25, 2.5)]
+    for a in (-90, 30, 150):
+        hub.append(circle(*on(hub_c, 7.25, a), 1.75))
+        hub.append(seg(on(hub_c, 2.5, a), on(hub_c, 7.25 - 1.75, a)))
+    add("hub", hub)
     add("database", [ellipse(12, 6.5, 7, 2.5), line(5, 6.5, 5, 17.5), line(19, 6.5, 19, 17.5),
                      "M5,17.5A7,2.5 0 0 0 19,17.5", "M5,12A7,2.5 0 0 0 19,12"])
-    add("dns", [rrect(4, 4.5, 16, 6.25, MD), rrect(4, 13.25, 16, 6.25, MD)], [dot(7.5, 7.6), dot(7.5, 16.4)])
-    add("router", [rrect(3.75, 12, 16.5, 7.5, MD), line(16.5, 12, 16.5, 6.5)], [dot(7.5, 15.75), dot(11, 15.75)])
-    add("cable", [rrect(8, 6, 8, 6.5, SM), line(10.5, 6, 10.5, 3.75), line(13.5, 6, 13.5, 3.75), line(12, 12.5, 12, 20.25)])
-    add("usb", [line(12, 19, 12, 4.75), arrowhead((12, 4.75), -90, arm=2.75), poly([(12, 15.5), (8, 13), (8, 10.5)], SM),
-                poly([(12, 13), (16, 10.5), (16, 8.75)], SM)],
-        [rrect(6.75, 8, 2.5, 2.5, 0.6), dot(16, 7.75, 1.35), dot(12, 19.5, 1.6)])
-    # --- devices and hardware
-    add("computer", [rrect(5, 5, 14, 10, MD), line(3.25, 18.5, 20.75, 18.5)])
-    add("laptop_windows", [rrect(5, 5, 14, 10, MD), poly([(3.25, 18.5), (20.75, 18.5)], 0), line(10, 15, 9.5, 18.5)])
-    add("desktop_windows", [rrect(3.5, 4.5, 17, 11.5, MD), line(12, 16, 12, 19.5), line(8, 19.5, 16, 19.5)])
-    add("monitor", [rrect(3.5, 4.5, 17, 12, MD), line(8, 19.5, 16, 19.5)])
-    add("devices", [rrect(3.5, 5, 11.5, 9, MD), line(6, 17.5, 12.5, 17.5), line(9.25, 14, 9.25, 17.5), rrect(16, 9, 4.75, 10.5, SM)])
-    add("smartphone", [rrect(6.5, 3.5, 11, 17, LG), line(10.5, 17.25, 13.5, 17.25)])
-    add("tablet_android", [rrect(5, 3, 14, 18, LG), line(10.5, 18, 13.5, 18)])
-    add("watch", [circle(12, 12, 5.5), poly([(9.5, 7.1), (9.5, 3.75), (14.5, 3.75), (14.5, 7.1)], SM),
-                  poly([(9.5, 16.9), (9.5, 20.25), (14.5, 20.25), (14.5, 16.9)], SM), poly([(12, 9.75), (12, 12), (13.75, 13)], SM)])
+    add("dns", [rrect(3.75, 4, 16.5, 6.5, MD), rrect(3.75, 13.5, 16.5, 6.5, MD)], [dot(7.5, 7.25), dot(7.5, 16.75)])
+    add("router", [rrect(3.75, 11.5, 16.5, 8, MD), line(16.25, 11.5, 16.25, 5.75)], [dot(7.5, 15.5), dot(11, 15.5)])
+    add("cable", [rrect(8, 6.25, 8, 6.5, SM), line(10.5, 6.25, 10.5, 3.5), line(13.5, 6.25, 13.5, 3.5), line(12, 12.75, 12, 20.5)])
+    # USB trident: the terminals are filled marks so the small glyph stays clean.
+    add("usb", [line(12, 19, 12, 4.5), arrowhead((12, 4.5), -90, arm=2.75, r=SM),
+                poly([(12, 15.75), (7.75, 13.25), (7.75, 11)], SM), poly([(12, 13), (16.25, 10.5), (16.25, 8.75)], SM)],
+        [rrect(6.25, 8.25, 3, 2.75, 0.6), dot(16.25, 7.6, 1.5), dot(12, 19.25, 1.75)])
+
+    # ================================================================== devices and hardware
+    add("computer", [rrect(4.75, 5, 14.5, 10.5, MD), line(3, 18.75, 21, 18.75)])
+    add("laptop_windows", [rrect(4.75, 5, 14.5, 10.5, MD), line(3, 18.75, 21, 18.75), line(9.75, 15.5, 9.25, 18.75)])
+    add("desktop_windows", [rrect(3.25, 4.25, 17.5, 11.75, MD), line(12, 16, 12, 19.75), line(8, 19.75, 16, 19.75)])
+    add("monitor", [rrect(3.25, 4.25, 17.5, 12.25, MD), line(8, 19.75, 16, 19.75)])
+    add("devices", [rrect(3.25, 5.25, 10.75, 8.75, MD), line(5.25, 18, 12, 18), line(8.62, 14, 8.62, 18),
+                    rrect(16.75, 8.75, 4, 10.5, SM)])
+    add("smartphone", [rrect(6.25, 3.25, 11.5, 17.5, LG), line(10.5, 17.25, 13.5, 17.25)])
+    add("tablet_android", [rrect(4.75, 3, 14.5, 18, LG), line(10.5, 18, 13.5, 18)])
+    add("watch", [circle(12, 12, 5.5), poly([(9.5, 7.1), (9.5, 3.5), (14.5, 3.5), (14.5, 7.1)], SM),
+                  poly([(9.5, 16.9), (9.5, 20.5), (14.5, 20.5), (14.5, 16.9)], SM), poly([(12, 9.75), (12, 12), (13.75, 13)], SM)])
     add("keyboard", [rrect(3, 6, 18, 12, MD), line(8.5, 15, 15.5, 15)],
-        [dot(x, 9.5, 1.0) for x in (6.75, 10.25, 13.75, 17.25)] + [dot(x, 12.25, 1.0) for x in (8.5, 12, 15.5)])
-    add("keyboard_command_key", ["M9,9H15V15H9Z", "M9,9V7.25A2,2 0 1 0 7.25,9H9", "M15,9V7.25A2,2 0 1 1 16.75,9H15",
-                                 "M9,15V16.75A2,2 0 1 1 7.25,15H9", "M15,15V16.75A2,2 0 1 0 16.75,15H15"])
-    add("hard_drive", [rrect(3.75, 7, 16.5, 10, MD), line(6.75, 12, 11.5, 12)], [dot(16.5, 12)])
-    add("sd_card", [poly([(9, 3.75), (18.25, 3.75), (18.25, 20.25), (5.75, 20.25), (5.75, 7)], [SM, MD, MD, MD, SM], closed=True)]
-        + [line(x, 6.5, x, 9) for x in (10, 12.5, 15)])
-    add("battery_full", [rrect(7.5, 5, 9, 15.5, MD), poly([(10, 5), (10, 3.5), (14, 3.5), (14, 5)], SM)], [rrect(10, 8, 4, 10, 1)])
-    add("power", ["M6.5,7.5H17.5V11A5.5,5.5 0 0 1 6.5,11Z", line(9.5, 7.5, 9.5, 3.75), line(14.5, 7.5, 14.5, 3.75),
-                  line(12, 16.5, 12, 20.25)])
-    add("power_settings_new", [arc(12, 12.75, 7.5, -60, 300), line(12, 3.75, 12, 11.5)])
-    add("print", [rrect(3.75, 8.5, 16.5, 8, MD), poly([(7.5, 8.5), (7.5, 4), (16.5, 4), (16.5, 8.5)], SM),
-                  poly([(7.5, 13.5), (7.5, 20), (16.5, 20), (16.5, 13.5)], SM), line(7.5, 13.5, 16.5, 13.5)])
-    add("photo_camera", [rrect(3.5, 7, 17, 12, MD), poly([(8.5, 7), (9.75, 5), (14.25, 5), (15.5, 7)], SM), circle(12, 13, 3.5)])
-    add("videocam", [rrect(3.5, 7, 12, 10, MD), poly([(15.5, 10.5), (20.5, 8), (20.5, 16), (15.5, 13.5)], SM, closed=True)])
-    add("mic", [rrect(9, 3.75, 6, 10.5, 3), "M6,11.5A6,6 0 0 0 18,11.5", line(12, 17.5, 12, 20.25)])
-    add("headphones", ["M4.5,15V12.5A7.5,7.5 0 0 1 19.5,12.5V15", rrect(4.5, 13.5, 4, 6.5, SM), rrect(15.5, 13.5, 4, 6.5, SM)])
-    add("speed", [arc(12, 15, 8.25, 180, 180), line(12, 15, 15.75, 10.25)], [dot(12, 15, 1.1)])
-    add("cell_tower", [poly([(8.5, 20.25), (12, 11), (15.5, 20.25)], SM), arc(12, 8, 3.75, 140, 80), arc(12, 8, 3.75, -40, 80),
-                       arc(12, 8, 7, 145, 70), arc(12, 8, 7, -35, 70)], [dot(12, 8, 1.3)])
+        [dot(x, 9.4, 1.0) for x in (6.6, 10.2, 13.8, 17.4)] + [dot(x, 12.2, 1.0) for x in (8.4, 12, 15.6)])
+    add("keyboard_command_key", ["M9,9H15V15H9Z", "M9,9V7.25A2.25,2.25 0 1 0 6.75,9.5H9",
+                                 "M15,9V7.25A2.25,2.25 0 1 1 17.25,9.5H15", "M9,15V16.75A2.25,2.25 0 1 1 6.75,14.5H9",
+                                 "M15,15V16.75A2.25,2.25 0 1 0 17.25,14.5H15"])
+    add("hard_drive", [rrect(3.5, 7, 17, 10, MD), line(6.75, 12, 11.75, 12)], [dot(16.75, 12, 1.25)])
+    add("sd_card", [poly([(9.25, 3.5), (18.5, 3.5), (18.5, 20.5), (5.5, 20.5), (5.5, 7.25)], [SM, MD, MD, MD, SM], closed=True)]
+        + [line(x, 6.75, x, 9.25) for x in (10.25, 12.75, 15.25)])
+    add("battery_full", [rrect(7, 5, 10, 15.75, MD), poly([(9.75, 5), (9.75, 3.25), (14.25, 3.25), (14.25, 5)], SM)],
+        [rrect(9.75, 8, 4.5, 10, 1)])
+    add("power", ["M6.25,7.5H17.75V11A5.75,5.75 0 0 1 6.25,11Z", line(9.5, 7.5, 9.5, 3.5), line(14.5, 7.5, 14.5, 3.5),
+                  line(12, 16.75, 12, 20.5)])
+    add("power_settings_new", [arc(12, 12.75, 7.75, -55, 290), line(12, 3.5, 12, 11.25)])
+    # Printer: the output sheet passes through the body's open bottom; the top sheet sits on the body.
+    add("print", [poly([(7.5, 16.75), (3.75, 16.75), (3.75, 8.5), (20.25, 8.5), (20.25, 16.75), (16.5, 16.75)], [0, MD, MD, MD, MD, 0]),
+                  poly([(7.5, 8.5), (7.5, 4), (16.5, 4), (16.5, 8.5)], SM),
+                  poly([(7.5, 13.25), (16.5, 13.25), (16.5, 20.25), (7.5, 20.25)], SM, closed=True)])
+    add("photo_camera", [rrect(3.25, 7, 17.5, 12.5, MD), poly([(8.5, 7), (9.75, 4.75), (14.25, 4.75), (15.5, 7)], SM),
+                         circle(12, 13.25, 3.5)])
+    add("videocam", [rrect(3.25, 6.75, 12.25, 10.5, MD), poly([(15.5, 10.25), (20.75, 7.75), (20.75, 16.25), (15.5, 13.75)], SM)])
+    add("mic", [rrect(9, 3.5, 6, 10.75, 3), "M5.75,11.5A6.25,6.25 0 0 0 18.25,11.5", line(12, 17.75, 12, 20.5)])
+    add("headphones", ["M4.25,15V12.5A7.75,7.75 0 0 1 19.75,12.5V15", rrect(4.25, 13.5, 4.25, 6.75, SM),
+                       rrect(15.5, 13.5, 4.25, 6.75, SM)])
+    add("speed", [arc(12, 14, 8.75, 150, 240), line(12, 14, 15.75, 9.5)], [dot(12, 14, 1.5)])
+    add("cell_tower", [poly([(8.5, 20.5), (12, 11), (15.5, 20.5)], SM), arc(12, 7.5, 3.75, 140, 80), arc(12, 7.5, 3.75, -40, 80),
+                       arc(12, 7.5, 7.25, 145, 70), arc(12, 7.5, 7.25, -35, 70)], [dot(12, 7.5, 1.35)])
     add("satellite_alt", [poly(rot(rect_pts(9.5, 9.5, 5, 5), 45), SM, closed=True),
-                          poly(rot(rect_pts(3.83, 5.955, 7.5, 3.25), -45, (7.58, 7.58)), SM, closed=True),
-                          poly(rot(rect_pts(12.67, 14.795, 7.5, 3.25), -45, (16.42, 16.42)), SM, closed=True),
-                          line(10.23, 10.23, 8.73, 8.73), line(13.77, 13.77, 15.27, 15.27), arc(12, 12, 8.5, 112, 46)])
-    add("wifi", [arc(12, 18.5, 10.5, -135, 90), arc(12, 18.5, 7, -135, 90), arc(12, 18.5, 3.5, -135, 90)], [dot(12, 18.5, 1.3)])
-    add("rss_feed", [arc(5.5, 18.5, 6.75, -90, 90), arc(5.5, 18.5, 12.25, -90, 90)], [dot(6.5, 17.5, 1.4)])
-    add("podcasts", [arc(12, 10.5, 8, 150, 240), arc(12, 10.5, 4.5, 150, 240), line(12, 13.5, 12, 20.25)], [dot(12, 10.5, 1.4)])
+                          poly(rot(rect_pts(3.48, 5.6, 7.5, 3.4), -45, (7.23, 7.3)), SM, closed=True),
+                          poly(rot(rect_pts(13.02, 15, 7.5, 3.4), -45, (16.77, 16.7)), SM, closed=True),
+                          line(10.23, 10.23, 8.43, 8.43), line(13.77, 13.77, 15.57, 15.57), arc(12, 12, 8.5, 112, 46)])
+    add("wifi", [arc(12, 18, 11, -133, 86), arc(12, 18, 7.25, -133, 86), arc(12, 18, 3.5, -133, 86)], [dot(12, 18, 1.4)])
+    add("rss_feed", [arc(5, 19, 7.5, -90, 90), arc(5, 19, 14, -90, 90)], [dot(6.25, 17.75, 1.6)])
+    add("podcasts", [arc(12, 10.5, 8, 145, 250), arc(12, 10.5, 4.5, 145, 250), line(12, 14, 12, 20.5)],
+        [dot(12, 10.5, 1.5)])
 
-    # --- files and documents
+    # ================================================================== files and documents
     add("folder", [folder()])
-    add("folder_open", [poly([(3.75, 18.75), (3.75, 5.25), (9.25, 5.25), (11.25, 7.5), (18.25, 7.5), (18.25, 10.25)],
+    add("folder_open", [poly([(3.75, 18.75), (3.75, 5.25), (9.25, 5.25), (11.25, 7.5), (18, 7.5), (18, 10.5)],
                              [0, LG, SM, SM, LG, 0]),
-                        poly([(3.75, 18.75), (6.5, 10.25), (20.75, 10.25), (18, 18.75)], SM, closed=True)])
-    add("folder_code", [folder(), poly([(10.5, 10.5), (8.5, 13), (10.5, 15.5)], SM), poly([(13.5, 10.5), (15.5, 13), (13.5, 15.5)], SM)])
-    add("folder_shared", [folder(), circle(12, 11.5, 1.75), "M8.5,16.75A3.5,3 0 0 1 15.5,16.75"])
-    add("folder_zip", [folder(), line(11.25, 10, 12.75, 10), line(11.25, 12.25, 12.75, 12.25), rrect(10.75, 14, 2.5, 2.75, 0.8)])
-    add("topic", [folder(), line(7.75, 11.75, 16.25, 11.75), line(7.75, 14.75, 13.5, 14.75)])
-    add("article", [rrect(4.75, 3.75, 14.5, 16.5, LG), line(8.25, 8.5, 15.75, 8.5), line(8.25, 12, 15.75, 12), line(8.25, 15.5, 12.75, 15.5)])
+                        poly([(3.75, 18.75), (6.75, 10.5), (21, 10.5), (18, 18.75)], SM, closed=True)])
+    add("folder_code", [folder()] + chevrons(fc, 4.75, 2.1, 7.0))
+    add("folder_shared", [folder(), circle(12, 11.25, 1.6), "M8.5,16.5A3.5,2.75 0 0 1 15.5,16.5"])
+    add("folder_zip", [folder(), line(12, 7.5, 12, 12), rrect(10.5, 12, 3, 4, 1)])
+    add("topic", [folder(), line(7.75, 11.75, 16.25, 11.75), line(7.75, 15, 13.25, 15)])
+    add("article", [rrect(4.75, 3.75, 14.5, 16.5, LG), line(8.25, 8.5, 15.75, 8.5), line(8.25, 12, 15.75, 12),
+                    line(8.25, 15.5, 12.75, 15.5)])
     add("description", [poly([(5, 3.75), (14, 3.75), (19, 8.75), (19, 20.25), (5, 20.25)], [MD, SM, SM, MD, MD], closed=True),
-                        line(8.5, 12.5, 15.5, 12.5), line(8.5, 16, 13.5, 16)])
-    add("sticky_note_2", [poly([(4.5, 4.5), (19.5, 4.5), (19.5, 14.5), (14.5, 19.5), (4.5, 19.5)], [LG, LG, SM, SM, LG], closed=True),
-                          poly([(19.5, 14.5), (14.5, 14.5), (14.5, 19.5)], SM)])
-    add("edit_note", [line(4, 7.5, 13, 7.5), line(4, 11.5, 10.5, 11.5), line(4, 15.5, 8, 15.5),
-                      poly([(11.5, 19.75), (11.75, 17.5), (17.5, 11.75), (19.75, 14), (14, 19.75)], SM, closed=True)])
+                        line(8.5, 12.75, 15.5, 12.75), line(8.5, 16.25, 13.25, 16.25)])
+    add("sticky_note_2", [poly([(4.25, 4.25), (19.75, 4.25), (19.75, 14.5), (14.5, 19.75), (4.25, 19.75)], [LG, LG, SM, SM, LG],
+                               closed=True), poly([(19.75, 14.5), (14.5, 14.5), (14.5, 19.75)], SM)])
+    add("edit_note", [line(3.75, 7, 13, 7), line(3.75, 11.25, 10, 11.25), line(3.75, 15.5, 7.25, 15.5),
+                      poly([(10.5, 20.25), (10.75, 17.75), (17, 11.5), (19.5, 14), (13.25, 20.25)], SM, closed=True)])
     add("draw", [poly([(6.5, 16.5), (7, 13), (15.75, 4.25), (18.75, 7.25), (10, 16)], MD, closed=True),
-                 "M4.5,20C6.5,18.5 8,21 10,19.5"])
+                 "M4.25,20C6.25,18.5 8,21 10.25,19.5"])
     add("attach_file", ["M16.25,8V16.25A4.25,4.25 0 0 1 7.75,16.25V6.75A2.75,2.75 0 0 1 13.25,6.75V15.75A1.25,1.25 0 0 1 10.75,15.75V8.5"])
-    add("archive", [rrect(3.75, 4.5, 16.5, 4.25, SM), poly([(5.25, 8.75), (5.25, 19.75), (18.75, 19.75), (18.75, 8.75)], MD),
-                    line(12, 11.5, 12, 16.25), arrowhead((12, 16.25), 90, arm=2.5)])
-    add("inventory_2", [rrect(3.75, 4.5, 16.5, 4.25, SM), poly([(5.25, 8.75), (5.25, 19.75), (18.75, 19.75), (18.75, 8.75)], MD),
-                        line(10, 12.5, 14, 12.5)])
-    add("package_2", [rrect(4.5, 7.5, 15, 12.25, MD), poly([(4.5, 7.5), (6.5, 4.5), (17.5, 4.5), (19.5, 7.5)], SM),
-                      line(12, 4.5, 12, 19.75)])
-    add("newspaper", [rrect(3.75, 4.5, 16.5, 15, MD), rrect(7, 8, 5, 4.5, SM), line(14.25, 8.75, 17, 8.75),
-                      line(14.25, 11.75, 17, 11.75), line(7, 15.75, 17, 15.75)])
-    add("auto_stories", ["M12,7C10,5.75 7,5.25 4,5.75V18C7,17.5 10,18 12,19.25", "M12,7C14,5.75 17,5.25 20,5.75V18C17,17.5 14,18 12,19.25",
-                         line(12, 7, 12, 19.25)])
-    add("menu_book", ["M12,7C10,5.75 7,5.25 4,5.75V18C7,17.5 10,18 12,19.25", "M12,7C14,5.75 17,5.25 20,5.75V18C17,17.5 14,18 12,19.25",
-                      line(12, 7, 12, 19.25), line(6.5, 9.5, 9.5, 9.9), line(14.5, 9.9, 17.5, 9.5), line(6.5, 13, 9.5, 13.4),
-                      line(14.5, 13.4, 17.5, 13)])
-    add("image", [rrect(4, 4.5, 16, 15, LG), poly([(4, 16.75), (8.75, 12), (12.25, 15.5), (15, 12.75), (20, 17.75)], SM)],
+    # Box: lid band on top; the glyph centres on the body under it.
+    add("archive", [rrect(3.75, 4.25, 16.5, 4.5, SM), poly([(5.25, 8.75), (5.25, 19.75), (18.75, 19.75), (18.75, 8.75)], MD)]
+        + glyph_arrow(12, 11.25, 17.0, arm=2.5))
+    add("inventory_2", [rrect(3.75, 4.25, 16.5, 4.5, SM), poly([(5.25, 8.75), (5.25, 19.75), (18.75, 19.75), (18.75, 8.75)], MD),
+                        line(10, 12.25, 14, 12.25)])
+    pk = [(4.25, 7.75), (6.5, 4.25), (17.5, 4.25), (19.75, 7.75), (19.75, 19.75), (4.25, 19.75)]
+    add("package_2", [poly(pk, [SM, SM, SM, SM, MD, MD], closed=True),
+                      seg(rounded_tip(pk[0], pk[5], pk[1], SM), rounded_tip(pk[3], pk[2], pk[4], SM)),
+                      line(12, 4.25, 12, 11)])
+    add("newspaper", [rrect(*frame, LG), rrect(7.25, 8.25, 5, 4.25, SM), line(15, 8.75, 16.75, 8.75),
+                      line(15, 12, 16.75, 12), line(7.25, 15.75, 16.75, 15.75)])
+    book_l = "M12,7C10,5.75 7,5.25 3.75,5.75V18.25C7,17.75 10,18.25 12,19.5"
+    book_r = "M12,7C14,5.75 17,5.25 20.25,5.75V18.25C17,17.75 14,18.25 12,19.5"
+    add("auto_stories", [book_l, book_r, line(12, 7, 12, 19.5)])
+    add("menu_book", [book_l, book_r, line(12, 7, 12, 19.5), line(6.25, 9.5, 9.5, 9.9), line(14.5, 9.9, 17.75, 9.5),
+                      line(6.25, 13, 9.5, 13.4), line(14.5, 13.4, 17.75, 13)])
+    add("image", [rrect(3.75, 4.25, 16.5, 15.5, LG), poly([(3.75, 16.5), (8.5, 11.75), (12, 15.25), (14.75, 12.5), (20.25, 18)], SM)],
         [dot(15.5, 8.75, 1.5)])
-    add("photo_library", [rrect(7.5, 4, 12.5, 12.5, MD), poly([(7.5, 14), (10.75, 10.75), (13, 13), (15, 11), (20, 15.5)], SM),
-                          poly([(4, 8), (4, 20), (16, 20)], MD)])
-    add("table_chart", [rrect(3.75, 4.5, 16.5, 15, MD), line(3.75, 9.25, 20.25, 9.25), line(10, 9.25, 10, 19.5),
-                        line(3.75, 14.5, 20.25, 14.5)])
-    add("calendar_month", [rrect(4, 5.5, 16, 14.5, LG), line(4, 10, 20, 10), line(8.5, 3.75, 8.5, 7.25), line(15.5, 3.75, 15.5, 7.25)],
-        [dot(8.5, 13.75, 1.0), dot(12, 13.75, 1.0), dot(15.5, 13.75, 1.0), dot(8.5, 16.75, 1.0), dot(12, 16.75, 1.0)])
+    add("photo_library", [rrect(7.5, 3.75, 12.75, 12.75, MD), poly([(7.5, 14), (10.75, 10.75), (13, 13), (15, 11), (20.25, 16.25)], SM),
+                          poly([(3.75, 8), (3.75, 20.25), (16, 20.25)], MD)])
+    add("table_chart", [rrect(*frame, MD), line(3.75, 9.5, 20.25, 9.5), line(10, 9.5, 10, 19.25), line(3.75, 14.5, 20.25, 14.5)])
+    add("calendar_month", [rrect(3.75, 5.5, 16.5, 14.75, LG), line(3.75, 10, 20.25, 10), line(8.5, 3.5, 8.5, 7.25),
+                           line(15.5, 3.5, 15.5, 7.25)],
+        [dot(8.25, 13.6, 1.05), dot(12, 13.6, 1.05), dot(15.75, 13.6, 1.05), dot(8.25, 16.9, 1.05), dot(12, 16.9, 1.05)])
     add("schedule", [circle(12, 12, 8.75), poly([(12, 7.5), (12, 12), (15.25, 14)], SM)])
-    add("history", [arc(12, 12, 8, 180, 270), arrowhead(on_circle(12, 12, 8, 180), -90 + 0, arm=3.25, spread=45),
-                    poly([(12, 8), (12, 12), (15, 14)], SM)], mirrored=False)
+    # History: the dial's tail starts on the left and its arrow shows counter-clockwise travel.
+    hc, hr, h_start = (12.5, 12), 7.75, 165.0
+    hs, hb = on(hc, hr, h_start), on(hc, hr, h_start + 25)
+    add("history", [arc(hc[0], hc[1], hr, h_start, 285), arrowhead(hs, heading(hb, hs), arm=3.5, spread=42),
+                    poly([(12.5, 8), (12.5, 12), (15.25, 13.75)], SM)])
     add("pie_chart", [circle(12, 12, 8.75), poly([(12, 3.25), (12, 12), (20.75, 12)], SM)])
-    add("bar_chart", [line(6.5, 19.5, 6.5, 12), line(12, 19.5, 12, 5), line(17.5, 19.5, 17.5, 9)])
-    add("analytics", [rrect(4, 4, 16, 16, LG), line(8.5, 15.5, 8.5, 12), line(12, 15.5, 12, 8.5), line(15.5, 15.5, 15.5, 13)])
-    add("query_stats", [poly([(3.75, 16), (7.5, 10), (10.5, 13), (15.5, 6)], SM), circle(15, 14.5, 3.25), line(17.3, 16.8, 20, 19.5)])
+    add("bar_chart", [line(6, 20, 6, 11.5), line(12, 20, 12, 4), line(18, 20, 18, 8.5)])
+    add("analytics", [rrect(4.25, 4.25, 15.5, 15.5, LG), line(8.5, 15.75, 8.5, 12.5), line(12, 15.75, 12, 8.25),
+                      line(15.5, 15.75, 15.5, 13.5)])
+    # The chart line ends clear of the magnifier.
+    add("query_stats", [poly([(3.5, 14.25), (7.25, 9), (10.25, 12), (15.75, 5)], SM), circle(15.5, 15.5, 3.5),
+                        seg(on((15.5, 15.5), 3.5, 45), (20.25, 20.25))])
 
-    # --- network, cloud, sync
-    add("cloud", [cloud()])
-    add("cloud_upload", [cloud(), line(12, 16.75, 12, 11.5), arrowhead((12, 11.5), -90, arm=3)])
-    add("backup", [cloud(), line(12, 16.75, 12, 11.5), arrowhead((12, 11.5), -90, arm=3)])
-    add("cloud_download", [cloud(), line(12, 11, 12, 16.25), arrowhead((12, 16.25), 90, arm=3)])
-    add("cloud_sync", [cloud(), line(10, 16.5, 10, 11.75), arrowhead((10, 11.75), -90, arm=2.25),
-                       line(14, 11.75, 14, 16.5), arrowhead((14, 16.5), 90, arm=2.25)])
-    add("upload", [line(12, 15, 12, 4.75), arrowhead((12, 4.75), -90, arm=5.5), TRAY])
+    # ================================================================== network, cloud, sync
+    add("cloud", [cloud(18.5)])
+    # Cut-out: the base opens around the arrow and the arrow runs through the opening.
+    add("cloud_upload", [cloud(17.25, gap=(9.5, 14.5))] + glyph_arrow(12, 20.5, 10.5, arm=3))
+    add("backup", [cloud(17.25, gap=(9.5, 14.5))] + glyph_arrow(12, 20.5, 10.5, arm=3))
+    add("cloud_download", [cloud(17.25, gap=(7.75, 16.25))] + glyph_arrow(12, 9.75, 19.5, arm=2.75))
+    # Badge cut-out: the sync glyph sits at the lower right and the cloud is cut away around it.
+    sync_c, sync_r, cs = (16.5, 16.5), 3.5, []
+    for start in (200.0, 20.0):
+        cs.append(arc(sync_c[0], sync_c[1], sync_r, start, 125))
+        e, b = on(sync_c, sync_r, start + 125), on(sync_c, sync_r, start + 100)
+        cs.append(arrowhead(e, heading(b, e), arm=2.25, spread=42, r=0.9))
+    add("cloud_sync", clip_out(cloud(16.25), sync_c[0], sync_c[1], sync_r + 2.75) + cs)
+    add("upload", [line(12, 14.75, 12, 4.25), arrowhead((12, 4.25), -90, arm=5.5),
+                   poly([(4.75, 15.25), (4.75, 19.25), (19.25, 19.25), (19.25, 15.25)], LG)])
     add("sync", sync_arrows())
-    add("swap_horiz", [line(4, 8.5, 19.25, 8.5), arrowhead((19.25, 8.5), 0, arm=3.5), line(20, 15.5, 4.75, 15.5),
-                       arrowhead((4.75, 15.5), 180, arm=3.5)])
-    add("share", [circle(17.5, 5.75, 2.5), circle(6.5, 12, 2.5), circle(17.5, 18.25, 2.5), line(8.67, 10.77, 15.33, 6.98),
-                  line(8.67, 13.23, 15.33, 17.02)])
-    add("send", [poly([(4, 4.5), (20.25, 12), (4, 19.5), (6.5, 12)], SM, closed=True), line(6.5, 12, 12, 12)])
-    add("public", [circle(12, 12, 8.75), ellipse(12, 12, 3.75, 8.75), line(3.98, 8.5, 20.02, 8.5), line(3.98, 15.5, 20.02, 15.5)])
-    add("travel_explore", [circle(10.25, 10.25, 6.5), ellipse(10.25, 10.25, 2.75, 6.5), line(3.75, 10.25, 16.75, 10.25),
-                           line(14.85, 14.85, 20, 20)])
-    add("translate", [line(3.75, 6, 12.25, 6), line(8, 3.75, 8, 6), "M5.5,8.5C6.5,11.5 9,14 12,15",
-                      "M10.75,6C10,10 7.5,13.25 4,15", poly([(13, 20), (16.75, 10.5), (20.5, 20)], SM), line(14.25, 17, 19.25, 17)])
-    add("map", [poly([(4, 6.5), (9, 4.5), (15, 6.5), (20, 4.5), (20, 17.5), (15, 19.5), (9, 17.5), (4, 19.5)], SM, closed=True),
-                line(9, 4.5, 9, 17.5), line(15, 6.5, 15, 19.5)])
+    add("swap_horiz", [line(4, 8.25, 19.5, 8.25), arrowhead((19.5, 8.25), 0, arm=3.75), line(20, 15.75, 4.5, 15.75),
+                       arrowhead((4.5, 15.75), 180, arm=3.75)])
+    share_n = [(17.5, 5.75), (6.5, 12), (17.5, 18.25)]
+    add("share", [circle(*n, 2.6) for n in share_n]
+        + [seg(toward(share_n[1], share_n[0], 2.6), toward(share_n[0], share_n[1], 2.6)),
+           seg(toward(share_n[1], share_n[2], 2.6), toward(share_n[2], share_n[1], 2.6))])
+    add("send", [poly([(3.75, 4.25), (20.5, 12), (3.75, 19.75), (6.5, 12)], [SM, MD, SM, SM], closed=True), line(6.5, 12, 11.75, 12)])
+    add("public", [circle(12, 12, 8.75), ellipse(12, 12, 3.75, 8.75), line(3.98, 8.75, 20.02, 8.75), line(3.98, 15.25, 20.02, 15.25)])
+    # The magnifier's lens is the globe.
+    tc, tr = (10.5, 10.5), 6.75
+    add("travel_explore", [circle(*tc, tr), ellipse(tc[0], tc[1], 2.75, tr), line(tc[0] - tr, tc[1], tc[0] + tr, tc[1]),
+                           seg(on(tc, tr, 45), (20, 20))])
+    add("translate", [line(3.5, 6, 12.5, 6), line(8, 3.75, 8, 6), "M5.25,8.5C6.25,11.5 8.75,14 12,15.25",
+                      "M10.75,6C10,10 7.5,13.25 3.75,15.25", poly([(13, 20.25), (16.75, 10.75), (20.5, 20.25)], SM),
+                      line(14.25, 17.25, 19.25, 17.25)])
+    add("map", [poly([(3.75, 6.25), (9, 4.25), (15, 6.25), (20.25, 4.25), (20.25, 17.75), (15, 19.75), (9, 17.75), (3.75, 19.75)],
+                     SM, closed=True), line(9, 4.25, 9, 17.75), line(15, 6.25, 15, 19.75)])
     add("explore", [circle(12, 12, 8.75), poly([(15.5, 8.5), (13.25, 13.25), (8.5, 15.5), (10.75, 10.75)], SM, closed=True)])
-    add("flight", ["M12,3.75C12.9,3.75 13.25,4.5 13.25,5.5V9.5L20,13.5V15.25L13.25,13.25V17.5L15.25,19V20.25L12,19.25"
-                   "L8.75,20.25V19L10.75,17.5V13.25L4,15.25V13.5L10.75,9.5V5.5C10.75,4.5 11.1,3.75 12,3.75Z"])
-    add("train", [rrect(5.5, 3.75, 13, 13, LG), line(5.5, 9.5, 18.5, 9.5), line(8.5, 16.75, 6.5, 20), line(15.5, 16.75, 17.5, 20)],
-        [dot(8.75, 13.25), dot(15.25, 13.25)])
-    add("directions_car", [poly([(4, 16.5), (4, 12.5), (6.5, 7), (17.5, 7), (20, 12.5), (20, 16.5)], [SM, SM, SM, SM, SM, SM], closed=True),
-                           line(4, 12.5, 20, 12.5), poly([(6, 16.5), (6, 19), (8.5, 19), (8.5, 16.5)], SM),
-                           poly([(15.5, 16.5), (15.5, 19), (18, 19), (18, 16.5)], SM)])
-    add("directions_bike", [circle(6.5, 16, 3.5), circle(17.5, 16, 3.5), poly([(6.5, 16), (10, 9.5), (14.75, 9.5), (17.5, 16)], SM),
-                            line(10, 9.5, 12.5, 16), line(12.5, 16, 6.5, 16), line(8.5, 7, 11, 7), line(10, 7, 10, 9.5)])
+    add("flight", ["M12,3.5C12.9,3.5 13.25,4.25 13.25,5.25V9.5L20.25,13.5V15.25L13.25,13.25V17.5L15.25,19V20.5L12,19.5"
+                   "L8.75,20.5V19L10.75,17.5V13.25L3.75,15.25V13.5L10.75,9.5V5.25C10.75,4.25 11.1,3.5 12,3.5Z"])
+    add("train", [rrect(5.5, 3.5, 13, 13.25, LG), line(5.5, 9.5, 18.5, 9.5), line(8.5, 16.75, 6.75, 20.25),
+                  line(15.5, 16.75, 17.25, 20.25)], [dot(8.75, 13.25), dot(15.25, 13.25)])
+    add("directions_car", [poly([(3.75, 16.5), (3.75, 12.25), (6.5, 6.75), (17.5, 6.75), (20.25, 12.25), (20.25, 16.5)], SM, closed=True),
+                           line(3.75, 12.25, 20.25, 12.25), poly([(5.75, 16.5), (5.75, 19.25), (8.5, 19.25), (8.5, 16.5)], SM),
+                           poly([(15.5, 16.5), (15.5, 19.25), (18.25, 19.25), (18.25, 16.5)], SM)])
+    # Bicycle: two wheels and a frame whose tubes meet at the hubs and the bottom bracket.
+    rh, fh, bb, st, ht = (6.5, 15.75), (17.5, 15.75), (11.25, 15.75), (9.5, 9.75), (15.5, 9.75)
+    add("directions_bike", [circle(*rh, 3.5), circle(*fh, 3.5), poly([rh, st, ht, fh], SM), poly([st, bb, ht], SM),
+                            line(7.75, 9.75, 11.25, 9.75), poly([ht, (15, 7.25), (17, 7.25)], SM)])
 
-    # --- people and communication
-    add("person", person(12, 8, 3.5, 7, 20))
-    add("group", person(9, 8.75, 3, 5.5, 19.25) + [circle(16.25, 9.25, 2.5), "M16.25,13.6A4.5,4.5 0 0 1 20.25,18.75"])
+    # ================================================================== people and communication
+    add("person", person(12, 7.75, 3.5, 6.75, 20.5))
+    add("group", [circle(8.75, 8.5, 3), "M3.5,19.5A5.25,5.25 0 0 1 14,19.5", circle(16.75, 8.25, 2.5),
+                  "M16.75,15.25A4.25,4.25 0 0 1 21,19.5"])
     add("face", [circle(12, 12, 8.75), "M3.78,9C8.5,9.6 12.5,7.5 14.26,3.55"], [dot(9.25, 13), dot(14.75, 13)])
     add("mood", [circle(12, 12, 8.75), "M8.75,14.25Q12,17 15.25,14.25"], [dot(9.25, 10.25), dot(14.75, 10.25)])
-    add("psychology", ["M7.5,20.25V16.5C5.4,15 4.25,13 4.25,10.5A7,7 0 0 1 18,9.25L19.75,13H17.75V15.5A1.5,1.5 0 0 1 16.25,17H14V20.25",
+    add("psychology", ["M7.5,20.5V16.5C5.4,15 4.25,13 4.25,10.5A7,7 0 0 1 18,9.25L19.75,13H17.75V15.5A1.5,1.5 0 0 1 16.25,17H14V20.5",
                        circle(11.25, 10.25, 2.25)])
-    add("support_agent", [circle(12, 12.5, 4.25), arc(12, 11, 7.5, 180, 180), rrect(3.25, 11, 2.5, 4.75, SM),
-                          rrect(18.25, 11, 2.5, 4.75, SM), "M19.5,15.75V16.25A2.75,2.75 0 0 1 16.75,19H14"])
-    add("chat", [poly([(4.25, 4.5), (19.75, 4.5), (19.75, 16.25), (8.5, 16.25), (4.25, 20)], [LG, LG, LG, SM, SM], closed=True),
-                 line(8, 9, 16, 9), line(8, 12.25, 13, 12.25)])
-    add("forum", [poly([(3.75, 8.25), (14.75, 8.25), (14.75, 16), (7.75, 16), (3.75, 19.5)], [MD, MD, MD, SM, SM], closed=True),
-                  poly([(9, 8.25), (9, 4.25), (20.25, 4.25), (20.25, 15), (14.75, 15)], [0, MD, MD, MD, 0])])
-    add("call", ["M6.5,4.5L9,4.5L10.5,8.5L8.75,10C9.75,12.25 11.75,14.25 14,15.25L15.5,13.5L19.5,15V17.5"
-                 "A2,2 0 0 1 17.5,19.5C10.5,19 5,13.5 4.5,6.5A2,2 0 0 1 6.5,4.5Z"])
-    add("mail", [rrect(3.75, 5.5, 16.5, 13, MD), poly([(3.75, 7.75), (12, 13), (20.25, 7.75)], SM)])
-    add("notifications", ["M6,16.5V11A6,6 0 0 1 18,11V16.5L19.5,18H4.5Z", "M10,20A2,2 0 0 0 14,20"])
-    add("theater_comedy", ["M10.25,9.5H17.75Q19,9.5 19,10.75V13.5A5,5 0 0 1 9,13.5V10.75Q9,9.5 10.25,9.5Z",
-                           "M12,15.25Q14,16.75 16,15.25",
-                           "M15,9.5V5.75Q15,4.5 13.75,4.5H6.25Q5,4.5 5,5.75V8.5A5,5 0 0 0 9,13.4"],
-        [dot(12, 12, 1.0), dot(16, 12, 1.0), dot(7.75, 7.25, 1.0), dot(11.75, 7.25, 1.0)])
-    add("emoji_events", ["M7.5,4.5H16.5V10A4.5,4.5 0 0 1 7.5,10Z", "M7.5,6.5H5.75A2.25,2.25 0 0 0 7.8,11.5",
-                         "M16.5,6.5H18.25A2.25,2.25 0 0 1 16.2,11.5", line(12, 14.5, 12, 17.75), line(8.5, 19.5, 15.5, 19.5)])
-    add("celebration", [poly([(4, 20), (9, 8.5), (15.5, 15)], SM, closed=True), line(13, 4, 13.75, 6.5), line(17.5, 6.5, 20, 5.75),
-                        "M15,9.5C16.25,8.25 17.75,8.75 18.5,10"], [dot(19.25, 13.75, 1.0), dot(10.5, 4.75, 1.0)])
-    add("cake", [rrect(4.75, 11.5, 14.5, 8.75, MD), line(12, 8.75, 12, 11.5),
-                 "M4.75,15.25C6.5,16.75 8.25,16.75 10,15.25S13.5,13.75 15.25,15.25S18.25,16.5 19.25,15.6"],
-        ["M12,3.75C13.3,5.2 13.6,6.5 12,7.75C10.4,6.5 10.7,5.2 12,3.75Z"])
-    add("school", [poly([(12, 5), (20.25, 9.5), (12, 14), (3.75, 9.5)], SM, closed=True),
-                   "M6.75,11.25V15.25C8.5,17.5 15.5,17.5 17.25,15.25V11.25", line(20.25, 9.5, 20.25, 14)])
-    add("work", [rrect(3.75, 7.5, 16.5, 12, MD), poly([(9, 7.5), (9, 5), (15, 5), (15, 7.5)], SM), line(3.75, 12.75, 20.25, 12.75)])
-    add("store", [poly([(5, 4.5), (19, 4.5), (20.25, 9.5), (3.75, 9.5)], SM, closed=True),
-                  poly([(5.5, 9.5), (5.5, 19.75), (18.5, 19.75), (18.5, 9.5)], MD), poly([(10, 19.75), (10, 15), (14, 15), (14, 19.75)], SM)])
-    add("shopping_cart", [poly([(3.5, 4.5), (5.75, 4.5), (8.25, 15.5), (17.5, 15.5), (19.75, 7.5), (6.6, 7.5)], SM),
-                          circle(9, 19, 1.5), circle(16.5, 19, 1.5)])
-    add("payments", [rrect(5.5, 8, 15, 10, MD), circle(13, 13, 2.25), poly([(3, 15), (3, 5.5), (16.5, 5.5)], MD)])
-    add("savings", [ellipse(11.5, 13, 7, 5.25), rrect(18.5, 11.25, 2, 3.5, 0.8), line(9, 17.85, 9, 20.25), line(14, 17.85, 14, 20.25),
-                    line(10, 9.5, 13, 9.5)], [dot(15, 12, 0.9)])
-    add("account_balance", [poly([(3.75, 9), (12, 4.25), (20.25, 9)], SM, closed=True), line(7, 11.5, 7, 16.75), line(12, 11.5, 12, 16.75),
-                            line(17, 11.5, 17, 16.75), line(4, 19.75, 20, 19.75)])
-    add("home", [poly([(4.25, 11), (12, 4.25), (19.75, 11), (19.75, 19.75), (4.25, 19.75)], [SM, SM, SM, MD, MD], closed=True),
-                 poly([(10, 19.75), (10, 14.5), (14, 14.5), (14, 19.75)], SM)])
+    add("support_agent", [circle(12, 12.25, 3.75), arc(12, 11, 7.875, 180, 180), rrect(3, 11, 2.25, 4.75, SM),
+                          rrect(18.75, 11, 2.25, 4.75, SM), "M19.875,15.75V16.5A2.75,2.75 0 0 1 17.125,19.25H14"])
+    add("chat", [poly([(3.75, 4.25), (20.25, 4.25), (20.25, 16.25), (8.5, 16.25), (3.75, 20.25)], [LG, LG, LG, SM, SM], closed=True),
+                 line(7.75, 8.75, 16.25, 8.75), line(7.75, 12, 13, 12)])
+    add("forum", [poly([(3.5, 8.25), (14.75, 8.25), (14.75, 16), (7.75, 16), (3.5, 19.75)], [MD, MD, MD, SM, SM], closed=True),
+                  poly([(9, 8.25), (9, 4.25), (20.5, 4.25), (20.5, 15.25), (14.75, 15.25)], [0, MD, MD, MD, 0])])
+    add("call", ["M6.5,4.25L9,4.25L10.5,8.5L8.75,10C9.75,12.25 11.75,14.25 14,15.25L15.5,13.5L19.75,15V17.5"
+                 "A2,2 0 0 1 17.75,19.5C10.5,19.25 4.75,13.5 4.5,6.25A2,2 0 0 1 6.5,4.25Z"])
+    add("mail", [rrect(3.25, 5.25, 17.5, 13.5, MD), poly([(3.25, 7.75), (12, 13.25), (20.75, 7.75)], SM)])
+    add("notifications", ["M6,15.5V9.75A6,6 0 0 1 18,9.75V15.5L19.5,17H4.5Z", "M9.75,19.5A3,3 0 0 0 14.25,19.5"])
+    add("theater_comedy", ["M10.25,9.5H17.75Q19,9.5 19,10.75V13.75A5,5 0 0 1 9,13.75V10.75Q9,9.5 10.25,9.5Z",
+                           "M11.9,15.5Q14,17 16.1,15.5",
+                           "M15,9.5V5.5Q15,4.25 13.75,4.25H6.25Q5,4.25 5,5.5V8.75A5,5 0 0 0 9,13.5"],
+        [dot(12, 12.25, 1.05), dot(16, 12.25, 1.05), dot(7.5, 7, 1.05), dot(11.25, 7, 1.05)])
+    add("emoji_events", ["M7.5,4.25H16.5V9.75A4.5,4.5 0 0 1 7.5,9.75Z", "M7.5,6.25H5.75A2.25,2.25 0 0 0 7.8,11.25",
+                         "M16.5,6.25H18.25A2.25,2.25 0 0 1 16.2,11.25", line(12, 14.25, 12, 17.25), line(8.25, 19.75, 15.75, 19.75)])
+    add("celebration", [poly([(4, 20), (9, 8.5), (15.5, 15)], SM, closed=True), line(13, 3.75, 13.75, 6.25), line(17.75, 6.25, 20.25, 5.5),
+                        "M15,10C16.25,8.75 17.75,9.25 18.5,10.5"], [dot(19.5, 14, 1.0), dot(10, 4.5, 1.0)])
+    add("cake", [rrect(4.5, 11.5, 15, 8.75, MD), line(12, 9.25, 12, 11.5),
+                 "M4.5,15.25C6.25,16.75 8.25,16.75 10,15.25S13.75,13.75 15.5,15.25S18.5,16.5 19.5,15.6"],
+        ["M12,3.5C13.3,4.95 13.6,6.25 12,7.5C10.4,6.25 10.7,4.95 12,3.5Z"])
+    sc_d = [(12, 4.75), (21, 9.25), (12, 13.75), (3, 9.25)]
+    sc_y = 9.25 + (6.5 - 3) / 9 * 4.5
+    tassel = rounded_tip(sc_d[1], sc_d[0], sc_d[2], SM)
+    add("school", [poly(sc_d, SM, closed=True), f"M6.5,{_f(sc_y)}V15.25C8.5,17.5 15.5,17.5 17.5,15.25V{_f(sc_y)}",
+                   seg(tassel, (tassel[0], 14.5))])
+    add("work", [rrect(3.25, 7.5, 17.5, 12.25, MD), poly([(9, 7.5), (9, 4.75), (15, 4.75), (15, 7.5)], SM), line(3.25, 12.75, 20.75, 12.75)])
+    add("store", [poly([(5, 4.25), (19, 4.25), (20.5, 9.5), (3.5, 9.5)], SM, closed=True),
+                  poly([(5.25, 9.5), (5.25, 20), (18.75, 20), (18.75, 9.5)], MD), poly([(10, 20), (10, 15), (14, 15), (14, 20)], SM)])
+    add("shopping_cart", [poly([(3.25, 4.25), (5.75, 4.25), (8.25, 15.25), (17.75, 15.25), (20.25, 7.25), (6.6, 7.25)], SM)],
+        [dot(9, 19.25, 1.6), dot(16.75, 19.25, 1.6)])
+    add("payments", [rrect(6, 8, 15, 10.5, MD), circle(13.5, 13.25, 2.25), poly([(3, 15.25), (3, 5.25), (16.75, 5.25)], MD)])
+    add("savings", [ellipse(11.25, 13, 7.25, 5.5), rrect(18.5, 11.25, 2.25, 3.5, 0.8), line(8.5, 18.2, 8.5, 20.5), line(14, 18.2, 14, 20.5),
+                    line(9.5, 9.5, 13, 9.5)], [dot(15, 12, 0.95)])
+    add("account_balance", [poly([(3.5, 9), (12, 4), (20.5, 9)], SM, closed=True), line(7, 11.75, 7, 16.75), line(12, 11.75, 12, 16.75),
+                            line(17, 11.75, 17, 16.75), line(3.75, 19.75, 20.25, 19.75)])
+    add("home", [poly([(4, 11), (12, 4), (20, 11), (20, 20), (4, 20)], [SM, SM, SM, MD, MD], closed=True),
+                 poly([(10, 20), (10, 14.5), (14, 14.5), (14, 20)], SM)])
 
-    # --- security
-    add("shield", [SHIELD])
-    add("security", [SHIELD, line(12, 4.25, 12, 19.75)])
-    add("verified_user", [SHIELD, check(12, 12)])
-    add("admin_panel_settings", [SHIELD, circle(12, 10, 2), "M8.75,15.75Q12,12.75 15.25,15.75"])
-    add("encrypted", [SHIELD, circle(12, 10.5, 1.75), line(12, 12.25, 12, 15)])
-    add("lock", [rrect(5.5, 10.5, 13, 9.5, MD), "M8.5,10.5V8A3.5,3.5 0 0 1 15.5,8V10.5"], [dot(12, 15.25)])
-    add("lock_open", [rrect(5.5, 10.5, 13, 9.5, MD), "M8.5,10.5V8A3.5,3.5 0 0 1 15.5,8"], [dot(12, 15.25)])
-    add("key", [circle(8, 12, 3.75), line(11.75, 12, 20, 12), line(17.5, 12, 17.5, 15), line(14.75, 12, 14.75, 14.25)])
-    add("vpn_key", [circle(7.5, 12, 3.5), line(11, 12, 20, 12), line(17.75, 12, 17.75, 15), line(15, 12, 15, 14.25)], [dot(7.5, 12, 1.1)])
-    add("fingerprint", [arc(12, 13, 8, 200, 140), arc(12, 13, 5.25, 190, 210), arc(12, 13, 2.5, 180, 240), line(12, 13, 12, 17.5)])
+    # ================================================================== security
+    add("shield", [shield])
+    add("security", [shield, line(12, 3.75, 12, 20.25)])
+    add("verified_user", [shield, poly([(8.75, 11.75), (11, 14), (15.25, 9.75)], SM)])
+    # Person on the shield: the shoulders run out to the shield's edge, the head floats clear above.
+    bust_y = 16.25
+    bx = shield_x(bust_y)
+    add("admin_panel_settings", [shield, circle(12, 9.5, 2.1),
+                                 f"M{_f(24 - bx)},{_f(bust_y)}C{_f(25.5 - bx)},13.4 {_f(bx - 1.5)},13.4 {_f(bx)},{_f(bust_y)}"])
+    add("encrypted", [shield, circle(12, 10.25, 1.9), line(12, 12.15, 12, 15.25)])
+    add("lock", [rrect(5.25, 10.25, 13.5, 10, MD), "M8.5,10.25V7.75A3.5,3.5 0 0 1 15.5,7.75V10.25"], [dot(12, 15.25, 1.3)])
+    add("lock_open", [rrect(5.25, 10.25, 13.5, 10, MD), "M8.5,10.25V7.75A3.5,3.5 0 0 1 15.5,7.75"], [dot(12, 15.25, 1.3)])
+    add("key", [circle(7.75, 12, 4), line(11.75, 12, 20.5, 12), line(18, 12, 18, 15.25), line(15, 12, 15, 14.5)])
+    add("vpn_key", [circle(7.5, 12, 3.75), line(11.25, 12, 20.5, 12), line(18, 12, 18, 15.25), line(15, 12, 15, 14.5)],
+        [dot(7.5, 12, 1.2)])
+    fpc = (12, 13.5)
+    add("fingerprint", [arc(fpc[0], fpc[1], 8, 205, 130), arc(fpc[0], fpc[1], 5.25, 190, 160), arc(fpc[0], fpc[1], 2.5, 180, 180),
+                        "M9.5,13.5V15.25C9.5,17.25 10.5,19 12,20.25", "M14.5,13.5V16.75",
+                        "M6.75,13.5V15.5C6.75,16.75 7,17.75 7.5,18.75", "M17.25,13.5V17"])
 
-    # --- media and creative
-    add("palette", ["M12,3.75A8.25,8.25 0 0 0 12,20.25C13.25,20.25 14,19.5 14,18.5C14,17 13,16.75 13,15.5C13,14.5 13.75,14 14.75,14"
-                    "H16.5A3.75,3.75 0 0 0 20.25,10.25C20.25,6.5 16.5,3.75 12,3.75Z"],
-        [dot(7.75, 11.25), dot(9.5, 7.75), dot(13.75, 7.1), dot(16.75, 10.25)])
-    add("brush", ["M9,15C6.5,15 5,16.75 5,19.25C7.5,19.25 9.25,18 9.25,15.25", line(10.25, 13.75, 19.25, 4.75)])
-    add("format_paint", [rrect(4.5, 4, 13, 5.5, MD), poly([(17.5, 6.75), (19.5, 6.75), (19.5, 11.5), (12, 11.5), (12, 14)], SM),
-                         rrect(10.75, 14, 2.5, 6.25, SM)])
-    add("design_services", [circle(12, 5.5, 1.75), line(11.2, 7.05, 6.5, 19.5), line(12.8, 7.05, 17.5, 19.5), "M7.9,15.5Q12,17.5 16.1,15.5"])
-    add("movie", [rrect(3.75, 5, 16.5, 14.5, MD), line(3.75, 9.5, 20.25, 9.5), line(8, 5, 9.5, 9.5), line(12.5, 5, 14, 9.5),
-                  line(17, 5, 18.5, 9.5)])
-    add("music_note", [line(15, 4.5, 15, 16.5), circle(12, 16.5, 3), "M15,4.5C17,5.5 18.5,6.5 18.5,8.5"])
-    add("piano", [rrect(3.75, 4.5, 16.5, 15, MD), line(8.25, 4.5, 8.25, 19.5), line(12, 4.5, 12, 19.5), line(15.75, 4.5, 15.75, 19.5)],
-        [rrect(9.1, 4.5, 2.05, 7.5, 0.6), rrect(12.85, 4.5, 2.05, 7.5, 0.6)])
-    add("sports_esports", ["M7.5,7.5H16.5C19,7.5 20.5,10 20.75,13C21,16 19.5,18 18,18C16.5,18 15.75,16.5 14.75,15.5H9.25"
-                           "C8.25,16.5 7.5,18 6,18C4.5,18 3,16 3.25,13C3.5,10 5,7.5 7.5,7.5Z",
-                           line(8, 11, 8, 14), line(6.5, 12.5, 9.5, 12.5)], [dot(15.5, 11.5, 1.0), dot(17.25, 13.5, 1.0)])
-    add("sports_soccer", [circle(12, 12, 8.75), poly(regular(5, 12, 12, 3, -90), SM, closed=True)]
-        + [line(*on_circle(12, 12, 3, a), *on_circle(12, 12, 8.75, a)) for a in (-90, -18, 54, 126, 198)])
-    add("fitness_center", [line(7.5, 12, 16.5, 12), rrect(4.5, 8, 3, 8, SM), rrect(16.5, 8, 3, 8, SM), line(3, 10.25, 3, 13.75),
-                           line(21, 10.25, 21, 13.75)])
-    add("lightbulb", ["M9,16C9,14 6.25,12.5 6.25,9.25A5.75,5.75 0 0 1 17.75,9.25C17.75,12.5 15,14 15,16Z",
-                      line(9.5, 18.5, 14.5, 18.5), line(10.75, 20.5, 13.25, 20.5)])
-    add("rocket_launch", ["M12,3.5C15,5.5 16,8.5 16,12V16H8V12C8,8.5 9,5.5 12,3.5Z",
-                          poly([(8, 12.5), (5.5, 15.25), (5.5, 18), (8, 16)], SM), poly([(16, 12.5), (18.5, 15.25), (18.5, 18), (16, 16)], SM),
-                          circle(12, 9.5, 1.75), line(12, 18.25, 12, 20.5)])
-    add("smart_toy", [rrect(5, 8, 14, 11, LG), line(12, 8, 12, 4.75), line(3.75, 12, 3.75, 15), line(20.25, 12, 20.25, 15)],
-        [dot(12, 4.25, 1.0), dot(9.25, 13.25), dot(14.75, 13.25)])
-    add("experiment", [line(8.5, 4.5, 15.5, 4.5), poly([(10, 4.5), (10, 19.5), (14, 19.5), (14, 4.5)], MD), line(10, 13, 14, 13)])
-    add("biotech", ["M8,4C8,8 16,8 16,12S8,16 8,20", "M16,4C16,8 8,8 8,12S16,16 16,20",
-                    line(9.25, 6.375, 14.75, 6.375), line(9.25, 17.625, 14.75, 17.625)])
-    add("local_cafe", ["M4.75,8H16V14A4,4 0 0 1 12,18H8.75A4,4 0 0 1 4.75,14Z", "M16,9.5H17.25A2.25,2.25 0 0 1 17.25,14H16",
-                       line(4, 20.25, 17, 20.25)])
-    add("restaurant", [line(6, 3.75, 6, 9), line(10, 3.75, 10, 9), line(8, 3.75, 8, 20.25), "M6,9A2,2 0 0 0 10,9",
-                       "M17,20.25V3.75C15,4.75 14.25,7.5 14.25,11H17"])
-    add("local_fire_department", ["M12,20A6,6 0 0 1 6,14C6,10 9.5,8.5 9.5,4.5C12.5,6 14,8.5 14,11C15,10.5 15.5,9.5 15.5,8.5"
-                                  "C17,10 18,12 18,14A6,6 0 0 1 12,20Z"])
+    # ================================================================== media and creative
+    add("palette", ["M12,3.5A8.5,8.5 0 0 0 12,20.5C13.25,20.5 14,19.75 14,18.75C14,17.25 13,17 13,15.75C13,14.75 13.75,14.25 14.75,14.25"
+                    "H16.75A3.75,3.75 0 0 0 20.5,10.5C20.5,6.5 16.75,3.5 12,3.5Z"],
+        [dot(7.75, 11.5), dot(9.5, 7.75), dot(13.75, 7), dot(16.75, 10.25)])
+    add("brush", [line(20, 4, 12.25, 11.75),
+                  "M12.25,11.75C13.75,13.25 13.5,16 11.5,17.75C9.5,19.5 6.5,20.25 4,20C4.5,17.5 5,14.5 7,12.5"
+                  "C8.75,10.75 10.75,10.25 12.25,11.75Z"])
+    add("format_paint", [rrect(4.25, 3.75, 13.5, 5.75, MD), poly([(17.75, 6.6), (19.75, 6.6), (19.75, 11.75), (12, 11.75), (12, 14)], SM),
+                         rrect(10.6, 14, 2.8, 6.5, SM)])
+    dsc, l_end, r_end, yb = (12, 5.25), (6.25, 20), (17.75, 20), 15.25
+    lx = dsc[0] + (l_end[0] - dsc[0]) * (yb - dsc[1]) / (l_end[1] - dsc[1])
+    add("design_services", [circle(*dsc, 1.75), seg(toward(dsc, l_end, 1.75), l_end), seg(toward(dsc, r_end, 1.75), r_end),
+                            f"M{_f(lx)},{_f(yb)}Q12,17.5 {_f(24 - lx)},{_f(yb)}"])
+    add("movie", [rrect(*frame, MD), line(3.75, 9.5, 20.25, 9.5), line(8, 4.75, 9.5, 9.5), line(12.5, 4.75, 14, 9.5),
+                  line(17, 4.75, 18.5, 9.5)])
+    add("music_note", [line(15, 4, 15, 16.5), circle(11.75, 16.5, 3.25), "M15,4C17.25,5 18.75,6.25 18.75,8.5"])
+    add("piano", [rrect(3.75, 4.25, 16.5, 15.5, MD), line(8.25, 4.25, 8.25, 19.75), line(12, 4.25, 12, 19.75),
+                  line(15.75, 4.25, 15.75, 19.75)], [rrect(9.15, 4.25, 1.95, 7.75, 0.6), rrect(12.9, 4.25, 1.95, 7.75, 0.6)])
+    add("sports_esports", ["M7.5,7.25H16.5C19,7.25 20.5,9.75 20.75,12.75C21,15.75 19.5,17.75 18,17.75C16.5,17.75 15.75,16.25 14.75,15.25"
+                           "H9.25C8.25,16.25 7.5,17.75 6,17.75C4.5,17.75 3,15.75 3.25,12.75C3.5,9.75 5,7.25 7.5,7.25Z",
+                           line(8.5, 10, 8.5, 13), line(7, 11.5, 10, 11.5)], [dot(15.75, 11, 1.05), dot(17.5, 13.25, 1.05)])
+    pent = regular(5, 12, 12, 3.6)
+    add("sports_soccer", [circle(12, 12, 8.75), poly(pent, SM, closed=True)]
+        + [seg(rounded_tip(pent[i], pent[i - 1], pent[(i + 1) % 5], SM), on((12, 12), 8.75, -90 + 72 * i)) for i in range(5)])
+    add("fitness_center", [line(7.75, 12, 16.25, 12), rrect(4.75, 7.25, 3, 9.5, SM), rrect(16.25, 7.25, 3, 9.5, SM),
+                           line(4.75, 12, 3, 12), line(19.25, 12, 21, 12)])
+    add("lightbulb", ["M9,15.25C9,13.25 6.25,12.25 6.25,9A5.75,5.75 0 0 1 17.75,9C17.75,12.25 15,13.25 15,15.25Z",
+                      line(9.5, 18, 14.5, 18), line(10.75, 20.75, 13.25, 20.75)])
+    add("rocket_launch", ["M12,3.25C15,5.25 16,8.5 16,12V16H8V12C8,8.5 9,5.25 12,3.25Z",
+                          poly([(8, 12.5), (5.25, 15.25), (5.25, 18), (8, 16)], SM),
+                          poly([(16, 12.5), (18.75, 15.25), (18.75, 18), (16, 16)], SM),
+                          circle(12, 10.75, 1.5), line(12, 19, 12, 20.75)])
+    add("smart_toy", [rrect(5, 8, 14, 11.25, LG), poly([(5, 11), (3.25, 11), (3.25, 16), (5, 16)], SM),
+                      poly([(19, 11), (20.75, 11), (20.75, 16), (19, 16)], SM), line(12, 8, 12, 5.5)],
+        [dot(12, 5, 1.35), dot(9.25, 13.5, 1.3), dot(14.75, 13.5, 1.3)])
+    add("experiment", [line(8.25, 4, 15.75, 4), poly([(10, 4), (10, 20), (14, 20), (14, 4)], MD), line(10, 13, 14, 13)])
+    add("biotech", ["M8,3.75C8,8 16,8 16,12S8,16 8,20.25", "M16,3.75C16,8 8,8 8,12S16,16 16,20.25",
+                    line(9.25, 6.25, 14.75, 6.25), line(9.25, 17.75, 14.75, 17.75)])
+    add("local_cafe", ["M4.5,7.5H16V13.75A4.25,4.25 0 0 1 11.75,18H8.75A4.25,4.25 0 0 1 4.5,13.75Z",
+                       "M16,9.25H17.25A2.25,2.25 0 0 1 17.25,13.75H16", line(3.75, 20.5, 17, 20.5)])
+    add("restaurant", [line(5.5, 3.75, 5.5, 9), line(10.5, 3.75, 10.5, 9), line(8, 3.75, 8, 20.25), "M5.5,9A2.5,2.5 0 0 0 10.5,9",
+                       "M17.75,20.25V3.75C15.75,4.75 14.75,7.5 14.75,11H17.75"])
+    add("local_fire_department", ["M12,20.5A6.25,6.25 0 0 1 5.75,14.25C5.75,10.25 9.5,8.5 9.5,3.75C12.5,5.25 14.25,8 14.25,10.75"
+                                  "C15.25,10.25 15.75,9.25 15.75,8.25C17.25,9.75 18.25,12 18.25,14.25A6.25,6.25 0 0 1 12,20.5Z"])
 
-    # --- nature and weather
-    add("sunny", [circle(12, 12, 4)] + [line(*on_circle(12, 12, 6.5, a), *on_circle(12, 12, 8.5, a)) for a in range(0, 360, 45)])
-    add("dark_mode", ["M19.5,14.5A8,8 0 1 1 9.5,4.5A6.25,6.25 0 0 0 19.5,14.5Z"])
-    add("rainy", [cloud(0, -3.5), line(8, 17.75, 7, 20.25), line(12, 17.75, 11, 20.25), line(16, 17.75, 15, 20.25)])
-    add("thunderstorm", [cloud(0, -3.5), poly([(13, 14.25), (10, 18), (13.5, 18), (11, 21.25)], SM)])
-    add("water_drop", ["M12,3.75C14.5,7 18,10.5 18,14.25A6,6 0 0 1 6,14.25C6,10.5 9.5,7 12,3.75Z"])
-    add("waves", ["M3.75,8C5.25,6.5 6.75,6.5 8.25,8S11.25,9.5 12.75,8S15.75,6.5 17.25,8S20,9 20.25,8.75",
-                  "M3.75,12C5.25,10.5 6.75,10.5 8.25,12S11.25,13.5 12.75,12S15.75,10.5 17.25,12S20,13 20.25,12.75",
-                  "M3.75,16C5.25,14.5 6.75,14.5 8.25,16S11.25,17.5 12.75,16S15.75,14.5 17.25,16S20,17 20.25,16.75"])
-    add("eco", ["M5,19C5,10 10,5 19,5C19,14 14,19 5,19Z", line(5, 19, 13, 11)])
+    # ================================================================== nature and weather
+    add("sunny", [circle(12, 12, 4)] + [seg(on((12, 12), 6.75, a), on((12, 12), 8.75, a)) for a in range(0, 360, 45)])
+    add("dark_mode", ["M19.75,14.5A8.25,8.25 0 1 1 9.5,4.25A6.5,6.5 0 0 0 19.75,14.5Z"])
+    add("rainy", [cloud(14.5)] + [line(x, 17.25, x - 0.9, 19.75) for x in (8.25, 12.25, 16.25)])
+    add("thunderstorm", [cloud(14.5, gap=(9, 15.75)), poly([(13, 12.75), (10.25, 16.5), (13.75, 16.5), (11.25, 20.25)], SM)])
+    add("water_drop", ["M12,3.5C14.5,6.75 18.25,10.5 18.25,14.25A6.25,6.25 0 0 1 5.75,14.25C5.75,10.5 9.5,6.75 12,3.5Z"])
+    add("waves", ["M3.5,8C5,6.5 6.75,6.5 8.25,8S11.25,9.5 12.75,8S15.75,6.5 17.25,8S19.75,9.25 20.5,8.5",
+                  "M3.5,12C5,10.5 6.75,10.5 8.25,12S11.25,13.5 12.75,12S15.75,10.5 17.25,12S19.75,13.25 20.5,12.5",
+                  "M3.5,16C5,14.5 6.75,14.5 8.25,16S11.25,17.5 12.75,16S15.75,14.5 17.25,16S19.75,17.25 20.5,16.5"])
+    add("eco", ["M4.75,19.25C4.75,10 10,4.75 19.25,4.75C19.25,14 14,19.25 4.75,19.25Z", line(4.75, 19.25, 13, 11)])
     add("park", [poly([(12, 3.5), (16.75, 10), (14.75, 10), (18.75, 16), (5.25, 16), (9.25, 10), (7.25, 10)], SM, closed=True),
-                 line(12, 16, 12, 20.25)])
-    add("forest", [poly([(8, 4), (11.5, 9), (10, 9), (13, 14), (3, 14), (6, 9), (4.5, 9)], SM, closed=True), line(8, 14, 8, 19.5),
-                   poly([(16.5, 7), (19.5, 11.25), (18.25, 11.25), (21, 15.5), (12, 15.5), (14.75, 11.25), (13.5, 11.25)], SM, closed=True),
-                   line(16.5, 15.5, 16.5, 19.5)])
-    add("landscape", [poly([(3, 19), (9, 9.5), (13, 15.5), (15.5, 12), (21, 19)], [SM, MD, SM, MD, SM], closed=True)])
-    add("pets", ["M8,17.5C8,14.5 10,12.75 12,12.75C14,12.75 16,14.5 16,17.5A2,2 0 0 1 14,19.5H10A2,2 0 0 1 8,17.5Z",
-                 ellipse(6, 11, 1.75, 2.25), ellipse(9.5, 6.75, 1.75, 2.25), ellipse(14.5, 6.75, 1.75, 2.25), ellipse(18, 11, 1.75, 2.25)])
-
-    # --- runtime marks
-    a_strokes, a_dots = android()
-    add("runtime_native", a_strokes, a_dots)
-    p_strokes, p_dots = penguin()
-    add("runtime_rootless_group", p_strokes, p_dots)
-    add("runtime_debian", spiral())
-    add("runtime_ubuntu", ubuntu())
-    add("runtime_arch", arch())
+                 line(12, 16, 12, 20.5)])
+    add("forest", [poly([(7.75, 4), (11, 8.75), (9.75, 8.75), (12.25, 13.5), (3.25, 13.5), (5.75, 8.75), (4.5, 8.75)], SM, closed=True),
+                   line(7.75, 13.5, 7.75, 20),
+                   poly([(17.25, 7.5), (19.75, 11.25), (18.5, 11.25), (20.75, 15.5), (13.75, 15.5), (16, 11.25), (14.75, 11.25)], SM,
+                        closed=True),
+                   line(17.25, 15.5, 17.25, 20)])
+    add("landscape", [poly([(2.75, 19), (9, 7.5), (13, 14), (15.75, 10.5), (21.25, 19)], [SM, MD, SM, MD, SM], closed=True)])
+    add("pets", ["M8,17.75C8,14.75 10,13 12,13C14,13 16,14.75 16,17.75A2,2 0 0 1 14,19.75H10A2,2 0 0 1 8,17.75Z",
+                 ellipse(5, 11.25, 1.75, 2.25), ellipse(8.75, 6.25, 1.75, 2.25), ellipse(15.25, 6.25, 1.75, 2.25), ellipse(19, 11.25, 1.75, 2.25)])
     return icons
