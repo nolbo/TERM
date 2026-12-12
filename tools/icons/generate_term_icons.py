@@ -5,9 +5,11 @@ TERM icons are drawn, not picked from a font: a 24-unit grid, a 1.5-unit stroke 
 Material Symbols' ~2), round caps and joins, and corners rounded further than Material. Every
 rounded corner uses one of three radii (R_LG 3 for bodies, R_MD 2 for bends, R_SM 1.25 for small
 parts), measured as true radii whatever the bend angle. Icons are reduced to the fewest strokes
-that still read; strokes that would merely touch are separated by a gap, strokes that are one
-structure are joined, and arrow shafts meet the rounded point of their arrowhead exactly so nothing
-pokes out. Dots are small filled circles.
+that still read. Parts that are attached are drawn attached (a handle meets its lens, pins meet
+the die, links meet their nodes); a gap is used only between genuinely separate elements (two
+copied sheets, a chart line inside its axes). Strokes that end on a rounded corner stop on the
+corner's actual curve, and arrow shafts meet the rounded point of their arrowhead exactly, so
+nothing pokes out. Dots are small filled circles.
 
 Each icon is defined below from a handful of primitives, so the whole set stays consistent and
 can be regenerated:
@@ -151,7 +153,6 @@ def gear(cx, cy, outer, inner, teeth, r):
 R_LG = 3.0    # bodies and closed shapes
 R_MD = 2.0    # bends: chevrons, arrowheads, polygons
 R_SM = 1.25   # small parts
-GAP = 1.5     # space left where two strokes would otherwise touch
 
 
 def _refresh():
@@ -167,10 +168,12 @@ def _refresh():
 
 
 def _deployed_code():
-    a, b, c = (7.25, 9.6), (12, 12.25), (16.75, 9.6)
-    t = rounded_tip(b, a, c, R_SM)
-    return [poly([(12, 3.75), (19.25, 7.9), (19.25, 16.1), (12, 20.25), (4.75, 16.1), (4.75, 7.9)], R_SM, closed=True),
-            poly([a, b, c], R_SM), line(t[0], t[1], 12, 17.75)]
+    # Cube: the inner Y runs from the centre to three corners, ending on each corner's rounded tip.
+    hexagon = [(12, 3.75), (19.25, 7.9), (19.25, 16.1), (12, 20.25), (4.75, 16.1), (4.75, 7.9)]
+    tip = lambda i: rounded_tip(hexagon[i], hexagon[i - 1], hexagon[(i + 1) % 6], R_SM)
+    left, right, bottom, centre = tip(5), tip(1), tip(3), (12, 12.1)
+    c = rounded_tip(centre, left, right, R_SM)
+    return [poly(hexagon, R_SM, closed=True), poly([left, centre, right], R_SM), line(c[0], c[1], bottom[0], bottom[1])]
 
 
 EYE = "M2.75,12C5.5,7 8.5,5.25 12,5.25C15.5,5.25 18.5,7 21.25,12C18.5,17 15.5,18.75 12,18.75C8.5,18.75 5.5,17 2.75,12Z"
@@ -188,9 +191,9 @@ ICONS = {
     "chevron_line_down": ([poly([(6, 7), (12, 13), (18, 7)], R_MD), line(6, 17.5, 18, 17.5)], [], False),
     "arrow_back": ([line(19, 12, 5.5, 12), arrowhead((5.5, 12), 180, arm=8)], [], True),
     "more_vert": ([], [circle(12, 5.75, DOT + 0.1), circle(12, 12, DOT + 0.1), circle(12, 18.25, DOT + 0.1)], False),
-    # Lid and handle float above the body: three strokes, no joints.
-    "delete": ([line(4.75, 6.25, 19.25, 6.25), line(10, 3.5, 14, 3.5),
-                poly([(6.75, 8.75), (6.75, 19.75), (17.25, 19.75), (17.25, 8.75)], R_LG)], [], False),
+    # Lid with the handle and the body both attached to it.
+    "delete": ([line(4.75, 6.25, 19.25, 6.25), poly([(9.75, 6.25), (9.75, 3.75), (14.25, 3.75), (14.25, 6.25)], R_SM),
+                poly([(6.75, 6.25), (6.75, 19.75), (17.25, 19.75), (17.25, 6.25)], R_LG)], [], False),
     "download": ([line(12, 4.25, 12, 14), arrowhead((12, 14), 90, arm=5.5),
                   poly([(4.75, 15.25), (4.75, 19.25), (19.25, 19.25), (19.25, 15.25)], R_LG)], [], False),
     # Front sheet tighter (R_MD), the sheet behind it softer (R_LG): the two corners read as two layers.
@@ -201,7 +204,7 @@ ICONS = {
     "play_arrow": ([poly([(8, 5.5), (18.75, 12), (8, 18.5)], R_MD, closed=True)], [], False),
     "stop": ([rrect(6, 6, 12, 12, R_LG)], [], False),
     "refresh": (_refresh(), [], False),
-    "search": ([circle(10.5, 10.5, 6.25), line(16.1, 16.1, 19.5, 19.5)], [], False),
+    "search": ([circle(10.5, 10.5, 6.25), line(10.5 + 6.25 / math.sqrt(2), 10.5 + 6.25 / math.sqrt(2), 19.5, 19.5)], [], False),
     "settings": ([gear(12, 12, 8.5, 6.5, 6, R_SM), circle(12, 12, 2.75)], [], False),
     "layers": ([poly([(12, 4.5), (19.75, 9), (12, 13.5), (4.25, 9)], R_MD, closed=True),
                 poly([(4.25, 14.25), (12, 18.75), (19.75, 14.25)], R_MD)], [], False),
@@ -214,13 +217,13 @@ ICONS = {
     "science": ([poly([(10, 4.25), (10, 9.75), (5.25, 18.25), (6.75, 19.75), (17.25, 19.75), (18.75, 18.25),
                        (14, 9.75), (14, 4.25)], R_MD), line(8.5, 4.25, 15.5, 4.25),
                  line(10 - 4.75 * (5.5 / 8.5), 15.25, 14 + 4.75 * (5.5 / 8.5), 15.25)], [], False),
-    # Pins stand off the die by a gap instead of growing out of it.
+    # Pins grow straight out of the die's edges.
     "memory": ([rrect(6.75, 6.75, 10.5, 10.5, R_LG)]
-               + [line(x, 3.75, x, 5.25) for x in (10, 14)] + [line(x, 18.75, x, 20.25) for x in (10, 14)]
-               + [line(3.75, y, 5.25, y) for y in (10, 14)] + [line(18.75, y, 20.25, y) for y in (10, 14)],
+               + [line(x, 3.75, x, 6.75) for x in (10, 14)] + [line(x, 17.25, x, 20.25) for x in (10, 14)]
+               + [line(3.75, y, 6.75, y) for y in (10, 14)] + [line(17.25, y, 20.25, y) for y in (10, 14)],
                [], False),
     "lan": ([rrect(9.5, 3.75, 5, 4.5, R_SM), rrect(3.75, 15.75, 5, 4.5, R_SM), rrect(15.25, 15.75, 5, 4.5, R_SM),
-             line(12, 9.75, 12, 12), poly([(6.25, 14.25), (6.25, 12), (17.75, 12), (17.75, 14.25)], R_MD)], [], False),
+             line(12, 8.25, 12, 12), poly([(6.25, 15.75), (6.25, 12), (17.75, 12), (17.75, 15.75)], R_MD)], [], False),
     "code": ([poly([(8.5, 7), (3.75, 12), (8.5, 17)], R_MD), poly([(15.5, 7), (20.25, 12), (15.5, 17)], R_MD)], [], False),
     "visibility": ([EYE, circle(12, 12, 3)], [], False),
     # Hidden = the eye closed: one lid curve and three lashes, nothing crossing.
@@ -231,8 +234,8 @@ ICONS = {
                     poly([(7.75, 15.25), (11, 11.75), (13.75, 14.5), (19, 9)], R_SM)], [], False),
     "link": (["M10.25,8.25H7.25A3.75,3.75 0 0 0 7.25,15.75H10.25", "M13.75,8.25H16.75A3.75,3.75 0 0 1 16.75,15.75H13.75",
               line(8.75, 12, 15.25, 12)], [], False),
-    # Globe: the meridian and equator float inside the rim.
-    "language": ([circle(12, 12, 8.75), ellipse(12, 12, 3.5, 7), line(4.75, 12, 19.25, 12)], [], False),
+    # Globe: the meridian and the equator both meet the rim.
+    "language": ([circle(12, 12, 8.75), ellipse(12, 12, 3.75, 8.75), line(3.25, 12, 20.75, 12)], [], False),
     # Folder drawn as one continuous outline, tab included.
     "folder_data": ([poly([(3.75, 5.25), (9.25, 5.25), (11.25, 7.5), (20.25, 7.5), (20.25, 18.75), (3.75, 18.75)],
                           [R_LG, R_SM, R_SM, R_LG, R_LG, R_LG], closed=True)], [], False),
