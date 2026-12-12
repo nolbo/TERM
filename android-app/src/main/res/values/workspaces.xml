@@ -23,7 +23,9 @@
     <string name="workspace_launch_default_name">Launch configuration</string>
     <string name="workspace_edit_summary">Edit the name, icon and launch configurations. Apply with Save.</string>
     <string name="workspace_launches_edit_summary">Drag handles to reorder launch configurations. Apply with Save.</string>
-    <string name="workspace_promote">Save to make this workspace permanent.</string>
+    <string name="workspace_edit_summary_immediate">Edit the name, icon and launch configurations. Changes are saved right away.</string>
+    <string name="workspace_launches_edit_summary_immediate">Drag handles to reorder launch configurations. Changes are saved right away.</string>
+    <string name="workspace_promote">Any change makes this workspace permanent.</string>
     <string name="workspace_launches">Launch configurations</string>
     <string name="workspace_launch_list">Launch configuration list</string>
     <string name="workspace_startup_launches">Default sessions</string>

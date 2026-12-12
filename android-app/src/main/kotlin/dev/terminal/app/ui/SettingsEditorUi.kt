@@ -176,28 +176,31 @@ internal fun SettingsOperationError(error: String?) {
  * Existing items use the Profile-style bottom toolbar; new items use the full-width Save action.
  * [error] is an operation failure shown once on the page snackbar; [onErrorShown] lets the caller
  * clear it so an identical later failure is shown again.
+ *
+ * An [immediate] page saves each change itself: it has no Save action and nothing to discard, so
+ * its toolbar holds only Delete and Back leaves at once.
  */
 @Composable
 internal fun SettingsEditorPage(title: String, description: String, error: String?, saving: Boolean,
     newItem: Boolean, dirty: Boolean, canSave: Boolean, onBack: () -> Unit, onSave: () -> Unit,
     onDelete: (() -> Unit)? = null, reorder: SettingsEditorReorder? = null, onErrorShown: () -> Unit = {},
-    content: @Composable ColumnScope.() -> Unit) {
+    immediate: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     var discard by rememberSaveable { mutableStateOf(false) }
     // Back always works: a save in progress is owned by the runtime and finishes without this page.
-    val back = { if (dirty && !saving) discard = true else onBack() }
+    val back = { if (!immediate && dirty && !saving) discard = true else onBack() }
     BackHandler(onBack = back)
     // Registered after the page handler: Back first leaves list edit mode.
     reorder?.let { dev.terminal.app.SettingsEditBackHandler(it.editing) { it.onEditingChange(false) } }
-    val toolbar = !newItem
+    val toolbar = !newItem && (!immediate || onDelete != null)
     SettingsPageScaffold(title, back, floatingActionButtonPosition = FabPosition.Center,
         snackbarMessage = error, onSnackbarMessageShown = onErrorShown,
         floatingActionButton = {
             if (toolbar) HorizontalFloatingToolbar(expanded = true) {
-                FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
+                if (!immediate) FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_material_symbol_save_24,
                     enabled = !saving && canSave, onClick = onSave)
                 // Destructive actions come last, after a separator.
                 if (!newItem) onDelete?.let { remove ->
-                    FloatingToolbarSeparator()
+                    if (!immediate) FloatingToolbarSeparator()
                     FloatingToolbarAction(stringResource(R.string.delete), R.drawable.ic_material_symbol_delete_24,
                         enabled = !saving, destructive = true, onClick = remove)
                 }

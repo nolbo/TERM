@@ -19,12 +19,14 @@ class WorkspaceEditActivity : WorkspaceSettingsActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val requestedId = intent.getStringExtra(EXTRA_ID)
-        // Only a running save or delete holds the page; a lost runtime connection never traps the user
-        // (Back still leaves, and Save reports the disconnection on the page).
+        // Only a running create or delete holds the page; a lost runtime connection never traps the user
+        // (Back still leaves, and a save reports the disconnection on the page). A saved workspace
+        // saves each change at once; Back and Delete wait for those saves so neither overtakes them.
         compose { WorkspaceEditScreen(requestedId, state, profiles, error, saving,
-            onBack = { finish() }, onErrorShown = { error = null }, onRetry = { error = null; refresh() },
+            onBack = { leave() }, onErrorShown = { error = null }, onRetry = { error = null; refresh() },
             onSave = { workspace -> mutate({ finish() }) { it.saveWorkspace(workspace.json().toString()) } },
-            onDelete = { id -> mutate({ finish() }, R.string.env_workspace_delete_failed) { it.deleteWorkspace(id) } },
+            onDelete = { id -> afterApplying { mutate({ finish() }, R.string.env_workspace_delete_failed) { it.deleteWorkspace(id) } } },
+            applying = applying, reverts = reverts, onApply = ::apply, onLaunchSaved = { refresh() },
             onRun = { workspace, launch ->
                 runCatching {
                     val store = SessionProfiles(this)

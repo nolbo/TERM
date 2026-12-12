@@ -307,20 +307,30 @@ private fun WorkspacesLoadError(error: String, onRetry: () -> Unit) {
 internal fun WorkspaceEditScreen(requestedId: String?, state: WorkspaceRegistry.State?, profiles: List<SessionProfile>,
     error: String?, saving: Boolean, onSave: (Workspace) -> Unit, onDelete: (String) -> Unit,
     onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit, onErrorShown: () -> Unit = {},
-    onRetry: () -> Unit = {}) {
-    // Fetch by ID rather than putting the whole registry in Activity extras. Returning from a child
-    // or reconnecting the service must not replace a draft with the runtime's saved projection.
+    onRetry: () -> Unit = {}, applying: Boolean = false, reverts: Int = 0, onApply: (Workspace) -> Unit = {},
+    onLaunchSaved: () -> Unit = {}) {
+    // Fetch by ID rather than putting the whole registry in Activity extras. A new workspace is a
+    // draft that a later read never replaces. An existing one saves each change, so once no save is
+    // running the runtime's copy is what the page shows (after a child edited it, or a save failed).
     var encoded by rememberSaveable { mutableStateOf<String?>(null) }
+    var generation by rememberSaveable { mutableIntStateOf(0) }
+    val currentApplying by rememberUpdatedState(applying)
     val defaultName = stringResource(R.string.workspace_default_name)
-    LaunchedEffect(state) {
-        if (encoded == null && state != null) encoded = if (requestedId == null) {
+    LaunchedEffect(state, reverts) {
+        val current = state ?: return@LaunchedEffect
+        if (encoded == null) encoded = if (requestedId == null) {
             JSONObject().put("id", UUID.randomUUID().toString())
-                .put("name", EnvironmentRegistry.defaultName(defaultName, state.workspaces.map { it.name })).put("temporary", false)
+                .put("name", EnvironmentRegistry.defaultName(defaultName, current.workspaces.map { it.name })).put("temporary", false)
                 .put("icon", WorkspaceIcon.DEFAULT).put("launches", JSONArray()).put("_new", true).toString()
-        } else state.workspaces.firstOrNull { it.id == requestedId }?.json()?.toString()
+        } else current.workspaces.firstOrNull { it.id == requestedId }?.json()?.toString()
+        else if (requestedId != null && !currentApplying) current.workspaces.firstOrNull { it.id == requestedId }?.let {
+            encoded = it.json().toString()
+            generation++
+        }
     }
     val source = encoded
-    if (source != null) WorkspaceEditor(source, profiles, error, saving, onSave, onDelete, onRun, onBack, onErrorShown)
+    if (source != null) WorkspaceEditor(source, generation, profiles, error, saving, applying, onSave, onApply, onDelete, onRun, onBack, onErrorShown,
+        onLaunchSaved)
     else SettingsPageScaffold(stringResource(R.string.workspace_settings), onBack) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -337,15 +347,19 @@ internal fun WorkspaceEditScreen(requestedId: String?, state: WorkspaceRegistry.
 }
 
 @Composable
-private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, error: String?, saving: Boolean,
-    onSave: (Workspace) -> Unit, onDelete: (String) -> Unit, onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit,
-    onErrorShown: () -> Unit) {
+private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<SessionProfile>, error: String?, saving: Boolean,
+    applying: Boolean, onSave: (Workspace) -> Unit, onApply: (Workspace) -> Unit, onDelete: (String) -> Unit,
+    onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit, onErrorShown: () -> Unit, onLaunchSaved: () -> Unit) {
     val original = remember(encoded) { JSONObject(encoded) }
     val newItem = original.optBoolean("_new")
-    var name by rememberSaveable(encoded) { mutableStateOf(original.getString("name")) }
-    var icon by rememberSaveable(encoded) { mutableStateOf(original.getString("icon")) }
-    var launches by rememberSaveable(encoded) { mutableStateOf(original.getJSONArray("launches").toString()) }
+    // An existing workspace saves every change at once; only a new one keeps a draft for Save.
+    val immediate = !newItem
+    var name by rememberSaveable(encoded, generation) { mutableStateOf(original.getString("name")) }
+    var icon by rememberSaveable(encoded, generation) { mutableStateOf(original.getString("icon")) }
+    var launches by rememberSaveable(encoded, generation) { mutableStateOf(original.getJSONArray("launches").toString()) }
     var pendingLaunchId by rememberSaveable { mutableStateOf<String?>(null) }
+    // A launch configuration opened while a save runs waits for it, so the child reads that save.
+    var queuedLaunchDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var editingLaunches by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
@@ -353,9 +367,18 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
     val context = LocalContext.current
     val rows = remember(launches) { JSONArray(launches).let { json -> List(json.length()) { WorkspaceLaunch.parse(json.getJSONObject(it)) } } }
     val dirty = name != original.getString("name") || icon != original.getString("icon") || launches != original.getJSONArray("launches").toString()
+    fun change(newName: String = name, newIcon: String = icon, newLaunches: List<WorkspaceLaunch> = rows) {
+        name = newName
+        icon = newIcon
+        launches = JSONArray(newLaunches.map { it.json() }).toString()
+        if (immediate) onApply(Workspace(original.getString("id"), newName.trim(), false, newLaunches, newIcon))
+    }
     val launchEditor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val expectedId = pendingLaunchId
         pendingLaunchId = null
+        // A saved workspace's configuration saved itself: read it, since a child that closes
+        // quickly may never have stopped this page (which would read it on restart).
+        if (immediate) { onLaunchSaved(); return@rememberLauncherForActivityResult }
         if (result.resultCode == Activity.RESULT_OK && expectedId != null) {
             val next = result.data?.getStringExtra(WorkspaceLaunchEditActivity.EXTRA_DRAFT)?.let {
                 runCatching { WorkspaceLaunch.parse(JSONObject(it)) }.getOrNull()
@@ -365,30 +388,40 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
                 result.data?.getStringExtra(WorkspaceLaunchEditActivity.EXTRA_DELETED_ID) == expectedId -> rows.filterNot { it.id == expectedId }
                 else -> rows
             }
-            launches = JSONArray(updated.map { it.json() }).toString()
+            if (updated != rows) change(newLaunches = updated)
         }
     }
-    val editLaunch: (String) -> Unit = { draft ->
+    LaunchedEffect(applying, queuedLaunchDraft) {
+        val draft = queuedLaunchDraft ?: return@LaunchedEffect
+        if (applying) return@LaunchedEffect
+        queuedLaunchDraft = null
         pendingLaunchId = JSONObject(draft).getString("id")
-        launchEditor.launch(WorkspaceLaunchEditActivity.intent(context, draft))
+        // A saved workspace's configurations save themselves; a new workspace's return a draft.
+        launchEditor.launch(WorkspaceLaunchEditActivity.intent(context, draft, original.getString("id").takeIf { immediate }))
     }
+    val editLaunch: (String) -> Unit = { draft -> queuedLaunchDraft = draft }
     val editing = editingLaunches && rows.isNotEmpty()
+    val summary = when {
+        editing -> if (immediate) R.string.workspace_launches_edit_summary_immediate else R.string.workspace_launches_edit_summary
+        immediate -> R.string.workspace_edit_summary_immediate
+        else -> R.string.workspace_edit_summary
+    }
     SettingsEditorPage(stringResource(if (newItem) R.string.workspace_create else R.string.workspace_settings),
-        stringResource(if (editing) R.string.workspace_launches_edit_summary else R.string.workspace_edit_summary), error, saving, newItem, dirty,
+        stringResource(summary), error, saving, newItem, dirty,
         canSave = validWorkspaceName(name), onBack = onBack,
         onSave = { onSave(Workspace(original.getString("id"), name.trim(), false, rows, icon)) },
-        onDelete = if (newItem) null else { { deleting = true } }, onErrorShown = onErrorShown,
+        onDelete = if (newItem) null else { { deleting = true } }, onErrorShown = onErrorShown, immediate = immediate,
         reorder = SettingsEditorReorder(editing = editing,
             onEditingChange = { editingLaunches = it }, scroll = scroll, onViewport = { viewport = it })) {
         ProfileSection(R.string.workspace_information) {
             SettingsTextRow(R.string.workspace_name, name, enabled = !saving, valid = ::validWorkspaceName,
-                confirmLabel = R.string.confirm) { name = it }
-            WorkspaceIconSetting(icon, enabled = !saving) { icon = it }
+                confirmLabel = R.string.confirm) { if (it != name) change(newName = it) }
+            WorkspaceIconSetting(icon, enabled = !saving) { if (it != icon) change(newIcon = it) }
         }
         if (original.getBoolean("temporary")) SettingsDescription(stringResource(R.string.workspace_promote))
         ProfileSection(R.string.workspace_launches) {
             WorkspaceStartupLaunchesSetting(rows, profiles, enabled = !saving) { updated ->
-                launches = JSONArray(updated.map { it.json() }).toString()
+                if (updated != rows) change(newLaunches = updated)
             }
             SettingsNavigationRow(stringResource(R.string.workspace_add_launch), enabled = !saving && profiles.isNotEmpty() && rows.size < 64,
                 leadingIcon = R.drawable.ic_material_symbol_add_24, onClick = {
@@ -408,7 +441,7 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
             dev.terminal.app.SettingsReorderList(rows, editing, scroll, { viewport },
                 onReorder = { ids ->
                     val byId = rows.associateBy { it.id }
-                    launches = JSONArray(ids.mapNotNull { byId[it]?.json() }).toString()
+                    change(newLaunches = ids.mapNotNull { byId[it] })
                 },
                 onEdit = { launch -> editLaunch(launch.json().toString()) },
                 itemId = { it.id }, itemName = { names.getValue(it.id) }, enabled = !saving,
@@ -419,6 +452,7 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
                     val profile = launchProfiles[launch.id]
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { onRun(Workspace.parse(original), launch) },
+                            // A saved workspace runs once its last change is saved.
                             enabled = !editing && !saving && !newItem && !dirty && profile != null) {
                             Icon(painterResource(R.drawable.ic_material_symbol_play_arrow_24),
                                 stringResource(R.string.workspace_run, names.getValue(launch.id)))
@@ -437,29 +471,58 @@ private fun WorkspaceEditor(encoded: String, profiles: List<SessionProfile>, err
         inProgress = saving)
 }
 
+/**
+ * One launch configuration. In a new workspace it is a draft returned through [onSave]. In a saved
+ * workspace ([immediate]) each change goes to [onApply] at once and [saved] (the runtime's copy)
+ * replaces the shown values whenever no save is running; a new configuration still uses Save.
+ */
 @Composable
 internal fun WorkspaceLaunchEditor(encoded: String, profiles: List<SessionProfile>, onSave: (WorkspaceLaunch) -> Unit,
-    onDelete: (String) -> Unit, onBack: () -> Unit) {
-    val original = remember(encoded) { JSONObject(encoded) }
+    onDelete: (String) -> Unit, onBack: () -> Unit, immediate: Boolean = false, saved: WorkspaceLaunch? = null,
+    applying: Boolean = false, reverts: Int = 0, enabled: Boolean = true, saving: Boolean = false, error: String? = null,
+    onErrorShown: () -> Unit = {}, onApply: (WorkspaceLaunch) -> Unit = {}) {
+    var source by rememberSaveable { mutableStateOf(encoded) }
+    var generation by rememberSaveable { mutableIntStateOf(0) }
+    val original = remember(source) { JSONObject(source) }
     val newItem = original.optBoolean("_new")
-    var name by rememberSaveable(encoded) { mutableStateOf(original.getString("name")) }
-    var profileId by rememberSaveable(encoded) { mutableStateOf(original.getString("profileId")) }
-    var directory by rememberSaveable(encoded) { mutableStateOf(original.getString("directory")) }
+    val applyEach = immediate && !newItem
+    val currentApplying by rememberUpdatedState(applying)
+    LaunchedEffect(saved, reverts) {
+        if (applyEach && saved != null && !currentApplying) {
+            source = saved.json().toString()
+            generation++
+        }
+    }
+    var name by rememberSaveable(source, generation) { mutableStateOf(original.getString("name")) }
+    var profileId by rememberSaveable(source, generation) { mutableStateOf(original.getString("profileId")) }
+    var directory by rememberSaveable(source, generation) { mutableStateOf(original.getString("directory")) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     val dirty = name != original.getString("name") || profileId != original.getString("profileId") || directory != original.getString("directory")
+    fun launch(newName: String = name, newProfileId: String = profileId, newDirectory: String = directory) =
+        WorkspaceLaunch(original.getString("id"), newName.trim(), newProfileId, newDirectory,
+            startWithWorkspace = original.optBoolean("startWithWorkspace"))
+    fun change(newName: String = name, newProfileId: String = profileId, newDirectory: String = directory) {
+        // Until the saved workspace is read there is nothing to apply the change to.
+        if (applyEach && !enabled) return
+        name = newName
+        profileId = newProfileId
+        directory = newDirectory
+        if (applyEach) onApply(launch(newName, newProfileId, newDirectory))
+    }
+    val editable = enabled && !saving
     SettingsEditorPage(stringResource(if (newItem) R.string.workspace_add_launch else R.string.workspace_launch_settings),
-        stringResource(R.string.workspace_directory_summary), null, false, newItem, dirty,
-        canSave = validWorkspaceLaunchName(name) && profiles.any { it.id == profileId } && validWorkspaceDirectory(directory),
-        onBack = onBack, onSave = { onSave(WorkspaceLaunch(original.getString("id"), name.trim(), profileId, directory,
-            startWithWorkspace = original.optBoolean("startWithWorkspace"))) },
-        onDelete = if (newItem) null else { { deleting = true } }) {
+        stringResource(R.string.workspace_directory_summary), error, saving, newItem, dirty,
+        canSave = editable && validWorkspaceLaunchName(name) && profiles.any { it.id == profileId } && validWorkspaceDirectory(directory),
+        onBack = onBack, onSave = { onSave(launch()) },
+        onDelete = if (newItem) null else { { deleting = true } }, onErrorShown = onErrorShown, immediate = applyEach) {
         ProfileSection(R.string.workspace_information) {
-            SettingsTextRow(R.string.workspace_launch_name, name, hint = R.string.workspace_launch_name_summary,
-                valid = ::validWorkspaceLaunchName) { name = it }
+            SettingsTextRow(R.string.workspace_launch_name, name, hint = R.string.workspace_launch_name_summary, enabled = editable,
+                valid = ::validWorkspaceLaunchName) { if (it != name) change(newName = it) }
             SettingsChoiceRow(stringResource(R.string.profiles), null, profiles.map { SettingsChoice(it.name, it.id) }, profileId,
-                selectedLabel = stringResource(R.string.workspace_profile_missing), onChange = { profileId = it })
-            SettingsTextRow(R.string.workspace_directory, directory, hint = R.string.workspace_directory_summary,
-                valid = ::validWorkspaceDirectory) { directory = it }
+                selectedLabel = stringResource(R.string.workspace_profile_missing),
+                onChange = { if (it != profileId) change(newProfileId = it) })
+            SettingsTextRow(R.string.workspace_directory, directory, hint = R.string.workspace_directory_summary, enabled = editable,
+                valid = ::validWorkspaceDirectory) { if (it != directory) change(newDirectory = it) }
         }
     }
     if (deleting) DestructiveConfirmDialog(stringResource(R.string.workspace_launch_delete),

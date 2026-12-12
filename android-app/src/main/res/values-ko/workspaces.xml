@@ -22,7 +22,9 @@
     <string name="workspace_launch_default_name">실행 구성</string>
     <string name="workspace_edit_summary">이름·아이콘·실행 구성을 편집합니다. 전체 저장 시 적용됩니다.</string>
     <string name="workspace_launches_edit_summary">핸들을 드래그해 실행 구성 순서를 바꾸세요. 전체 저장 시 적용됩니다.</string>
-    <string name="workspace_promote">저장하면 영구 워크스페이스로 전환됩니다.</string>
+    <string name="workspace_edit_summary_immediate">이름·아이콘·실행 구성을 편집합니다. 변경 사항은 바로 저장됩니다.</string>
+    <string name="workspace_launches_edit_summary_immediate">핸들을 드래그해 실행 구성 순서를 바꾸세요. 바로 저장됩니다.</string>
+    <string name="workspace_promote">변경하면 영구 워크스페이스로 전환됩니다.</string>
     <string name="workspace_launches">실행 구성</string>
     <string name="workspace_launch_list">실행 구성 목록</string>
     <string name="workspace_startup_launches">기본 세션</string>

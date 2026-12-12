@@ -20,6 +20,15 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
         private set
     protected var connected by mutableStateOf(false)
         private set
+    /** An immediate save ([apply]) is running; controls stay usable and later edits queue behind it. */
+    protected var applying by mutableStateOf(false)
+        private set
+    /** Counts failed immediate saves; a screen then shows the last saved [state] again. */
+    protected var reverts by mutableIntStateOf(0)
+        private set
+    private var queued: Workspace? = null
+    private var afterApply: (() -> Unit)? = null
+    private var reads = 0
     private val binding = RuntimeServiceBinding(this,
         onConnected = { connected = true; refresh() },
         onDisconnected = { connected = false; error = getString(R.string.runtime_disconnected) },
@@ -29,9 +38,11 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
     protected fun refresh() {
         // Without a service, Retry binds again; onConnected reads once it connects.
         val service = runtime ?: run { if (!binding.retry()) error = getString(R.string.runtime_disconnected); return }
+        // Only the latest read may replace the state: an older one can predate a later save.
+        val read = ++reads
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { WorkspaceRegistry.State.parse(service.workspacesJson) } }
-            if (runtime === service) result
+            if (runtime === service && read == reads) result
                 .onSuccess { state = it; error = null }
                 // A loaded list stays; the failure is shown on the page.
                 .onFailure { error = userFacingMessage(it, R.string.env_workspace_load_failed) }
@@ -49,6 +60,42 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
             if (message == null) done() else error = message
         }
     }
+    /**
+     * Saves [workspace] right away. Edits made while a save runs replace the queued copy and are
+     * saved next, so only the latest edit is written. A failure is shown on the page, drops the
+     * queued edit and any [afterApplying] action, and bumps [reverts] so the screen shows the saved copy.
+     */
+    protected fun apply(workspace: Workspace) {
+        queued = workspace
+        if (applying) return
+        val service = runtime ?: run {
+            queued = null
+            error = getString(R.string.runtime_disconnected)
+            reverts++
+            return
+        }
+        applying = true
+        lifecycleScope.launch {
+            var failed = false
+            while (!failed) {
+                val next = queued ?: break
+                queued = null
+                val result = withContext(Dispatchers.IO) { runCatching { service.saveWorkspace(next.json().toString()) } }
+                runtimeResultMessage(result, R.string.env_workspace_save_failed)?.let { error = it; failed = true }
+            }
+            applying = false
+            val action = afterApply
+            afterApply = null
+            if (failed) { queued = null; reverts++ } else action?.invoke()
+            refresh()
+        }
+    }
+    /** Runs [action] once queued edits are saved, so Back or Delete never overtakes them. */
+    protected fun afterApplying(action: () -> Unit) {
+        if (applying) afterApply = action else action()
+    }
+    /** Leaves after queued edits are saved, so the previous screen reads them. */
+    protected fun leave() = afterApplying { finish() }
 }
 
 class WorkspacesActivity : WorkspaceSettingsActivity() {

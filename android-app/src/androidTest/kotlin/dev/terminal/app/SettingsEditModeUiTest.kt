@@ -109,7 +109,7 @@ class SettingsEditModeUiTest {
         }
     }
 
-    @Test fun workspaceLaunchOrderChangesOnlyTheDraftUntilSave() = withRuntime { runtime ->
+    @Test fun workspaceLaunchOrderIsSavedWhenAMoveEnds() = withRuntime { runtime ->
         val profile = SessionProfiles(context).all().first()
         val launches = listOf("First launch", "Second launch").map { WorkspaceLaunch(UUID.randomUUID().toString(), it, profile.id) }
         val workspace = Workspace(UUID.randomUUID().toString(), "Launch order ${UUID.randomUUID().toString().take(6)}", false, launches)
@@ -118,14 +118,12 @@ class SettingsEditModeUiTest {
         try {
             ActivityScenario.launch<Activity>(WorkspaceEditActivity.intent(context, workspace.id)).use { scenario ->
                 moveDown(launches[0].name, launches[1].name)
-                SystemClock.sleep(500)
-                assertEquals("Reordering edits the draft only", launches.map { it.id }, savedLaunches())
+                await("A finished move saves the new launch order") { savedLaunches() == listOf(launches[1].id, launches[0].id) }
                 back()
                 await("Back leaves launch edit mode") { described(label(R.string.toolbar_edit)) != null }
                 assertEquals(Lifecycle.State.RESUMED, scenario.state)
-                assertNull("Back in edit mode does not ask to discard", find { it.text?.toString() == label(R.string.profile_discard) })
-                button(R.string.save)
-                await("Save applies the new launch order") { savedLaunches() == listOf(launches[1].id, launches[0].id) }
+                assertNull("A saved workspace has nothing to discard", find { it.text?.toString() == label(R.string.profile_discard) })
+                assertNull("A saved workspace has no Save action", described(label(R.string.save)))
             }
         } finally { runtime.deleteWorkspace(workspace.id) }
     }

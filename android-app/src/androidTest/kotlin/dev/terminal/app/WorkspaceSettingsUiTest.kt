@@ -141,31 +141,34 @@ class WorkspaceSettingsUiTest {
         (0 until array.length()).map { array.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
     }
 
-    @Test fun workspaceAndLaunchDraftsSurviveRecreationAndSaveTogetherWithoutChangingProfiles() = withRuntime { runtime ->
+    @Test fun savedWorkspaceAndLaunchChangesSaveAtOnceWithoutChangingProfiles() = withRuntime { runtime ->
         val profiles = SessionProfiles(context)
         val native = profiles.all().first { it.runtime == SessionRuntime.NATIVE }
         val alternate = profiles.all().first { it.id != native.id }
         val launch = WorkspaceLaunch(UUID.randomUUID().toString(), "UI launch", native.id)
         val workspace = Workspace(UUID.randomUUID().toString(), "UiWorkspace${UUID.randomUUID().toString().take(8)}", false, listOf(launch))
         assertEquals("", runtime.saveWorkspace(workspace.json().toString()))
+        fun saved() = workspaces(runtime).single { it.id == workspace.id }
         try {
             ActivityScenario.launch(WorkspacesActivity::class.java).use { scenario ->
                 click(text(workspace.name, scroll = true))
                 assertResumed(WorkspaceEditActivity::class.java)
                 text(label(R.string.workspace_settings))
+                text(label(R.string.workspace_edit_summary_immediate))
+                assertNull("A saved workspace has no Save action", find { it.contentDescription?.toString() == label(R.string.save) })
                 changeName(workspace.name + "Edited")
-                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
+                await("Confirming the name saves it") { saved().name == workspace.name + "Edited" }
                 click(text(label(R.string.workspace_icon)))
                 assertResumed(WorkspaceEditActivity::class.java)
                 assertNull(find { it.text?.toString() == label(R.string.workspace_icon_code) })
                 click(action(R.string.workspace_icon_code))
                 node { it.contentDescription?.toString() == label(R.string.workspace_icon_code) && checkable(it).isChecked }
                 click(text(label(R.string.cancel)))
-                await("Cancelled icon selection leaves the workspace draft unchanged") {
+                await("Cancelled icon selection closes") {
                     find { it.text?.toString() == label(R.string.cancel) } == null
                 }
                 action(R.string.workspace_icon_dashboard)
-                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
+                assertEquals(workspace.icon, saved().icon)
                 click(text(label(R.string.workspace_icon)))
                 node { it.contentDescription?.toString() == label(R.string.workspace_icon_dashboard) && checkable(it).isChecked }
                 click(action(R.string.workspace_icon_code))
@@ -173,13 +176,15 @@ class WorkspaceSettingsUiTest {
                 // A selected radio option is checkable but Android marks it non-clickable.
                 node { it.contentDescription?.toString() == label(R.string.workspace_icon_code) && checkable(it).isChecked }
                 assertNull(find { it.text?.toString() == label(R.string.save) })
+                assertEquals("An open icon dialog saves nothing", workspace.icon, saved().icon)
                 click(text(label(R.string.confirm)))
                 assertResumed(WorkspaceEditActivity::class.java)
                 action(R.string.workspace_icon_code)
-                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
+                await("Confirming the icon saves it") { saved().icon == "deployed_code" }
                 click(text(launch.name, scroll = true))
                 assertResumed(WorkspaceLaunchEditActivity::class.java)
                 text(label(R.string.workspace_launch_settings))
+                assertNull("A saved launch configuration has no Save action", find { it.contentDescription?.toString() == label(R.string.save) })
                 click(text(label(R.string.workspace_directory)))
                 input("relative/path")
                 assertFalse(control(disabledSave()).isEnabled)
@@ -188,43 +193,39 @@ class WorkspaceSettingsUiTest {
                 assertFalse(control(disabledSave()).isEnabled)
                 input("/tmp")
                 click(text(label(R.string.save)))
+                await("Confirming the directory saves it") { saved().launches.single().directory == "/tmp" }
                 click(text(label(R.string.profiles)))
                 click(text(alternate.name))
                 click(text(label(R.string.cancel)))
                 text(native.name)
+                assertEquals(native.id, saved().launches.single().profileId)
                 click(text(label(R.string.profiles)))
                 click(text(alternate.name))
                 click(text(label(R.string.save)))
                 text(alternate.name)
-                // The pending result and workspace draft must also survive a stopped parent recreation.
-                recreate(WorkspaceEditActivity::class.java, Stage.STOPPED)
-                click(action(R.string.save)) // Save the launch into the workspace draft.
-                assertResumed(WorkspaceEditActivity::class.java)
-                text(label(R.string.workspace_settings))
-                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
-                recreate(WorkspaceEditActivity::class.java)
-                text(workspace.name + "Edited")
-                action(R.string.workspace_icon_code)
+                await("Confirming the profile saves it") { saved().launches.single().profileId == alternate.id }
+                recreate(WorkspaceLaunchEditActivity::class.java)
+                text(alternate.name)
                 click(action(R.string.back))
-                text(label(R.string.profile_discard))
-                click(text(label(R.string.cancel)))
-                text(workspace.name + "Edited")
-                click(action(R.string.save))
-                await("Whole page Save publishes the draft") { workspaces(runtime).single { it.id == workspace.id }.name == workspace.name + "Edited" }
-                val saved = workspaces(runtime).single { it.id == workspace.id }
-                assertEquals("deployed_code", saved.icon)
-                assertEquals(launch.copy(profileId = alternate.id, directory = "/tmp"), saved.launches.single())
+                assertResumed(WorkspaceEditActivity::class.java)
+                assertNull("Leaving a saved configuration asks nothing", find { it.text?.toString() == label(R.string.profile_discard) })
+                text(alternate.name, scroll = true)
+                click(action(R.string.back))
+                assertResumed(WorkspacesActivity::class.java)
+                val final = saved()
+                assertEquals(workspace.name + "Edited", final.name)
+                assertEquals("deployed_code", final.icon)
+                assertEquals(launch.copy(profileId = alternate.id, directory = "/tmp"), final.launches.single())
                 assertEquals(native, profiles.find(native.id))
                 assertEquals(alternate, profiles.find(alternate.id))
-                assertResumed(WorkspacesActivity::class.java)
                 scenario.recreate()
                 text(label(R.string.workspace_list))
-                click(text(saved.name, scroll = true))
+                click(text(final.name, scroll = true))
                 assertResumed(WorkspaceEditActivity::class.java)
                 click(action(R.string.delete))
                 text(label(R.string.workspace_delete_summary))
                 click(text(label(R.string.cancel)))
-                assertEquals(saved, workspaces(runtime).single { it.id == workspace.id })
+                assertEquals(final, saved())
                 click(action(R.string.delete))
                 click(text(label(R.string.delete)))
                 await("Workspace delete only removes its metadata") { workspaces(runtime).none { it.id == workspace.id } }
@@ -271,11 +272,12 @@ class WorkspaceSettingsUiTest {
         }
     }
 
-    @Test fun childLaunchAddDeleteAndIconCancelOnlyChangeTheParentDraft() = withRuntime { runtime ->
+    @Test fun childLaunchAddAndDeleteSaveTheWorkspaceAndIconCancelChangesNothing() = withRuntime { runtime ->
         val profile = SessionProfiles(context).all().first()
         val launch = WorkspaceLaunch(UUID.randomUUID().toString(), "Draft launch", profile.id)
         val workspace = Workspace(UUID.randomUUID().toString(), "UiDraft${UUID.randomUUID().toString().take(8)}", false, listOf(launch))
         assertEquals("", runtime.saveWorkspace(workspace.json().toString()))
+        fun savedNames() = workspaces(runtime).single { it.id == workspace.id }.launches.map { it.name }
         try {
             ActivityScenario.launch(WorkspacesActivity::class.java).use {
                 click(text(workspace.name, scroll = true))
@@ -284,28 +286,30 @@ class WorkspaceSettingsUiTest {
                 assertResumed(WorkspaceEditActivity::class.java)
                 click(action(R.string.workspace_icon_network))
                 click(text(label(R.string.cancel)))
-                await("Icon modal closes without changing the parent draft") {
+                await("Icon modal closes without changing the workspace") {
                     find { it.text?.toString() == label(R.string.cancel) } == null
                 }
                 assertResumed(WorkspaceEditActivity::class.java)
                 action(R.string.workspace_icon_dashboard)
+                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
                 click(text(label(R.string.workspace_add_launch), scroll = true))
                 assertResumed(WorkspaceLaunchEditActivity::class.java)
                 changeName("Added launch", R.string.workspace_launch_name)
+                assertEquals("A new configuration waits for its Save", workspace, workspaces(runtime).single { it.id == workspace.id })
                 click(text(label(R.string.save), scroll = true))
                 assertResumed(WorkspaceEditActivity::class.java)
+                await("Saving a new configuration adds it to the workspace") { savedNames() == listOf(launch.name, "Added launch") }
                 text("Added launch", scroll = true)
-                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
                 click(text(launch.name, scroll = true))
                 assertResumed(WorkspaceLaunchEditActivity::class.java)
                 click(action(R.string.delete))
                 click(text(label(R.string.delete)))
                 assertResumed(WorkspaceEditActivity::class.java)
-                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
+                await("Deleting a configuration removes it from the workspace") { savedNames() == listOf("Added launch") }
+                await("The page shows the saved configurations") { find { it.text?.toString() == launch.name } == null }
                 click(action(R.string.back))
-                click(text(label(R.string.palette_discard)))
                 assertResumed(WorkspacesActivity::class.java)
-                assertEquals(workspace, workspaces(runtime).single { it.id == workspace.id })
+                assertEquals(listOf("Added launch"), savedNames())
             }
         } finally { assertEquals("", runtime.deleteWorkspace(workspace.id)) }
     }
