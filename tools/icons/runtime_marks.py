@@ -2,9 +2,9 @@
 
 The marks are not redrawn: each one keeps the geometry of its source vector in runtime_sources/
 (the original Android robot, the Userspace Linux penguin, the Debian swirl, the Ubuntu Circle of
-Friends and the Arch peak). Solid areas become 1.5-unit outlines of their own edges (the Debian swirl stays filled, with its
-rough edge smoothed); parts that are
-too thin to outline (the Android base bar, Ubuntu's arcs) become one stroke along their centre line,
+Friends and the Arch peak). Solid areas become 1.5-unit outlines of their own edges; parts that are
+too thin to outline (the Android base bar, Ubuntu's arcs, the Debian swirl) become one stroke along
+their centre line,
 and small solid details (eyes, the penguin's beak) stay filled. See runtime-logos-NOTICE.txt.
 
 build(g) returns name -> (strokes, dots) on the 24 grid; the generator writes them as ic_runtime_<name>.
@@ -125,6 +125,76 @@ def _subpaths(d):
     return re.findall(r"[Mm][^Mm]*", d)
 
 
+def _resample(points, step, closed):
+    q = points + ([points[0]] if closed else [])
+    seg = [math.dist(a, b) for a, b in zip(q, q[1:])]
+    total = sum(seg)
+    n = max(2, int(total / step))
+    out, i, acc = [], 0, 0.0
+    for k in range(n + (0 if closed else 1)):
+        t = min(k * total / n, total - 1e-9)
+        while acc + seg[i] < t:
+            acc += seg[i]
+            i += 1
+        u = (t - acc) / seg[i] if seg[i] else 0
+        out.append((q[i][0] + (q[i + 1][0] - q[i][0]) * u, q[i][1] + (q[i + 1][1] - q[i][1]) * u))
+    return out
+
+
+def _gauss(points, sigma):
+    h = int(3 * sigma)
+    w = [math.exp(-0.5 * (k / sigma) ** 2) for k in range(-h, h + 1)]
+    out = []
+    for i in range(len(points)):
+        sx = sy = ws = 0.0
+        for k in range(-h, h + 1):
+            j = min(max(i + k, 0), len(points) - 1)
+            sx += w[k + h] * points[j][0]
+            sy += w[k + h] * points[j][1]
+            ws += w[k + h]
+        out.append((sx / ws, sy / ws))
+    return out
+
+
+def band_centreline(path):
+    """Centre line of a closed, band-shaped outline (a brush stroke): find the band's two folded
+    tips, walk both sides together and take the midpoints, then smooth into an open curve."""
+    from term_icon_library import flatten
+    pts = flatten(path)
+    if pts[0] == pts[-1]:
+        pts = pts[:-1]
+    e = _resample(pts, 0.1, True)
+    n, fold = len(e), 30
+    width = [math.dist(e[i - fold], e[(i + fold) % n]) for i in range(n)]
+    tips = []
+    for i in sorted(range(n), key=lambda i: width[i]):
+        if all(min(abs(i - t), n - abs(i - t)) > n // 5 for t in tips):
+            tips.append(i)
+        if len(tips) == 2:
+            break
+    t1, t2 = sorted(tips)
+    side_a = _resample(e[t1:t2 + 1], 0.05, False)
+    side_b = _resample((e[t2:] + e[:t1 + 1])[::-1], 0.05, False)
+    centre, j = [], 0
+    for a in side_a:
+        best, bd = j, float("inf")
+        for jj in range(j, min(len(side_b), j + 200)):
+            d = math.dist(a, side_b[jj])
+            if d < bd:
+                best, bd = jj, d
+        j = best
+        centre.append(((a[0] + side_b[j][0]) / 2, (a[1] + side_b[j][1]) / 2))
+    q = _gauss(centre, 22)[::10]
+    out = f"M{_f(q[0][0])},{_f(q[0][1])}"
+    for k in range(len(q) - 1):
+        p0, p1, p2 = q[max(k - 1, 0)], q[k], q[k + 1]
+        p3 = q[min(k + 2, len(q) - 1)]
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        out += f"C{_f(c1[0])},{_f(c1[1])} {_f(c2[0])},{_f(c2[1])} {_f(p2[0])},{_f(p2[1])}"
+    return out
+
+
 def build(g):
     from term_icon_library import clip_out, translate
 
@@ -145,11 +215,11 @@ def build(g):
     eyes_beak = [absolute(p, k, fc[0] * (1 - k), fc[1] * (1 - k)) for p in _subpaths(details)]
     marks["rootless_group"] = ([absolute(outer), face], [p if p.endswith("Z") else p + "Z" for p in eyes_beak])
 
-    # Debian: the swirl filled, its rough hand-drawn edge smoothed (the tiny satellite fragments are dropped).
+    # Debian: the swirl's centre line (the logo's tiny satellite fragments are dropped).
     swirl = max(_paths("debian"), key=len)
-    # Filled and also stroked at the TERM width, so its thinnest tail is never finer than a TERM line.
+    # The swirl is a brush stroke, so it is drawn as one TERM line along the original band's centre.
     debian = smooth_closed(absolute(swirl, 0.2, 16.4795 * 0.2, 5.7775 * 0.2))
-    marks["debian"] = ([debian], [debian])
+    marks["debian"] = ([band_centreline(debian)], [])
 
     # Ubuntu: the three heads traced as rings; the arcs between them follow the ring through the
     # heads' centres and stop clear of each head's ring.
