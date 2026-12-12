@@ -95,17 +95,26 @@ internal fun SharedFoldersScreen(snapshot: SharedFoldersSnapshot?, error: String
     }
 }
 
+/**
+ * A new folder is a draft created with Save. An existing one ([immediate]) saves each change through
+ * [onApply]; [generation] changes when the page shows the saved copy again. A folder still on the
+ * retired public storage must be converted first ([onConvert], after consent) before other edits.
+ */
 @Composable
 internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot?, error: String?, saving: Boolean,
     onSave: (SharedFolder) -> Unit, onDelete: ((String) -> Unit)? = null,
     onBack: () -> Unit,
     canSubmit: Boolean = true,
     missing: Boolean = false,
-    onErrorShown: () -> Unit = {}) {
+    onErrorShown: () -> Unit = {},
+    immediate: Boolean = false,
+    generation: Int = 0,
+    onApply: (SharedFolder) -> Unit = {},
+    onConvert: (SharedFolder) -> Unit = onSave) {
     val original = remember(encoded) { JSONObject(encoded) }
     val newItem = original.optBoolean("_new")
-    var name by rememberSaveable(encoded) { mutableStateOf(original.getString("name")) }
-    var selected by rememberSaveable(encoded) { mutableStateOf(original.getJSONArray("environments").toString()) }
+    var name by rememberSaveable(encoded, generation) { mutableStateOf(original.getString("name")) }
+    var selected by rememberSaveable(encoded, generation) { mutableStateOf(original.getJSONArray("environments").toString()) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var converting by rememberSaveable { mutableStateOf(false) }
     val selectedIds = JSONArray(selected).let { array -> List(array.length()) { EnvironmentId(array.getString(it)) }.toSet() }
@@ -127,18 +136,25 @@ internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot
         onDispose { lifecycle?.removeObserver(observer) }
     }
     val save = { onSave(SharedFolder(original.getString("id"), name, ids)) }
+    val editable = !saving && (!immediate || (canSubmit && !needsConversion))
+    fun change(newName: String = name, newIds: Set<EnvironmentId> = ids) {
+        name = newName
+        selected = JSONArray(newIds.map { it.value }).toString()
+        if (immediate) onApply(SharedFolder(original.getString("id"), newName, newIds))
+    }
     // A failed delete or conversion closes its dialog; the reason is shown on the page snackbar.
     LaunchedEffect(error) { if (error != null) { deleting = false; converting = false } }
     SettingsEditorPage(stringResource(if (newItem) R.string.shared_folder_create else R.string.shared_folder_settings),
         stringResource(R.string.shared_folder_connections_summary), error, saving, newItem, dirty,
         canSave = canSubmit && SharedFolder.NAME.matches(name) && (!needsConversion || storageGranted), onBack = onBack,
         onSave = { if (needsConversion) converting = true else save() },
-        onDelete = if (newItem || onDelete == null) null else { { deleting = true } }, onErrorShown = onErrorShown) {
+        onDelete = if (newItem || onDelete == null) null else { { deleting = true } }, onErrorShown = onErrorShown,
+        immediate = immediate) {
         // A persistent state, unlike operation failures.
         if (missing) SettingsOperationError(stringResource(R.string.shared_folder_missing))
         ProfileSection(R.string.workspace_information) {
             SettingsTextRow(R.string.workspace_name, name, hint = R.string.shared_folder_name_rules,
-                enabled = !saving, valid = SharedFolder.NAME::matches, confirmLabel = R.string.confirm) { name = it }
+                enabled = editable, valid = SharedFolder.NAME::matches, confirmLabel = R.string.confirm) { if (it != name) change(newName = it) }
         }
         if (snapshot != null && persisted != null && environments.orEmpty().any { it.id in persisted.environments }) {
             ProfileSection(R.string.shared_folder_access) {
@@ -155,14 +171,12 @@ internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot
                     }
                 }
             }
-            if (dirty) Text(stringResource(R.string.shared_folder_access_saved), Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ProfileSection(R.string.shared_folder_environments) {
             environments?.forEach { environment ->
                 ListItem(onClick = {
-                    selected = JSONArray((if (environment.id in ids) ids - environment.id else ids + environment.id).map { it.value }).toString()
-                }, enabled = !saving,
+                    change(newIds = if (environment.id in ids) ids - environment.id else ids + environment.id)
+                }, enabled = editable,
                     supportingContent = { Text(stringResource(runtimeTitleResource(environment.sessionRuntime.wireName))) },
                     trailingContent = { Checkbox(environment.id in ids, null) }, verticalAlignment = Alignment.CenterVertically,
                     shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(environment.name) }
@@ -173,6 +187,13 @@ internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot
                 SettingsNavigationRow(stringResource(R.string.environment_storage_android_permission),
                     stringResource(if (storageGranted) R.string.environment_storage_os_enabled else R.string.environment_storage_os_disabled),
                     enabled = !saving, onClick = { openInternalStorageSettings(context) })
+                // A saved folder has no page Save, so the one-time copy is its own action.
+                if (immediate) ListItem(onClick = { converting = true }, enabled = !saving && canSubmit && storageGranted,
+                    supportingContent = { Text(stringResource(R.string.shared_folder_convert_summary)) },
+                    verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
+                    colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.shared_folder_convert))
+                }
             }
             Text(stringResource(R.string.shared_folder_android_conversion_summary),
                 Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall,
@@ -186,8 +207,11 @@ internal fun SharedFolderEditor(encoded: String, snapshot: SharedFoldersSnapshot
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(stringResource(R.string.shared_folder_android_conversion_summary))
         } },
-        confirmButton = { TextButton(onClick = { converting = false; save() }, enabled = !saving && storageGranted,
-            shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.save)) } },
+        confirmButton = { TextButton(onClick = {
+            converting = false
+            if (immediate) onConvert(SharedFolder(original.getString("id"), name, ids)) else save()
+        }, enabled = !saving && storageGranted,
+            shapes = ButtonDefaults.shapes()) { Text(stringResource(if (immediate) R.string.shared_folder_convert else R.string.save)) } },
         dismissButton = { TextButton(onClick = { converting = false }, enabled = !saving,
             shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     if (deleting && onDelete != null) DestructiveConfirmDialog(stringResource(R.string.env_shared_delete_title),

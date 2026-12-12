@@ -22,9 +22,9 @@ class UserspaceLinuxSettingsActivity : RuntimeInformationActivity() {
     private val screen get() = intent.getStringExtra(SettingsDetailActivity.EXTRA_CATEGORY) ?: SettingsDetailActivity.ROOTLESS
     private var policy by mutableStateOf<RootlessDnsPolicy?>(null)
     private var unavailable by mutableStateOf(false)
-    private var saving by mutableStateOf(false)
     // Transient save failure for the page snackbar; not restored after recreation.
     private var saveError by mutableStateOf<String?>(null)
+    private val saves = ImmediateSaves<RootlessDnsPolicy>(lifecycleScope, save = ::save, onFailed = { saveError = it })
     private var loadJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,11 +32,12 @@ class UserspaceLinuxSettingsActivity : RuntimeInformationActivity() {
         if (screen == "rootless-info") {
             startActivity(Intent(this, UserspaceLinuxDiagnosticsActivity::class.java)); finish(); return
         }
-        compose { UserspaceLinuxSettingsScreen(screen, policy, unavailable, saving, saveError,
-            intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0), { finish() }, { destination ->
+        // Back waits for a running save so the previous screen reads the saved policy.
+        compose { UserspaceLinuxSettingsScreen(screen, policy, unavailable, saveError,
+            intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0), { saves.afterApplying { finish() } }, { destination ->
                 startActivity(Intent(this, UserspaceLinuxSettingsActivity::class.java)
                     .putExtra(SettingsDetailActivity.EXTRA_CATEGORY, destination))
-            }, ::save, onErrorShown = { saveError = null }) }
+            }, saves::apply, onErrorShown = { saveError = null }, reverts = saves.reverts) }
     }
 
     override fun runtimeInformationChanged() {
@@ -60,28 +61,24 @@ class UserspaceLinuxSettingsActivity : RuntimeInformationActivity() {
         }
     }
 
-    private fun save(value: RootlessDnsPolicy) {
-        if (saving) return
-        saving = true
+    /** Saves [value]; returns the page message for a failure, or null. */
+    private suspend fun save(value: RootlessDnsPolicy): String? {
         saveError = null
         val service = runtime
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching {
-                requireRuntime(service).setUserspaceLinuxDns(value.mode, value.servers.joinToString("\n"))
-            } }
-            saving = false
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            // The service returns "" on success; its failure text is not user-facing, so the
-            // operation message is shown instead (a missing runtime says so).
-            val detail = result.getOrNull()
-            when {
-                detail != null && detail.isEmpty() -> { policy = value; finish() }
-                detail != null -> {
-                    android.util.Log.w("TERM", "DNS policy save rejected: $detail")
-                    saveError = getString(R.string.userspace_dns_save_failed)
-                }
-                else -> saveError = userFacingMessage(requireNotNull(result.exceptionOrNull()), R.string.userspace_dns_save_failed)
+        val result = withContext(Dispatchers.IO) { runCatching {
+            requireRuntime(service).setUserspaceLinuxDns(value.mode, value.servers.joinToString("\n"))
+        } }
+        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        // The service returns "" on success; its failure text is not user-facing, so the
+        // operation message is shown instead (a missing runtime says so).
+        val detail = result.getOrNull()
+        return when {
+            detail != null && detail.isEmpty() -> { policy = value; null }
+            detail != null -> {
+                android.util.Log.w("TERM", "DNS policy save rejected: $detail")
+                getString(R.string.userspace_dns_save_failed)
             }
+            else -> userFacingMessage(requireNotNull(result.exceptionOrNull()), R.string.userspace_dns_save_failed)
         }
     }
 

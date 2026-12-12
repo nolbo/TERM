@@ -110,7 +110,7 @@ class UserspaceLinuxSettingsTest {
         try { block(checkNotNull(queue.poll(10, TimeUnit.SECONDS))) } finally { context.unbindService(connection) }
     }
 
-    @Test fun dnsInputIsConditionalValidatedAndSavedOnlyOnSave() = withRuntime { service ->
+    @Test fun dnsInputIsValidatedAndEachValidChangeSavesAtOnce() = withRuntime { service ->
         val original = JSONObject(service.userspaceLinuxSettingsJson)
         try {
             assertEquals("", service.setUserspaceLinuxDns("android", ""))
@@ -118,10 +118,11 @@ class UserspaceLinuxSettingsTest {
                 waitFor { it.className == "android.widget.RadioButton" }
                 assertNull(find { it.isEditable })
                 assertNull(find { matches(it, context.getString(R.string.userspace_dns_add_server)) })
+                assertNull("DNS has no Save action", find { it.contentDescription?.toString() == context.getString(R.string.save) })
                 click(R.string.userspace_dns_custom)
                 assertNotNull(control(context.getString(R.string.userspace_dns_add_server), enabled = true))
+                waitFor(scroll = true) { it.text?.toString() == context.getString(R.string.misc_userspace_dns_server_required) }
                 assertNull(find { it.isEditable })
-                assertNotNull(control(context.getString(R.string.save), enabled = false))
                 click(R.string.userspace_dns_add_server)
                 assertNotNull(control(context.getString(R.string.userspace_dns_add), enabled = false))
                 for (invalid in listOf("invalid.example", "192.0.2.53 2001:db8::53", "192.0.2.53,192.0.2.53")) {
@@ -129,6 +130,7 @@ class UserspaceLinuxSettingsTest {
                     waitFor { it.text?.toString() == context.getString(R.string.userspace_dns_invalid) }
                     assertNotNull(control(context.getString(R.string.userspace_dns_add), enabled = false))
                 }
+                // Custom mode without a server is not saved.
                 assertEquals("android", JSONObject(service.userspaceLinuxSettingsJson).getString("dnsMode"))
                 input("2001:db8::53")
                 scenario.recreate()
@@ -136,7 +138,9 @@ class UserspaceLinuxSettingsTest {
                 click(R.string.cancel)
                 waitUntilGone { it.isEditable }
                 assertNull(find { it.isEditable || it.text?.toString() == "2001:db8::53" })
+                assertEquals("android", JSONObject(service.userspaceLinuxSettingsJson).getString("dnsMode"))
                 addServer("192.0.2.53")
+                awaitPolicy(service, "custom", "192.0.2.53")
                 click(R.string.userspace_dns_add_server)
                 input("192.0.2.53")
                 waitFor { it.text?.toString() == context.getString(R.string.userspace_dns_duplicate) }
@@ -148,17 +152,15 @@ class UserspaceLinuxSettingsTest {
                 click(R.string.userspace_dns_android)
                 waitUntilGone { matches(it, context.getString(R.string.userspace_dns_add_server)) }
                 assertNull(find { it.text?.toString() == "192.0.2.53" || matches(it, context.getString(R.string.userspace_dns_add_server)) })
+                awaitPolicy(service, "android", "")
+                // The page keeps the servers it showed, so choosing Custom again saves them.
                 click(R.string.userspace_dns_custom)
                 waitFor(scroll = true) { it.text?.toString() == "192.0.2.53" }
-                click(R.string.cancel)
-                assertEquals("android", JSONObject(service.userspaceLinuxSettingsJson).getString("dnsMode"))
+                awaitPolicy(service, "custom", "192.0.2.53")
             }
             launch(UserspaceLinuxSettingsActivity.DNS).use {
-                waitFor { it.className == "android.widget.RadioButton" }
-                click(R.string.userspace_dns_custom)
-                addServer("192.0.2.53")
+                waitFor(scroll = true) { it.text?.toString() == "192.0.2.53" }
                 addServer("2001:db8::53")
-                click(R.string.save)
                 awaitPolicy(service, "custom", "192.0.2.53\n2001:db8::53")
             }
             assertFalse(service.setUserspaceLinuxDns("custom", "hostname.invalid").isEmpty())
@@ -168,7 +170,7 @@ class UserspaceLinuxSettingsTest {
         }
     }
 
-    @Test fun dnsServerLimitAndDeletionApplyToTheDraftBeforeSaving() = withRuntime { service ->
+    @Test fun dnsServerLimitAndDeletionSaveAtOnceAndKeepOneServer() = withRuntime { service ->
         val original = JSONObject(service.userspaceLinuxSettingsJson)
         val ipv6 = "2001:0db8:1234:5678:90ab:cdef:1234:5678"
         try {
@@ -182,7 +184,7 @@ class UserspaceLinuxSettingsTest {
                 assertNotNull(control(context.getString(R.string.userspace_dns_add_server), enabled = false))
                 waitFor(scroll = true) { it.text?.toString() == context.getString(R.string.userspace_dns_limit) }
                 assertNull(find { it.isEditable })
-                assertEquals("android", JSONObject(service.userspaceLinuxSettingsJson).getString("dnsMode"))
+                awaitPolicy(service, "custom", "192.0.2.53\n$ipv6\n198.51.100.53")
                 val remove = control(context.getString(R.string.userspace_dns_remove_server, ipv6), enabled = true)
                 val bounds = android.graphics.Rect().also(remove::getBoundsInScreen)
                 val minimumTouchSize = (48 * context.resources.displayMetrics.density).toInt()
@@ -190,20 +192,21 @@ class UserspaceLinuxSettingsTest {
                 assertTrue(remove.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 waitUntilGone { it.text?.toString() == ipv6 }
                 assertNull(find { it.text?.toString() == ipv6 })
+                awaitPolicy(service, "custom", "192.0.2.53\n198.51.100.53")
                 assertNotNull(control(context.getString(R.string.userspace_dns_add_server), enabled = true))
                 addServer("203.0.113.53")
                 assertNotNull(control(context.getString(R.string.userspace_dns_add_server), enabled = false))
-                click(R.string.save)
                 awaitPolicy(service, "custom", "192.0.2.53\n198.51.100.53\n203.0.113.53")
             }
             launch(UserspaceLinuxSettingsActivity.DNS).use {
-                for (address in listOf("192.0.2.53", "198.51.100.53", "203.0.113.53")) {
+                for (address in listOf("192.0.2.53", "198.51.100.53")) {
                     click(context.getString(R.string.userspace_dns_remove_server, address))
+                    waitUntilGone { it.text?.toString() == address }
                 }
+                awaitPolicy(service, "custom", "203.0.113.53")
+                // Custom DNS keeps its last server; choosing Android clears the list instead.
+                assertNotNull(control(context.getString(R.string.userspace_dns_remove_server, "203.0.113.53"), enabled = false))
                 assertNotNull(control(context.getString(R.string.userspace_dns_add_server), enabled = true))
-                assertNotNull(control(context.getString(R.string.save), enabled = false))
-                click(R.string.cancel)
-                assertEquals("192.0.2.53\n198.51.100.53\n203.0.113.53", JSONObject(service.userspaceLinuxSettingsJson).getString("dnsServers"))
             }
         } finally {
             assertEquals("", service.setUserspaceLinuxDns(original.getString("dnsMode"), original.getString("dnsServers")))

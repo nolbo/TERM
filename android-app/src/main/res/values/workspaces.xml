@@ -48,7 +48,9 @@
     <string name="shared_folders_edit_summary">Drag handles to reorder. Saves immediately.</string>
     <string name="shared_folders_security">Connections do not isolate access. Native and Userspace Linux share an Android UID.</string>
     <string name="shared_folder_android_storage">Move into app-private storage</string>
-    <string name="shared_folder_android_conversion_summary">This shared directory uses the previous shared-storage method. Saving verifies and copies the latest shared-storage data into app-private storage; all connected environments then use that copy. Close all sessions, VMs using this directory, and file operations first. All-files access is required only for this copy. The public source and previous private original are retained, not automatically deleted. Conversion supports regular files/directories up to 2 GiB and 100,000 entries. Subsequent AVF sharing does not require this permission.</string>
+    <string name="shared_folder_convert">Convert</string>
+    <string name="shared_folder_convert_summary">Convert before changing the name or connected environments.</string>
+    <string name="shared_folder_android_conversion_summary">This shared directory uses the previous shared-storage method. Converting verifies and copies the latest shared-storage data into app-private storage; all connected environments then use that copy. Close all sessions, VMs using this directory, and file operations first. All-files access is required only for this copy. The public source and previous private original are retained, not automatically deleted. Conversion supports regular files/directories up to 2 GiB and 100,000 entries. Subsequent AVF sharing does not require this permission.</string>
     <string name="shared_folder_create">Create shared directory</string>
     <string name="shared_folder_missing">The shared directory was deleted or does not exist.</string>
     <string name="shared_folder_connections_summary">Saved connections apply to new Native and Userspace Linux sessions. Running sessions keep running.</string>
@@ -80,7 +82,6 @@
     <string name="shared_folder_environments">Connected environments</string>
     <string name="shared_folder_no_environments">No connected environments</string>
     <string name="shared_folder_access">Access paths and file copies</string>
-    <string name="shared_folder_access_saved">Paths reflect saved settings.</string>
     <string name="settings_workspaces_summary">Manage session groups and launch configurations</string>
     <string name="settings_shared_folders_summary">Manage shared directories and connected environments</string>
     <string name="workspace_move_description">Choose a workspace for the %1$s session.</string>

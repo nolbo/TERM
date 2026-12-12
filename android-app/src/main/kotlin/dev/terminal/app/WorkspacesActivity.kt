@@ -20,14 +20,26 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
         private set
     protected var connected by mutableStateOf(false)
         private set
+    private val saves = ImmediateSaves<Workspace>(lifecycleScope,
+        save = { workspace ->
+            val service = runtime
+            if (service == null) getString(R.string.runtime_disconnected)
+            else runtimeResultMessage(withContext(Dispatchers.IO) {
+                runCatching { service.saveWorkspace(workspace.json().toString()) }
+            }, R.string.env_workspace_save_failed)
+        },
+        onFailed = { error = it }, onFinished = { refresh() })
     /** An immediate save ([apply]) is running; controls stay usable and later edits queue behind it. */
-    protected var applying by mutableStateOf(false)
-        private set
+    protected val applying get() = saves.applying
     /** Counts failed immediate saves; a screen then shows the last saved [state] again. */
-    protected var reverts by mutableIntStateOf(0)
+    protected val reverts get() = saves.reverts
+    /**
+     * True from [expectExternalChange] until a read started after it succeeds. Until then [state]
+     * may predate another screen's save, so an edit built on it could overwrite that save.
+     */
+    protected var awaitingRead by mutableStateOf(false)
         private set
-    private var queued: Workspace? = null
-    private var afterApply: (() -> Unit)? = null
+    private var staleBefore = 0
     private var reads = 0
     private val binding = RuntimeServiceBinding(this,
         onConnected = { connected = true; refresh() },
@@ -43,7 +55,7 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { WorkspaceRegistry.State.parse(service.workspacesJson) } }
             if (runtime === service && read == reads) result
-                .onSuccess { state = it; error = null }
+                .onSuccess { state = it; error = null; if (read > staleBefore) awaitingRead = false }
                 // A loaded list stays; the failure is shown on the page.
                 .onFailure { error = userFacingMessage(it, R.string.env_workspace_load_failed) }
         }
@@ -60,39 +72,14 @@ abstract class WorkspaceSettingsActivity : TerminalActivity() {
             if (message == null) done() else error = message
         }
     }
-    /**
-     * Saves [workspace] right away. Edits made while a save runs replace the queued copy and are
-     * saved next, so only the latest edit is written. A failure is shown on the page, drops the
-     * queued edit and any [afterApplying] action, and bumps [reverts] so the screen shows the saved copy.
-     */
-    protected fun apply(workspace: Workspace) {
-        queued = workspace
-        if (applying) return
-        val service = runtime ?: run {
-            queued = null
-            error = getString(R.string.runtime_disconnected)
-            reverts++
-            return
-        }
-        applying = true
-        lifecycleScope.launch {
-            var failed = false
-            while (!failed) {
-                val next = queued ?: break
-                queued = null
-                val result = withContext(Dispatchers.IO) { runCatching { service.saveWorkspace(next.json().toString()) } }
-                runtimeResultMessage(result, R.string.env_workspace_save_failed)?.let { error = it; failed = true }
-            }
-            applying = false
-            val action = afterApply
-            afterApply = null
-            if (failed) { queued = null; reverts++ } else action?.invoke()
-            refresh()
-        }
-    }
+    /** Saves [workspace] right away; see [ImmediateSaves]. */
+    protected fun apply(workspace: Workspace) = saves.apply(workspace)
     /** Runs [action] once queued edits are saved, so Back or Delete never overtakes them. */
-    protected fun afterApplying(action: () -> Unit) {
-        if (applying) afterApply = action else action()
+    protected fun afterApplying(action: () -> Unit) = saves.afterApplying(action)
+    /** Another screen is about to save this metadata: edits wait for a read made after it. */
+    protected fun expectExternalChange() {
+        staleBefore = reads
+        awaitingRead = true
     }
     /** Leaves after queued edits are saved, so the previous screen reads them. */
     protected fun leave() = afterApplying { finish() }

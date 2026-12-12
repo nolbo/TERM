@@ -314,7 +314,7 @@ class WorkspaceSettingsUiTest {
         } finally { assertEquals("", runtime.deleteWorkspace(workspace.id)) }
     }
 
-    @Test fun sharedFolderNameAndConnectionsAreDraftedTogetherAndKeepTheSameDataPath() = withRuntime { runtime ->
+    @Test fun sharedFolderNameAndConnectionsSaveAtOnceAndKeepTheSameDataPath() = withRuntime { runtime ->
         val environments = SessionProfiles(context).environments()
         val native = environments.first { it.runtime == EnvironmentRuntime.NATIVE }
         val rootless = environments.first { it.runtime == EnvironmentRuntime.ROOTLESS }
@@ -333,23 +333,28 @@ class WorkspaceSettingsUiTest {
                 text(label(R.string.shared_folder_list))
                 click(text(shared.name, scroll = true))
                 assertResumed(SharedFolderEditActivity::class.java)
+                assertNull("A saved folder has no Save action", find { it.contentDescription?.toString() == label(R.string.save) })
                 click(text(label(R.string.workspace_name)))
                 input("../bad")
                 node { it.text?.toString() == label(R.string.confirm) && !control(it).isEnabled }
                 input(shared.name + "Edited")
                 recreate(SharedFolderEditActivity::class.java)
                 assertEquals(shared.name + "Edited", field().text?.toString())
+                assertEquals("An open name dialog saves nothing", shared, SharedFolder.parse(folder(runtime, shared.id)!!))
                 click(text(label(R.string.confirm)))
+                await("Confirming the name saves it") { folder(runtime, shared.id)?.getString("name") == shared.name + "Edited" }
                 click(node(scroll = true) { it.text?.toString() == native.name && control(it).isClickable })
-                assertEquals(shared, SharedFolder.parse(folder(runtime, shared.id)!!))
+                await("Unchecking an environment saves the connection") {
+                    folder(runtime, shared.id)?.let(SharedFolder::parse)?.environments == setOf(rootless.id)
+                }
                 recreate(SharedFolderEditActivity::class.java)
                 text(shared.name + "Edited")
-                click(action(R.string.save))
-                await("Name and connections saved together") { folder(runtime, shared.id)?.getString("name") == shared.name + "Edited" }
                 val saved = folder(runtime, shared.id)!!
                 assertEquals(shared.copy(name = shared.name + "Edited", environments = setOf(rootless.id)), SharedFolder.parse(saved))
                 assertEquals(hostPath, saved.getString("hostPath"))
                 assertEquals("UI edits preserve folder identity and data", File(hostPath, "fixture.txt").readText())
+                click(action(R.string.back))
+                assertNull("Leaving a saved folder asks nothing", find { it.text?.toString() == label(R.string.profile_discard) })
                 text(label(R.string.shared_folder_list))
                 assertResumed(SharedFoldersActivity::class.java)
                 click(text(saved.getString("name"), scroll = true))

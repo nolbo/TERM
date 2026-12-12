@@ -23,12 +23,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Editing only owns the UI draft and its service binding, never files, sessions or jobs. */
+/**
+ * Edits a saved shared folder: each change is saved at once, and the page shows the runtime's copy
+ * once no save is running. It owns only its service binding, never files, sessions or jobs.
+ */
 class SharedFolderEditActivity : TerminalActivity() {
     private var snapshot by mutableStateOf<SharedFoldersSnapshot?>(null)
     private var error by mutableStateOf<String?>(null)
     private var saving by mutableStateOf(false)
     private var connected by mutableStateOf(false)
+    private var reads = 0
     private val binding = RuntimeServiceBinding(this,
         onConnected = {
             connected = true
@@ -40,6 +44,9 @@ class SharedFolderEditActivity : TerminalActivity() {
         },
         onBindFailed = { error = getString(R.string.runtime_disconnected) })
     private val runtime: IRuntimeService? get() = binding.runtime
+    private val saves = ImmediateSaves<dev.terminal.runtime.storage.SharedFolder>(lifecycleScope,
+        save = { folder -> run(R.string.env_shared_save_failed) { it.saveSharedFolder(folder.json().toString()) } },
+        onFailed = { error = it }, onFinished = { refresh() })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,9 +54,13 @@ class SharedFolderEditActivity : TerminalActivity() {
         compose {
             val persisted = snapshot?.folders?.firstOrNull { it.id == folderId }
             var encoded by rememberSaveable(folderId) { mutableStateOf<String?>(null) }
-            LaunchedEffect(persisted) {
-                // A reconnect refreshes access information without replacing the edit draft.
-                if (encoded == null && persisted != null) encoded = persisted.json().toString()
+            var generation by rememberSaveable(folderId) { mutableIntStateOf(0) }
+            val applying = saves.applying
+            LaunchedEffect(persisted, saves.reverts) {
+                if (persisted == null) return@LaunchedEffect
+                if (encoded == null) encoded = persisted.json().toString()
+                // Edits are saved as made: once none is running, show what the runtime holds.
+                else if (!applying) { encoded = persisted.json().toString(); generation++ }
             }
             val original = encoded
             val missing = snapshot != null && persisted == null
@@ -72,9 +83,16 @@ class SharedFolderEditActivity : TerminalActivity() {
                 }
             } else {
                 SharedFolderEditor(original, snapshot, error, saving,
-                    onSave = { folder -> mutate(R.string.env_shared_save_failed) { it.saveSharedFolder(folder.json().toString()) } },
-                    onDelete = { id -> mutate(R.string.env_shared_delete_failed) { it.deleteSharedFolder(id) } },
-                    onBack = { finish() }, canSubmit = connected && persisted != null,
+                    onSave = {}, immediate = true, generation = generation,
+                    onApply = { folder -> if (persisted != null) saves.apply(folder) },
+                    // The one-time copy into app-private storage keeps the page open.
+                    onConvert = { folder -> mutate(R.string.env_shared_save_failed, done = { refresh() }) {
+                        it.saveSharedFolder(folder.json().toString())
+                    } },
+                    onDelete = { id -> saves.afterApplying {
+                        mutate(R.string.env_shared_delete_failed, done = { setResult(RESULT_OK); finish() }) { it.deleteSharedFolder(id) }
+                    } },
+                    onBack = { saves.afterApplying { finish() } }, canSubmit = connected && persisted != null,
                     missing = missing, onErrorShown = { error = null })
             }
         }
@@ -88,34 +106,34 @@ class SharedFolderEditActivity : TerminalActivity() {
     private fun refresh() {
         // Without a service, Retry binds again; onConnected reads once it connects.
         val service = runtime ?: run { if (!binding.retry()) error = getString(R.string.runtime_disconnected); return }
+        // Only the latest read may replace the snapshot: an older one can predate a later save.
+        val read = ++reads
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { SharedFoldersSnapshot.parse(service.sharedFoldersJson) }
             }
             // A loaded snapshot stays when a later read fails.
-            if (runtime === service) result
+            if (runtime === service && read == reads) result
                 .onSuccess { snapshot = it }
                 .onFailure { error = userFacingMessage(it, R.string.env_shared_load_failed) }
         }
     }
 
-    /** [fallback] names the operation for failures without a service message. */
-    private fun mutate(fallback: Int, action: (IRuntimeService) -> String) {
-        val service = runtime ?: run { error = getString(R.string.runtime_disconnected); return }
+    /** Runs [action] on the service; returns the page message for a failure, or null. */
+    private suspend fun run(fallback: Int, action: (IRuntimeService) -> String): String? {
+        val service = runtime ?: return getString(R.string.runtime_disconnected)
+        if (snapshot?.folders?.none { it.id == intent.getStringExtra(EXTRA_ID) } != false) return getString(R.string.shared_folder_missing)
+        return runtimeResultMessage(withContext(Dispatchers.IO) { runCatching { action(service) } }, fallback)
+    }
+
+    /** A blocking operation (conversion or delete): the page waits for it. [fallback] names it. */
+    private fun mutate(fallback: Int, done: () -> Unit, action: (IRuntimeService) -> String) {
         if (saving) return
-        if (snapshot?.folders?.none { it.id == intent.getStringExtra(EXTRA_ID) } != false) {
-            error = getString(R.string.shared_folder_missing)
-            return
-        }
         saving = true
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { action(service) } }
-            val message = runtimeResultMessage(result, fallback)
+            val message = run(fallback, action)
             saving = false
-            if (message == null) {
-                setResult(RESULT_OK)
-                finish()
-            } else error = message
+            if (message == null) done() else error = message
         }
     }
 

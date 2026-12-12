@@ -27,6 +27,7 @@ class WorkspaceEditActivity : WorkspaceSettingsActivity() {
             onSave = { workspace -> mutate({ finish() }) { it.saveWorkspace(workspace.json().toString()) } },
             onDelete = { id -> afterApplying { mutate({ finish() }, R.string.env_workspace_delete_failed) { it.deleteWorkspace(id) } } },
             applying = applying, reverts = reverts, onApply = ::apply, onLaunchSaved = { refresh() },
+            onLaunchOpened = ::expectExternalChange, awaitingRead = awaitingRead,
             onRun = { workspace, launch ->
                 runCatching {
                     val store = SessionProfiles(this)

@@ -308,7 +308,7 @@ internal fun WorkspaceEditScreen(requestedId: String?, state: WorkspaceRegistry.
     error: String?, saving: Boolean, onSave: (Workspace) -> Unit, onDelete: (String) -> Unit,
     onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit, onErrorShown: () -> Unit = {},
     onRetry: () -> Unit = {}, applying: Boolean = false, reverts: Int = 0, onApply: (Workspace) -> Unit = {},
-    onLaunchSaved: () -> Unit = {}) {
+    onLaunchSaved: () -> Unit = {}, onLaunchOpened: () -> Unit = {}, awaitingRead: Boolean = false) {
     // Fetch by ID rather than putting the whole registry in Activity extras. A new workspace is a
     // draft that a later read never replaces. An existing one saves each change, so once no save is
     // running the runtime's copy is what the page shows (after a child edited it, or a save failed).
@@ -330,7 +330,7 @@ internal fun WorkspaceEditScreen(requestedId: String?, state: WorkspaceRegistry.
     }
     val source = encoded
     if (source != null) WorkspaceEditor(source, generation, profiles, error, saving, applying, onSave, onApply, onDelete, onRun, onBack, onErrorShown,
-        onLaunchSaved)
+        onLaunchSaved, onLaunchOpened, awaitingRead)
     else SettingsPageScaffold(stringResource(R.string.workspace_settings), onBack) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -349,11 +349,14 @@ internal fun WorkspaceEditScreen(requestedId: String?, state: WorkspaceRegistry.
 @Composable
 private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<SessionProfile>, error: String?, saving: Boolean,
     applying: Boolean, onSave: (Workspace) -> Unit, onApply: (Workspace) -> Unit, onDelete: (String) -> Unit,
-    onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit, onErrorShown: () -> Unit, onLaunchSaved: () -> Unit) {
+    onRun: (Workspace, WorkspaceLaunch) -> Unit, onBack: () -> Unit, onErrorShown: () -> Unit, onLaunchSaved: () -> Unit,
+    onLaunchOpened: () -> Unit, awaitingRead: Boolean) {
     val original = remember(encoded) { JSONObject(encoded) }
     val newItem = original.optBoolean("_new")
     // An existing workspace saves every change at once; only a new one keeps a draft for Save.
     val immediate = !newItem
+    // After a launch configuration saved the workspace, edits wait until this page has read it.
+    val editable = !saving && !awaitingRead
     var name by rememberSaveable(encoded, generation) { mutableStateOf(original.getString("name")) }
     var icon by rememberSaveable(encoded, generation) { mutableStateOf(original.getString("icon")) }
     var launches by rememberSaveable(encoded, generation) { mutableStateOf(original.getJSONArray("launches").toString()) }
@@ -396,6 +399,7 @@ private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<Ses
         if (applying) return@LaunchedEffect
         queuedLaunchDraft = null
         pendingLaunchId = JSONObject(draft).getString("id")
+        if (immediate) onLaunchOpened()
         // A saved workspace's configurations save themselves; a new workspace's return a draft.
         launchEditor.launch(WorkspaceLaunchEditActivity.intent(context, draft, original.getString("id").takeIf { immediate }))
     }
@@ -414,16 +418,16 @@ private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<Ses
         reorder = SettingsEditorReorder(editing = editing,
             onEditingChange = { editingLaunches = it }, scroll = scroll, onViewport = { viewport = it })) {
         ProfileSection(R.string.workspace_information) {
-            SettingsTextRow(R.string.workspace_name, name, enabled = !saving, valid = ::validWorkspaceName,
+            SettingsTextRow(R.string.workspace_name, name, enabled = editable, valid = ::validWorkspaceName,
                 confirmLabel = R.string.confirm) { if (it != name) change(newName = it) }
-            WorkspaceIconSetting(icon, enabled = !saving) { if (it != icon) change(newIcon = it) }
+            WorkspaceIconSetting(icon, enabled = editable) { if (it != icon) change(newIcon = it) }
         }
         if (original.getBoolean("temporary")) SettingsDescription(stringResource(R.string.workspace_promote))
         ProfileSection(R.string.workspace_launches) {
-            WorkspaceStartupLaunchesSetting(rows, profiles, enabled = !saving) { updated ->
+            WorkspaceStartupLaunchesSetting(rows, profiles, enabled = editable) { updated ->
                 if (updated != rows) change(newLaunches = updated)
             }
-            SettingsNavigationRow(stringResource(R.string.workspace_add_launch), enabled = !saving && profiles.isNotEmpty() && rows.size < 64,
+            SettingsNavigationRow(stringResource(R.string.workspace_add_launch), enabled = editable && profiles.isNotEmpty() && rows.size < 64,
                 leadingIcon = R.drawable.ic_material_symbol_add_24, onClick = {
                     editLaunch(JSONObject().put("id", UUID.randomUUID().toString()).put("name", "")
                         .put("profileId", profiles.first().id).put("directory", "").put("_new", true).toString())
@@ -433,7 +437,7 @@ private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<Ses
             // The list's own Edit/Done, like other settings lists; the page toolbar keeps Save and Delete.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SettingsSectionTitle(R.string.workspace_launch_list, Modifier.weight(1f))
-                dev.terminal.app.SettingsListEditButton(editing, { editingLaunches = it }, enabled = !saving)
+                dev.terminal.app.SettingsListEditButton(editing, { editingLaunches = it }, enabled = editable)
             }
             val launchProfiles = rows.associate { launch -> launch.id to profiles.firstOrNull { it.id == launch.profileId } }
             val names = rows.associate { launch -> launch.id to workspaceLaunchName(launch, launchProfiles[launch.id]) }
@@ -444,7 +448,7 @@ private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<Ses
                     change(newLaunches = ids.mapNotNull { byId[it] })
                 },
                 onEdit = { launch -> editLaunch(launch.json().toString()) },
-                itemId = { it.id }, itemName = { names.getValue(it.id) }, enabled = !saving,
+                itemId = { it.id }, itemName = { names.getValue(it.id) }, enabled = editable,
                 leadingIcon = { launch -> launchProfiles[launch.id]?.let { ProfileIcon(it.icon, it.runtime.wireName) } },
                 hasSupportingContent = { launch -> launch.name.isNotBlank() || launchProfiles[launch.id] == null },
                 supportingContent = { launch -> Text(launchProfiles[launch.id]?.name ?: missingProfile) },

@@ -20,49 +20,66 @@ import java.util.UUID
 /** Checks retirement of AVF connections while retaining public-to-private restoration. */
 @RunWith(AndroidJUnit4::class)
 class AvfSharedFolderUiTest {
-    @Test fun savingDropsRetiredAvfConnectionWithoutTouchingTheFolder() {
+    @Test fun anyChangeDropsRetiredAvfConnectionWithoutTouchingTheFolder() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
         val environment = Environment.create(SessionRuntime.AVF, "Private AVF")
         val folder = SharedFolder(UUID.randomUUID().toString(), "Code", setOf(environment.id))
         val snapshot = SharedFoldersSnapshot(listOf(folder), emptyMap(), listOf(environment))
-        var saved: SharedFolder? = null
+        var applied: SharedFolder? = null
         ActivityScenario.launch(ProfilesActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent {
                 DroidTheme { SharedFolderEditor(folder.json().toString(), snapshot, null, false,
-                    onSave = { saved = it }, onBack = {}) }
+                    onSave = { error("A saved folder has no page Save") }, onBack = {}, immediate = true,
+                    onApply = { applied = it }) }
             } }
-            val text = instrumentation.targetContext.getString(R.string.save)
+            assertNull("A saved folder has no Save action", find { it.contentDescription?.toString() == context.getString(R.string.save) })
+            assertTrue(button(context.getString(R.string.workspace_name)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val field = await { it.className?.toString() == "android.widget.EditText" }
+            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, android.os.Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Code2")
+            }))
+            await { it.className?.toString() == "android.widget.EditText" && it.text?.toString() == "Code2" }
+            assertTrue(button(context.getString(R.string.confirm)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             val deadline = SystemClock.elapsedRealtime() + 10_000
-            while (saved == null && SystemClock.elapsedRealtime() < deadline) {
-                instrumentation.waitForIdleSync()
-                instrumentation.uiAutomation.clearCache()
-                fun click(node: AccessibilityNodeInfo?): Boolean {
-                    if (node == null) return false
-                    if (node.isVisibleToUser && (node.text?.toString() == text || node.contentDescription?.toString() == text)) {
-                        var button: AccessibilityNodeInfo? = node
-                        while (button != null) {
-                            if (button.isClickable) {
-                                assertTrue(button.isEnabled)
-                                return button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            }
-                            button = button.parent
-                        }
-                    }
-                    return (0 until node.childCount).any { click(node.getChild(it)) }
-                }
-                click(instrumentation.uiAutomation.rootInActiveWindow)
-                SystemClock.sleep(50)
-            }
-            assertEquals(folder.copy(environments = emptySet()), saved)
+            while (applied == null && SystemClock.elapsedRealtime() < deadline) { instrumentation.waitForIdleSync(); SystemClock.sleep(50) }
+            // The retired AVF connection cannot be saved, so the first change drops it.
+            assertEquals(folder.copy(name = "Code2", environments = emptySet()), applied)
             instrumentation.waitForIdleSync()
             instrumentation.uiAutomation.clearCache()
             fun texts(node: AccessibilityNodeInfo?): List<String> = if (node == null) emptyList() else
                 listOfNotNull(node.text?.toString()) + (0 until node.childCount).flatMap { texts(node.getChild(it)) }
             val visible = texts(instrumentation.uiAutomation.rootInActiveWindow)
             assertFalse(visible.any { it.contains(environment.name) || it.contains(folder.guestPath) })
-            assertFalse(visible.contains(instrumentation.targetContext.getString(R.string.shared_to_vm)))
-            assertFalse(visible.contains(instrumentation.targetContext.getString(R.string.shared_from_vm)))
+            assertFalse(visible.contains(context.getString(R.string.shared_to_vm)))
+            assertFalse(visible.contains(context.getString(R.string.shared_from_vm)))
         }
+    }
+
+    private fun find(predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        instrumentation.uiAutomation.clearCache()
+        fun visit(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.isVisibleToUser && predicate(node)) return node
+            for (index in 0 until node.childCount) visit(node.getChild(index))?.let { return it }
+            return null
+        }
+        return visit(instrumentation.uiAutomation.rootInActiveWindow)
+    }
+    private fun await(predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            find(predicate)?.let { return it }
+            SystemClock.sleep(50)
+        }
+        error("Shared folder control missing")
+    }
+    private fun button(text: String): AccessibilityNodeInfo {
+        var node: AccessibilityNodeInfo? = await { it.text?.toString() == text || it.contentDescription?.toString() == text }
+        while (node != null && !node.isClickable) node = node.parent
+        return requireNotNull(node) { "$text is not a button" }
     }
     @Test fun avfOffersNoAndroidStoragePermissionControls() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -101,39 +118,12 @@ class AvfSharedFolderUiTest {
         val environment = Environment.create(SessionRuntime.AVF, "AVF conversion preview")
         val folder = SharedFolder(UUID.randomUUID().toString(), "Project", setOf(environment.id), androidStorage = true)
         val snapshot = SharedFoldersSnapshot(listOf(folder), emptyMap(), listOf(environment))
-        var saved = 0
-        fun find(text: String): AccessibilityNodeInfo? {
-            instrumentation.uiAutomation.clearCache()
-            fun visit(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-                if (node == null) return null
-                if (node.isVisibleToUser && (node.text?.toString() == text || node.contentDescription?.toString() == text)) return node
-                for (index in 0 until node.childCount) visit(node.getChild(index))?.let { return it }
-                return null
-            }
-            return visit(instrumentation.uiAutomation.rootInActiveWindow)
-        }
-        fun await(text: String): AccessibilityNodeInfo {
-            val deadline = SystemClock.elapsedRealtime() + 10_000
-            while (SystemClock.elapsedRealtime() < deadline) {
-                instrumentation.waitForIdleSync()
-                find(text)?.let { return it }
-                SystemClock.sleep(50)
-            }
-            error("Conversion control missing: $text")
-        }
-        fun button(text: String): AccessibilityNodeInfo {
-            var node: AccessibilityNodeInfo? = await(text)
-            while (node != null) {
-                if (node.isClickable) return node
-                node = node.parent
-            }
-            error("Conversion control is not a button")
-        }
+        var converted = 0
+        var applied = 0
         fun awaitDismissed(text: String) {
             val deadline = SystemClock.elapsedRealtime() + 10_000
             while (SystemClock.elapsedRealtime() < deadline) {
-                instrumentation.waitForIdleSync()
-                if (find(text) == null) return
+                if (find { it.text?.toString() == text } == null) return
                 SystemClock.sleep(50)
             }
             error("Conversion dialog did not close")
@@ -141,24 +131,29 @@ class AvfSharedFolderUiTest {
         ActivityScenario.launch(ProfilesActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent {
                 DroidTheme { SharedFolderEditor(folder.json().toString(), snapshot, null, false,
-                    onSave = { saved++ }, onBack = {}) }
+                    onSave = { error("A saved folder has no page Save") }, onBack = {}, immediate = true,
+                    onApply = { applied++ }, onConvert = { converted++ }) }
             } }
-            val save = button(context.getString(R.string.save))
-            assertEquals(android.os.Environment.isExternalStorageManager(), save.isEnabled)
-            if (save.isEnabled) {
-                assertTrue(save.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                await(context.getString(R.string.cancel))
-                assertEquals(0, saved)
-                // The first Save only opens consent; Cancel leaves the draft untouched.
+            val convert = context.getString(R.string.shared_folder_convert)
+            // Other edits wait for the conversion, which needs all-files access.
+            assertFalse(button(context.getString(R.string.workspace_name)).isEnabled)
+            val action = button(convert)
+            assertEquals(android.os.Environment.isExternalStorageManager(), action.isEnabled)
+            if (action.isEnabled) {
+                assertTrue(action.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                button(context.getString(R.string.cancel))
+                assertEquals(0, converted)
+                // The first tap only opens consent; Cancel converts nothing.
                 assertTrue(button(context.getString(R.string.cancel)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 awaitDismissed(context.getString(R.string.cancel))
-                assertEquals(0, saved)
-                assertTrue(button(context.getString(R.string.save)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                await(context.getString(R.string.cancel))
-                assertTrue(button(context.getString(R.string.save)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                assertEquals(0, converted)
+                assertTrue(button(convert).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                button(context.getString(R.string.cancel))
+                assertTrue(button(convert).performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 instrumentation.waitForIdleSync()
-                assertEquals(1, saved)
+                assertEquals(1, converted)
             }
+            assertEquals(0, applied)
         }
     }
 
