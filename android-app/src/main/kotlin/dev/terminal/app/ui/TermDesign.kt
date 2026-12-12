@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -158,11 +160,12 @@ private fun smooth(edge0: Float, edge1: Float, x: Float): Float {
 }
 
 /** An elongated light, stretched along the prompt's 135° flow. */
-private fun DrawScope.drawLight(center: Offset, radius: Float, light: TermGlowLight, scale: Float, stretch: Float = 1.45f) {
+private fun DrawScope.drawLight(center: Offset, radius: Float, light: TermGlowLight, scale: Float, stretch: Float = 1.45f,
+    angle: Float = 45f) {
     if (scale <= 0.001f || radius <= 0f) return
     val r = radius / stretch
     val brush = Brush.radialGradient(*glowStops(light, scale), center = center, radius = r)
-    withTransform({ rotate(45f, center); scale(stretch, 1f, center) }) { drawCircle(brush, r, center) }
+    withTransform({ rotate(angle, center); scale(stretch, 1f, center) }) { drawCircle(brush, r, center) }
 }
 
 /** Tileable film grain that keeps the low-alpha falloff from banding on 8-bit panels. */
@@ -182,11 +185,23 @@ private object TermGrain {
  * Draws the impression-moment light: a single key light at the top-start corner. [key] (0..1) lets
  * it form: the light grows out of the corner while its intensity rises.
  */
-internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, key: Float = 1f) {
+internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, key: Float = 1f, sweep: Float? = null) {
     val d = max(size.width, size.height)
     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-    // One light at the top-start corner only; the bottom of the screen stays plain.
-    drawLight(Offset(if (rtl) size.width * 0.96f else size.width * 0.04f, 0f), d * 0.7f * (0.45f + 0.55f * key), light, key)
+    val radius = d * 0.7f * (0.45f + 0.55f * key)
+    if (sweep == null) {
+        // One light at the top-start corner only; the bottom of the screen stays plain.
+        drawLight(Offset(if (rtl) size.width * 0.96f else size.width * 0.04f, 0f), radius, light, key)
+    } else {
+        // The light travels along the top edge: right corner -> spread over the whole top -> left
+        // corner -> whole top -> right. cos() eases it into each corner; passing the middle it lies
+        // flat and stretches across the top. It never moves down, so the bottom stays plain.
+        val phase = 2.0 * PI * sweep
+        val c = cos(phase).toFloat()
+        val spread = (1f - c * c)
+        drawLight(Offset(size.width * (0.5f + 0.46f * c), 0f), radius * (1f + 0.25f * spread), light,
+            key * (1f - 0.15f * spread), stretch = 1.45f + 1.2f * spread, angle = 180f - 45f * c)
+    }
     val grain = 0.035f * key.coerceAtMost(1f)
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
@@ -197,14 +212,25 @@ internal fun Modifier.termGlowBackground(light: TermGlowLight = TermGlowLight.Br
 
 /**
  * The no-session screen's light: when it appears, the key light grows out of the top-start corner,
- * rising once on a slow, critically damped spring
- * (no repeat, no shimmer). The system animator scale and "remove animations" apply as usual.
+ * rising once on a slow, critically damped spring, then drifts along the top edge (see drawTermGlow).
  */
 @Composable
 internal fun Modifier.termFormingGlow(light: TermGlowLight = TermGlowLight.Brand): Modifier {
     val key = remember { Animatable(0f) }
     LaunchedEffect(Unit) { key.animateTo(1f, spring(dampingRatio = 1f, stiffness = 28f)) }
-    return drawBehind { drawTermGlow(light, key.value) }
+    // After forming, the light drifts slowly along the top edge (one round trip per 28 s). With
+    // animations removed in system settings it stays at the start corner.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val animate = remember {
+        android.provider.Settings.Global.getFloat(context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    }
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    // Start at the top-start corner where the light first forms: left (phase 0.5) in LTR, right in RTL.
+    val start = if (rtl) 0f else 0.5f
+    val sweep = if (animate) rememberInfiniteTransition(label = "glowSweep").animateFloat(start, start + 1f,
+        infiniteRepeatable(tween(28_000, easing = LinearEasing)), label = "glowSweepPhase") else null
+    return drawBehind { drawTermGlow(light, key.value, sweep?.value ?: start) }
 }
 
 // ---------------------------------------------------------------- cells and loading
