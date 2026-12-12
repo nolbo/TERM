@@ -87,7 +87,7 @@ class AppInfoUiTest {
         for (name in listOf("TERM-GPL-3.0.txt", "AndroidX-Kotlin-Apache-2.0.txt", "Markwon-Apache-2.0.txt",
             "CommonMark-BSD-2-Clause.txt", "Commons-Compress-Apache-2.0.txt", "XZ-for-Java-0BSD.txt",
             "GoogleSans-OFL.txt", "GoogleSansCode-OFL.txt", "Pretendard-OFL.txt",
-            "material-symbols-Apache-2.0.txt", "proot-GPL-2.0-or-later.txt")) {
+            "proot-GPL-2.0-or-later.txt", "runtime-logos-NOTICE.txt")) {
             assertTrue("Missing bundled license: $name", "licenses/$name" in paths)
         }
         for (directory in listOf("iphone", "iphone-tools", "usb-serial", "java-resources/META-INF/androidx")) {

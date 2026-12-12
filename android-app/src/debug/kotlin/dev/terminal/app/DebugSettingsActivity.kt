@@ -123,13 +123,13 @@ class DebugSettingsActivity : TerminalActivity() {
                                     .putExtra(SetupActivity.EXTRA_SHOW_SETUP, true))
                             }
                             ActionRow(R.string.debug_recreate_activity, R.string.debug_recreate_activity_summary,
-                                R.drawable.ic_material_symbol_refresh_24) { recreate() }
+                                R.drawable.ic_term_refresh) { recreate() }
                         }
                     }
                     item {
                         Section(R.string.settings_diagnostics_title) {
                             ActionRow(R.string.debug_copy_info, R.string.debug_copy_info_summary,
-                                R.drawable.ic_material_symbol_content_copy_24) {
+                                R.drawable.ic_term_content_copy) {
                                 val report = info.joinToString("\n") { (label, value) -> "${getString(label)}: $value" }
                                 getSystemService(ClipboardManager::class.java)
                                     .setPrimaryClip(ClipData.newPlainText("TERM debug", report))
@@ -175,7 +175,7 @@ class DebugSettingsActivity : TerminalActivity() {
                                 save(experiments.copy(autoMemoryBalloon = it))
                             }
                             ActionRow(R.string.debug_bugreport_extract, R.string.debug_bugreport_extract_summary,
-                                R.drawable.ic_material_symbol_chevron_right_24) {
+                                R.drawable.ic_term_chevron_right) {
                                 if (!bugreportExtracting) pickBugreport.launch(arrayOf("application/zip",
                                     "application/x-zip-compressed", "application/octet-stream"))
                             }
@@ -205,7 +205,7 @@ class DebugSettingsActivity : TerminalActivity() {
 
     @Composable
     private fun NavigationRow(title: Int, summary: Int, onClick: () -> Unit) =
-        ActionRow(title, summary, R.drawable.ic_material_symbol_chevron_right_24, onClick)
+        ActionRow(title, summary, R.drawable.ic_term_chevron_right, onClick)
 
     @Composable
     private fun ActionRow(title: Int, summary: Int, icon: Int, onClick: () -> Unit) {

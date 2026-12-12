@@ -156,8 +156,8 @@ private fun SessionArea(tabs: @Composable () -> Unit) {
             Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 10.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Ico(R.drawable.ic_material_symbol_layers_24, size = 20.dp)
-            Ico(R.drawable.ic_material_symbol_settings_24, size = 20.dp)
+            Ico(R.drawable.ic_term_layers, size = 20.dp)
+            Ico(R.drawable.ic_term_settings, size = 20.dp)
         }
     }
 }
@@ -196,7 +196,7 @@ private fun EmptyMock() {
             Spacer(Modifier.height(10.dp))
             if (connecting) CellLoadingIndicator(size = 40.dp)
             else Button(onClick = { connecting = true }, shapes = ButtonDefaults.shapes()) {
-                Ico(R.drawable.ic_material_symbol_add_24, MaterialTheme.colorScheme.onPrimary, 18.dp)
+                Ico(R.drawable.ic_term_add, MaterialTheme.colorScheme.onPrimary, 18.dp)
                 Spacer(Modifier.width(8.dp)); Text("새 세션")
             }
         }
@@ -301,7 +301,7 @@ private fun InstallMock() {
     Column(Modifier.fillMaxSize().glowBackground(GlowLights.Complete, visible = step >= 4).padding(top = 36.dp)) {
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-                Ico(R.drawable.ic_material_symbol_arrow_back_24)
+                Ico(R.drawable.ic_term_arrow_back)
             }
         }
         Text("Debian 13 설치", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 16.dp))
@@ -311,7 +311,7 @@ private fun InstallMock() {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                    Ico(R.drawable.ic_material_symbol_dns_24)
+                    Ico(R.drawable.ic_term_dns)
                 }
                 Column(Modifier.weight(1f)) {
                     Text("Debian 13 (trixie)", style = MaterialTheme.typography.titleMedium)
@@ -351,7 +351,7 @@ private fun SettingsMock() {
     Column(Modifier.fillMaxSize().padding(top = 36.dp)) {
         Row(Modifier.padding(horizontal = 8.dp)) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-                Ico(R.drawable.ic_material_symbol_arrow_back_24)
+                Ico(R.drawable.ic_term_arrow_back)
             }
         }
         Text("설정", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 12.dp))
@@ -370,7 +370,7 @@ private fun SettingsMock() {
                         Text(t, style = MaterialTheme.typography.titleMedium)
                         Text(s, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (selectedEnv == i) Ico(R.drawable.ic_material_symbol_check_24, MaterialTheme.colorScheme.primary, 20.dp)
+                    if (selectedEnv == i) Ico(R.drawable.ic_term_check, MaterialTheme.colorScheme.primary, 20.dp)
                 }
             }
             Spacer(Modifier.height(12.dp))

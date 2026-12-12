@@ -153,7 +153,6 @@ class AppInfoActivity : TerminalActivity() {
         "licenses/AndroidX-Kotlin-Apache-2.0.txt" -> "AndroidX · Kotlin · kotlinx.coroutines"
         "licenses/TERM-GPL-3.0.txt" -> stringResource(R.string.app_name)
         "licenses/Termux-terminal-Apache-2.0.txt" -> "Termux terminal-view · terminal-emulator"
-        "licenses/material-symbols-Apache-2.0.txt" -> "Material Symbols"
         "licenses/lucide-LICENSE.txt" -> "Lucide · Feather"
         "licenses/rootless-THIRD-PARTY-NOTICES.txt" -> stringResource(R.string.license_rootless_notices)
         "licenses/runtime-logos-NOTICE.txt" -> stringResource(R.string.license_runtime_logos)

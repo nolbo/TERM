@@ -277,15 +277,23 @@ def vector(strokes, dots, mirrored):
     return "\n".join(lines) + "\n"
 
 
+def all_icons():
+    """The UI set plus the selectable library; a UI icon wins if a library name repeats it."""
+    import term_icon_library
+    library = term_icon_library.build(sys.modules[__name__])
+    return {**library, **ICONS}
+
+
 def main(dirs):
     if not dirs:
         sys.exit(__doc__)
+    icons = all_icons()
     for d in dirs:
         out = Path(d)
         out.mkdir(parents=True, exist_ok=True)
-        for name, (strokes, dots, mirrored) in ICONS.items():
+        for name, (strokes, dots, mirrored) in icons.items():
             (out / f"ic_term_{name}.xml").write_text(vector(strokes, dots, mirrored))
-        print(f"{len(ICONS)} icons -> {out}")
+        print(f"{len(icons)} icons -> {out}")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Labels for the Material Symbols icon choices (accessibility names and category titles). -->
+<!-- Labels for the built-in TERM library icon choices (accessibility names and category titles). -->
 <resources>
     <string name="icon_category_imported">추가한 이미지</string>
     <string name="icon_category_basic">기본</string>

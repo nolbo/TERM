@@ -8,7 +8,7 @@ object BuiltInIcon {
         "native", "rootless", "debian", "ubuntu", "arch", "avf",
         "cloud", "code", "rocket_launch", "science", "palette", "construction", "folder",
         "sports_esports", "menu_book", "pets", "public", "star", "bolt", "lightbulb",
-        // Material Symbols Rounded additions; identities are stable once released.
+        // Library additions; identities are stable once released.
         "code_blocks", "data_object", "data_array", "bug_report", "api", "integration_instructions", "developer_mode", "developer_board",
         "javascript", "html", "css", "function", "schema", "account_tree", "commit", "merge",
         "fork_right", "difference", "build", "handyman", "webhook", "token", "database", "dns",

@@ -1,19 +1,14 @@
-Debian Open Use Logo (without wordmark)
-Copyright (c) 1999 Software in the Public Interest, Inc.
-Original design: Raul Silva.
-Source: https://www.debian.org/logos/openlogo-nd.svg
-License: Creative Commons Attribution-ShareAlike 3.0 Unported
-https://creativecommons.org/licenses/by-sa/3.0/
-Terms and attribution: https://www.debian.org/logos/
-Adaptation: original path geometry converted to Android VectorDrawable,
-uniformly sized and centered in a square viewport, with a monochrome UI tint.
-The adapted Debian icon is distributed under the same CC-BY-SA-3.0 license.
+Runtime and distribution marks
 
-Ubuntu Circle of Friends (2022)
-Copyright Canonical Ltd.
-Source: https://assets.ubuntu.com/v1/ce518a18-CoF-2022_solid+O.svg
-Brand resources: https://design.ubuntu.com/resources
-Adaptation: original circle/path geometry converted to Android VectorDrawable,
-uniformly sized and centered in a square viewport, with a monochrome UI tint.
-Ubuntu and Circle of Friends are trademarks of Canonical Ltd.
-Used to identify the Ubuntu runtime; no endorsement is implied.
+TERM draws its runtime marks (Android, Userspace Linux, Debian, Ubuntu, Arch Linux) itself as
+monochrome line icons in the TERM icon style. They are simplified original drawings that evoke
+each project's identity; no original logo artwork or path geometry is included.
+
+Android is a trademark of Google LLC.
+Linux is the registered trademark of Linus Torvalds in the U.S. and other countries.
+Debian is a registered trademark of Software in the Public Interest, Inc.
+Ubuntu is a trademark of Canonical Ltd.
+Arch Linux is a trademark of the Arch Linux project (Software in the Public Interest, Inc.).
+
+The marks are used only to identify the corresponding runtime or distribution;
+no endorsement by any of these projects is implied.

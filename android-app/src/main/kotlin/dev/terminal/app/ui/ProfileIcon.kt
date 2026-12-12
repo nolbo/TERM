@@ -29,38 +29,38 @@ import kotlinx.coroutines.withContext
 private val iconCache = LruCache<String, ImageBitmap>(64)
 
 internal fun profileIconDrawable(id: String): Int = when (id) {
-    "auto" -> R.drawable.ic_material_symbol_auto_awesome_24
-    "team_dashboard" -> R.drawable.ic_material_symbol_team_dashboard_24
-    "folder_shared" -> R.drawable.ic_material_symbol_folder_shared_24
-    "layers" -> R.drawable.ic_material_symbol_layers_24
-    "deployed_code" -> R.drawable.ic_material_symbol_deployed_code_24
-    "lan" -> R.drawable.ic_material_symbol_lan_24
-    "native" -> R.drawable.ic_runtime_native
-    "rootless" -> R.drawable.ic_runtime_rootless_group
-    "debian" -> R.drawable.ic_runtime_debian
-    "ubuntu" -> R.drawable.ic_runtime_ubuntu
-    "arch" -> R.drawable.ic_runtime_arch
-    "avf", "memory" -> R.drawable.ic_material_symbol_memory_24
-    "keyboard" -> R.drawable.ic_material_symbol_keyboard_24
-    "settings" -> R.drawable.ic_material_symbol_settings_24
-    "search" -> R.drawable.ic_material_symbol_search_24
-    "download" -> R.drawable.ic_material_symbol_download_24
-    "check" -> R.drawable.ic_material_symbol_check_circle_24
-    "cloud" -> R.drawable.ic_material_symbol_cloud_24
-    "code" -> R.drawable.ic_material_symbol_code_24
-    "rocket_launch" -> R.drawable.ic_material_symbol_rocket_launch_24
-    "science" -> R.drawable.ic_material_symbol_science_24
-    "palette" -> R.drawable.ic_material_symbol_palette_24
-    "construction" -> R.drawable.ic_material_symbol_construction_24
-    "folder" -> R.drawable.ic_material_symbol_folder_24
-    "sports_esports" -> R.drawable.ic_material_symbol_sports_esports_24
-    "menu_book" -> R.drawable.ic_material_symbol_menu_book_24
-    "pets" -> R.drawable.ic_material_symbol_pets_24
-    "public" -> R.drawable.ic_material_symbol_public_24
-    "star" -> R.drawable.ic_material_symbol_star_24
-    "bolt" -> R.drawable.ic_material_symbol_bolt_24
-    "lightbulb" -> R.drawable.ic_material_symbol_lightbulb_24
-    else -> BuiltInIconCatalog.symbols[id]?.first ?: R.drawable.ic_material_symbol_terminal_24
+    "auto" -> R.drawable.ic_term_auto_awesome
+    "team_dashboard" -> R.drawable.ic_term_team_dashboard
+    "folder_shared" -> R.drawable.ic_term_folder_shared
+    "layers" -> R.drawable.ic_term_layers
+    "deployed_code" -> R.drawable.ic_term_deployed_code
+    "lan" -> R.drawable.ic_term_lan
+    "native" -> R.drawable.ic_term_runtime_native
+    "rootless" -> R.drawable.ic_term_runtime_rootless_group
+    "debian" -> R.drawable.ic_term_runtime_debian
+    "ubuntu" -> R.drawable.ic_term_runtime_ubuntu
+    "arch" -> R.drawable.ic_term_runtime_arch
+    "avf", "memory" -> R.drawable.ic_term_memory
+    "keyboard" -> R.drawable.ic_term_keyboard
+    "settings" -> R.drawable.ic_term_settings
+    "search" -> R.drawable.ic_term_search
+    "download" -> R.drawable.ic_term_download
+    "check" -> R.drawable.ic_term_check_circle
+    "cloud" -> R.drawable.ic_term_cloud
+    "code" -> R.drawable.ic_term_code
+    "rocket_launch" -> R.drawable.ic_term_rocket_launch
+    "science" -> R.drawable.ic_term_science
+    "palette" -> R.drawable.ic_term_palette
+    "construction" -> R.drawable.ic_term_construction
+    "folder" -> R.drawable.ic_term_folder
+    "sports_esports" -> R.drawable.ic_term_sports_esports
+    "menu_book" -> R.drawable.ic_term_menu_book
+    "pets" -> R.drawable.ic_term_pets
+    "public" -> R.drawable.ic_term_public
+    "star" -> R.drawable.ic_term_star
+    "bolt" -> R.drawable.ic_term_bolt
+    "lightbulb" -> R.drawable.ic_term_lightbulb
+    else -> BuiltInIconCatalog.symbols[id]?.first ?: R.drawable.ic_term_terminal
 }
 
 /** All surfaces share sizing and tint policy; full-color imports never get a tint filter. */

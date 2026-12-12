@@ -576,10 +576,31 @@ fun ComponentsPage() {
                 }
             }
         }
+        SpecCard("아이콘 라이브러리", caption = "프로필·워크스페이스에서 고를 수 있는 아이콘과 런타임 마크(Android · Userspace Linux · Debian · Ubuntu · Arch)도 같은 규칙으로 다시 그렸다. 브랜드 마크는 원본 로고를 옮기지 않고 그 브랜드를 알아보게 하는 형태 하나만 남겨 TERM 선으로 그린다.") {
+            val ui = remember { setOf("add", "remove", "close", "check", "check_circle", "chevron_right", "expand_more", "chevron_line_down", "arrow_back", "more_vert", "delete", "download", "content_copy", "save", "play_arrow", "stop", "refresh", "search", "settings", "layers", "team_dashboard", "deployed_code", "terminal", "science", "memory", "lan", "code", "visibility", "visibility_off", "undo", "monitoring", "link", "language", "folder_data", "filter_alt", "edit", "block", "app_info", "terminal_single", "terminal_split", "toolbar_drag", "toolbar_edit", "toolbar_remove") }
+            val library = remember {
+                R.drawable::class.java.fields.map { it.name to it.getInt(null) }
+                    .filter { (n, _) -> n.startsWith("ic_term_") && n.removePrefix("ic_term_") !in ui }
+                    .sortedWith(compareBy({ !it.first.startsWith("ic_term_runtime_") }, { it.first }))
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                library.forEach { (field, id) ->
+                    val name = field.removePrefix("ic_term_")
+                    Column(Modifier.width(60.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(13.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center) {
+                            Icon(painterResource(id), contentDescription = name, modifier = Modifier.size(32.dp))
+                        }
+                        Text(name.removePrefix("runtime_"), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
         SpecCard("M3 컴포넌트 그대로", caption = "버튼·진행 막대·스위치·칩은 M3 Expressive 기본 컴포넌트를 형태와 동작 그대로 쓴다. TERM이 더하는 것은 컴포넌트가 놓이는 배경과 테두리뿐이다.") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {}, shapes = ButtonDefaults.shapes()) {
-                    Icon(painterResource(R.drawable.ic_material_symbol_add_24), null, Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_term_add), null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp)); Text("새 세션")
                 }
                 FilledTonalButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("Tonal") }
@@ -652,7 +673,7 @@ fun ComponentsPage() {
                         Text(t, style = MaterialTheme.typography.titleMedium)
                         Text(s, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (selected == i) Icon(painterResource(R.drawable.ic_material_symbol_check_24), null, Modifier.size(20.dp))
+                    if (selected == i) Icon(painterResource(R.drawable.ic_term_check), null, Modifier.size(20.dp))
                 }
             }
         }

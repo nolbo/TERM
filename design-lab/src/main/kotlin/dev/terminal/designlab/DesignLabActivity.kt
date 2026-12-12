@@ -42,12 +42,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 
 private enum class Section(val label: String, val icon: Int) {
-    Overview("개요", R.drawable.ic_material_symbol_interests_24),
-    Anatomy("해부", R.drawable.ic_material_symbol_tune_24),
-    Motion("모션", R.drawable.ic_material_symbol_play_arrow_24),
-    Color("색", R.drawable.ic_material_symbol_palette_24),
-    Components("부품", R.drawable.ic_material_symbol_widgets_24),
-    Mockups("시안", R.drawable.ic_material_symbol_terminal_24),
+    Overview("개요", R.drawable.ic_term_interests),
+    Anatomy("해부", R.drawable.ic_term_tune),
+    Motion("모션", R.drawable.ic_term_play_arrow),
+    Color("색", R.drawable.ic_term_palette),
+    Components("부품", R.drawable.ic_term_widgets),
+    Mockups("시안", R.drawable.ic_term_terminal),
 }
 
 class DesignLabActivity : ComponentActivity() {
@@ -91,7 +91,7 @@ private fun DesignLab(initial: Section, dark: Boolean, onToggleTheme: () -> Unit
             onClick = onToggleTheme, shapes = IconButtonDefaults.shapes(),
             modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 16.dp, end = 16.dp),
         ) {
-            Icon(painterResource(if (dark) R.drawable.ic_material_symbol_sunny_24 else R.drawable.ic_material_symbol_dark_mode_24),
+            Icon(painterResource(if (dark) R.drawable.ic_term_sunny else R.drawable.ic_term_dark_mode),
                 contentDescription = if (dark) "라이트 테마" else "다크 테마")
         }
     } }
