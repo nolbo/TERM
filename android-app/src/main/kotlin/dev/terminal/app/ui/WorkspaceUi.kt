@@ -64,11 +64,13 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
     val anchorPosition = remember(menuEdgeMargin, abovePosition) {
         MenuAnchorPosition.Custom(
             xCandidates = {
+                // The menu's start edge lines up with the Workspace button's start edge; the window edge
+                // only limits it when the button sits closer to the edge than the menu can.
                 val start = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left
                     else anchorBounds.right - menuSize.width
-                val end = (windowSize.width - menuSize.width - menuEdgeMargin).coerceAtLeast(menuEdgeMargin)
-                // Edge anchors can fail Material's margin checks and fall back to the window centre.
-                intListOf(start.coerceIn(menuEdgeMargin, end))
+                val end = (windowSize.width - menuSize.width).coerceAtLeast(0)
+                // A single candidate keeps Material from falling back to the window centre.
+                intListOf(start.coerceIn(0, end))
             },
             yCandidates = {
                 intListOf(abovePosition.calculatePosition(anchorBounds, windowSize, layoutDirection, menuSize).y)
