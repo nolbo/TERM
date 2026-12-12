@@ -99,14 +99,10 @@ object TermCell {
     val Chevron = listOf(0 to 0, 1 to 1, 2 to 2, 1 to 3, 0 to 4)
 }
 
-/** Gradient vocabulary: screen backgrounds and brand marks only. Components stay solid. */
+/** Brand-mark gradients (logo and channel marks). Screen light is Glow.kt; components stay solid. */
 enum class TermGradient(val label: String, val stops: List<Color>, val role: String) {
     Prompt("Prompt", listOf(Color(0xFFF1F3F5), TermKeys.Primary.tone(86), TermKeys.Primary.tone(68)),
         "브랜드 마크 전용 — 실행 화면과 아이콘"),
-    Signal("Signal", listOf(TermKeys.Primary.tone(70), TermKeys.Tertiary.tone(78)),
-        "상태 — 진행 중인 화면의 ambient 배경 색"),
-    Ember("Ember", listOf(TermKeys.Error.tone(78), TermKeys.Warning.tone(76)),
-        "상태 — 오류 화면의 ambient 배경 색"),
     // Channel badges keep each channel's hue but drop its neon chroma: low-saturation,
     // near-equal lightness stops so a badge reads as a tint, not a highlight.
     Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFFB4BAC3)), "정식 채널 아이콘 마크"),
@@ -125,14 +121,6 @@ enum class TermGradient(val label: String, val stops: List<Color>, val role: Str
 
     fun horizontal(): Brush = Brush.horizontalGradient(stops)
 }
-
-/** Ambient wash: the only gradient allowed on large surfaces, capped at 8 % alpha. */
-fun ambientWash(size: Size, color: Color = TermKeys.Primary.tone(70), alpha: Float = 0.08f): Brush =
-    Brush.radialGradient(
-        listOf(color.copy(alpha = alpha.coerceAtMost(0.08f)), Color.Transparent),
-        center = Offset(size.width * 0.15f, 0f),
-        radius = size.maxDimension * 0.9f,
-    )
 
 /**
  * Named cell motions. Values are Material 3 Expressive spring tokens

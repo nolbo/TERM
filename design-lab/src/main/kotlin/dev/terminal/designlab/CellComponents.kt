@@ -160,21 +160,9 @@ fun LinkIndicator(state: LinkState, modifier: Modifier = Modifier, size: Dp = 24
     }
 }
 
-/** States a screen can be in. Expressed only by the screen-level ambient background. */
+/** States a screen can be in. Expressed only by the screen background light ([glowBackground]). */
 enum class SurfaceState(val label: String, val role: ((ColorScheme) -> Color)?) {
     Idle("대기", null), Active("진행 중", { it.primary }), Error("오류", { it.error }),
-}
-
-/**
- * Screen-level state backdrop: the ambient wash takes the state colour (at most 8 %) and fades
- * back to neutral when the state ends. Use on a screen root only, never on a component.
- */
-@Composable
-fun Modifier.screenStateWash(state: SurfaceState): Modifier {
-    val scheme = MaterialTheme.colorScheme
-    val strength by animateFloatAsState(if (state.role == null) 0f else 1f, TermMotion.tint(), label = "wash")
-    val color by animateColorAsState(state.role?.invoke(scheme) ?: scheme.primary, TermMotion.tint(), label = "washColor")
-    return drawBehind { if (strength > 0.01f) drawRect(ambientWash(size, color, 0.08f * strength)) }
 }
 
 /** Channel badge: a solid chip; only the mark carries its channel's icon colours. */
