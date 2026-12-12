@@ -437,9 +437,10 @@ fun RenameSessionDialog(
 fun TerminalEmptyState(
     status: String?,
     error: String?,
-    onNewSession: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Only the title, plus connection status or the last error when present. New sessions start
+    // from the session area (new session button / tab screen), so the page has no action of its own.
     // Scrolls on short or landscape windows; the caller keeps it above the toolbar sheet.
     BoxWithConstraints(modifier.fillMaxSize()) {
         Column(
@@ -450,20 +451,6 @@ fun TerminalEmptyState(
         ) {
             Text(stringResource(R.string.empty_terminal_title), style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.empty_terminal_message),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(24.dp))
-            Button(onClick = onNewSession, shapes = ButtonDefaults.shapes()) {
-                Icon(painterResource(R.drawable.ic_term_add), contentDescription = null,
-                    modifier = Modifier.size(ButtonDefaults.IconSize))
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text(stringResource(R.string.new_session))
-            }
             // Blue marks the in-progress connection; failures use the error colour.
             status?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.height(16.dp))

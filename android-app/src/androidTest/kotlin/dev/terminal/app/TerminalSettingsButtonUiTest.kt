@@ -44,7 +44,7 @@ class TerminalSettingsButtonUiTest {
                     activity.setContent {
                         DroidTheme { TerminalHapticFeedbackProvider {
                             Column(Modifier.fillMaxSize()) {
-                                if (mode == null) Box(Modifier.weight(1f)) { TerminalEmptyState(status = null, error = null, onNewSession = {}) }
+                                if (mode == null) Box(Modifier.weight(1f)) { TerminalEmptyState(status = null, error = null) }
                                 else Spacer(Modifier.weight(1f))
                                 TerminalToolbar(ToolbarConfig(tools = listOf(SESSIONS_TOOL)), mode ?: ToolbarSheetMode.Default,
                                     {}, 400.dp, TerminalChromeColors(Color.Black)) { _, active ->

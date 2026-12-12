@@ -1306,7 +1306,7 @@ class MainActivity : TerminalActivity() {
                 }
             }
             if (activeSessionId == null) {
-                TerminalEmptyState(connectionStatus, runtimeError, onNewSession = ::showSessionProfilePicker,
+                TerminalEmptyState(connectionStatus, runtimeError,
                     modifier = Modifier.fillMaxSize().aboveBottomInset { toolbarHeight.intValue }
                         .padding(top = sessionAreaReserved).windowInsetsPadding(sideInsets))
             }
