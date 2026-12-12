@@ -447,7 +447,15 @@ internal fun FloatingSessionBar(
                         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                         onTabs()
                     }
-                    TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
+                    // Like the Workspace button, settings leave the session area while the filter has
+                    // tabs (the tab overview keeps its own settings button); the pill shrinks from its end.
+                    AnimatedVisibility(displayed.isEmpty(),
+                        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                            expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec(), expandFrom = Alignment.End),
+                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                            shrinkHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec(), shrinkTowards = Alignment.End)) {
+                        TerminalSettingsButton(onSettings, enabled = active && displayed.isEmpty(), tint = colors.appBarIcon)
+                    }
                 }
             }
         }

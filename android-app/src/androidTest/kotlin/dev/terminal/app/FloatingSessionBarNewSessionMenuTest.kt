@@ -91,12 +91,14 @@ class FloatingSessionBarNewSessionMenuTest {
         }
     }
 
-    @Test fun workspaceButtonIsHiddenWhileTheFilterHasTabs() {
+    @Test fun workspaceAndSettingsButtonsAreHiddenWhileTheFilterHasTabs() {
         val sessions = mutableStateOf(emptyList<SessionUi>())
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             var selector = ""
+            var settings = ""
             scenario.onActivity { activity ->
                 selector = activity.getString(R.string.workspace_selector, "Project")
+                settings = activity.getString(R.string.settings)
                 activity.setContent {
                     DroidTheme { TerminalHapticFeedbackProvider {
                         FloatingSessionBar(sessions = sessions.value, activeSessionId = sessions.value.firstOrNull()?.id,
@@ -111,15 +113,19 @@ class FloatingSessionBarNewSessionMenuTest {
             }
             settle()
             assertNotNull("An empty Workspace shows its button", find { it.contentDescription?.toString() == selector })
+            assertNotNull("An empty Workspace shows settings", find { it.contentDescription?.toString() == settings })
             scenario.onActivity { sessions.value = listOf(SessionUi("menu-session", "NATIVE", "Menu tab", "RUNNING")) }
             settle()
             assertNotNull("The tab is shown", find { it.text?.toString()?.contains("Menu tab") == true ||
                 it.contentDescription?.toString()?.contains("Menu tab") == true })
             assertNull("A Workspace with tabs hides its button", find { it.contentDescription?.toString() == selector })
+            assertNull("A Workspace with tabs hides the settings button", find { it.contentDescription?.toString() == settings })
             scenario.onActivity { sessions.value = emptyList() }
             settle()
             assertNotNull("The button returns when the Workspace is empty again",
                 find { it.contentDescription?.toString() == selector })
+            assertNotNull("Settings return when the Workspace is empty again",
+                find { it.contentDescription?.toString() == settings })
         }
     }
 
