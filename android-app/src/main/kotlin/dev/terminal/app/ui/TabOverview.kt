@@ -397,7 +397,8 @@ private fun TabBarItem(
     val foreground = when {
         focused -> colors.selectedTabContent
         inSelectedGroup -> colors.unfocusedSplitTabContent
-        else -> colors.foreground
+        // Like unselected tabs in the session area: muted, yet kept readable against the canvas.
+        else -> colors.unselectedTabContent
     }
     val supporting = if (inSelectedGroup) colors.selectedTabSupporting else colors.unselectedTabContent
     val pill = height / 2
