@@ -255,9 +255,8 @@ private fun TabOverviewTopBar(
             }
         }
         Box(Modifier.weight(1f)) {
-            FloatingSessionSurface(colors, RoundedCornerShape(24.dp), Modifier.width(IntrinsicSize.Max)) {
-                WorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon,
-                    showName = true)
+            FloatingSessionSurface(colors, RoundedCornerShape(24.dp)) {
+                AnimatedWorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon)
             }
         }
         FloatingSessionSurface(colors, RoundedCornerShape(50)) {

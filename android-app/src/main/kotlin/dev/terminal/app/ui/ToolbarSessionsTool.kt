@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -383,16 +384,16 @@ internal fun FloatingSessionBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // Only the Workspace-specific tabs restart per Workspace; the trailing pill persists so
             // its actions can animate as the Workspace changes.
-            key(workspaceState.selected) { if (displayed.isEmpty()) {
-                // Without tabs the Workspace name has room, as in the former empty header.
+            if (displayed.isEmpty()) {
+                // Without tabs the Workspace name has room, as in the former empty header. The button
+                // stays composed across Workspaces so its width can follow each name.
                 Box(Modifier.weight(1f)) {
-                    FloatingSessionSurface(colors, RoundedCornerShape(24.dp),
-                        Modifier.width(IntrinsicSize.Max).observeTouch(interaction)) {
-                        WorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon,
-                            showName = true)
+                    FloatingSessionSurface(colors, RoundedCornerShape(24.dp), Modifier.observeTouch(interaction)) {
+                        AnimatedWorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace,
+                            colors.appBarIcon)
                     }
                 }
-            } else {
+            } else key(workspaceState.selected) {
                 // With tabs the Workspace button is hidden and the tabs use its space; Workspaces
                 // are still switched from the tab overview.
                 // No box around the tabs: each tab is its own pill, and the scroll edges fade the
@@ -436,7 +437,7 @@ internal fun FloatingSessionBar(
                             doubleClickLabel = collapseLabel)
                     }
                 }
-            } }
+            }
             // The trailing actions share one pill. Running the Workspace's startup launches grows in
             // from the pill's start (and shrinks away) as Workspaces change; the pill follows its width.
             FloatingSessionSurface(colors, RoundedCornerShape(50), Modifier.observeTouch(interaction)) {
@@ -506,6 +507,18 @@ internal fun FloatingSessionBar(
 internal val FloatingSessionShadow = 3.dp
 /** Room above and below floating tabs so their clipped slots keep the whole shadow. */
 private val FloatingTabShadowRoom = 6.dp
+
+/**
+ * The Workspace selector with its name, sized to the name: switching Workspaces resizes it with
+ * the theme's spatial motion. Inside a floating surface, the surface's outline follows the width.
+ */
+@Composable
+internal fun AnimatedWorkspaceSelector(state: dev.terminal.runtime.workspace.WorkspaceRegistry.State, enabled: Boolean,
+    select: (String) -> Unit, create: (String) -> Unit, tint: Color) {
+    Box(Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()).width(IntrinsicSize.Max)) {
+        WorkspaceSelector(state, enabled, select, create, tint, showName = true)
+    }
+}
 
 /** Reports each touch that starts on this element before its children handle it; consumes nothing. */
 private fun Modifier.observeTouch(onTouch: () -> Unit): Modifier = pointerInput(onTouch) {
