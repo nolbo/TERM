@@ -176,6 +176,10 @@ def _deployed_code():
     return [poly(hexagon, R_SM, closed=True), poly([left, centre, right], R_SM), line(c[0], c[1], bottom[0], bottom[1])]
 
 
+_LAYER = [(12, 4.5), (20.25, 9), (12, 13.5), (3.75, 9)]
+_LAYER_TIP_L = rounded_tip(_LAYER[3], _LAYER[2], _LAYER[0], R_MD)
+_LAYER_TIP_R = rounded_tip(_LAYER[1], _LAYER[0], _LAYER[2], R_MD)
+
 EYE = "M2.75,12C5.5,7 8.5,5.25 12,5.25C15.5,5.25 18.5,7 21.25,12C18.5,17 15.5,18.75 12,18.75C8.5,18.75 5.5,17 2.75,12Z"
 PENCIL = poly([(4.5, 19.5), (5, 15.75), (15.25, 5.5), (18.5, 8.75), (8.25, 19)], R_MD, closed=True)
 
@@ -200,14 +204,15 @@ ICONS = {
     "content_copy": ([rrect(9, 9, 10.5, 10.5, R_MD), poly([(5, 14.5), (5, 5), (14.5, 5)], R_LG)], [], True),
     # A disk with its corner clipped and one label line: the floppy reduced to its two cues.
     "save": ([poly([(4.75, 4.75), (14.25, 4.75), (19.25, 9.75), (19.25, 19.25), (4.75, 19.25)], R_LG, closed=True),
-              line(8.75, 15, 15.25, 15)], [], False),
+              poly([(8.25, 19.25), (8.25, 14.25), (15.75, 14.25), (15.75, 19.25)], R_SM)], [], False),
     "play_arrow": ([poly([(7.5, 4.75), (19.5, 12), (7.5, 19.25)], R_MD, closed=True)], [], False),
     "stop": ([rrect(6, 6, 12, 12, R_LG)], [], False),
     "refresh": (_refresh(), [], False),
     "search": ([circle(10.5, 10.5, 6.25), line(10.5 + 6.25 / math.sqrt(2), 10.5 + 6.25 / math.sqrt(2), 19.5, 19.5)], [], False),
     "settings": ([gear(12, 12, 8.5, 6.5, 6, R_SM), circle(12, 12, 2.75)], [], False),
-    "layers": ([poly([(12, 4.5), (19.75, 9), (12, 13.5), (4.25, 9)], R_MD, closed=True),
-                poly([(4.25, 14.25), (12, 18.75), (19.75, 14.25)], R_MD)], [], False),
+    # The lower layer's ends line up with the upper layer's rounded side tips, so both read equally wide.
+    "layers": ([poly(_LAYER, R_MD, closed=True),
+                poly([(_LAYER_TIP_L[0], 14.25), (12, 18.75), (_LAYER_TIP_R[0], 14.25)], R_MD)], [], False),
     # Tiles keep ~1.5 clear between stroke edges, like every other multi-part icon.
     "team_dashboard": ([rrect(4.25, 4.25, 6.25, 8.25, R_MD), rrect(13.5, 4.25, 6.25, 4.25, R_MD),
                         rrect(13.5, 11.5, 6.25, 8.25, R_MD), rrect(4.25, 15.5, 6.25, 4.25, R_MD)], [], False),
@@ -294,6 +299,10 @@ def main(dirs):
         out.mkdir(parents=True, exist_ok=True)
         for name, (strokes, dots, mirrored) in icons.items():
             (out / f"ic_term_{name}.xml").write_text(vector(strokes, dots, mirrored))
+        # ic_term_* files are generator output only: drop any left over from a renamed or removed icon.
+        for stale in out.glob("ic_term_*.xml"):
+            if stale.stem[len("ic_term_"):] not in icons:
+                stale.unlink()
         print(f"{len(icons)} icons -> {out}")
 
 

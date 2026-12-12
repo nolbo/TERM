@@ -167,7 +167,8 @@ def clip_out(path, cx, cy, radius):
             cur = []
     if cur:
         runs.append(cur)
-    return ["M" + "L".join(f"{_f(x)},{_f(y)}" for x, y in run) for run in runs if len(run) > 1]
+    length = lambda run: sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(run, run[1:]))
+    return ["M" + "L".join(f"{_f(x)},{_f(y)}" for x, y in run) for run in runs if len(run) > 1 and length(run) > 1.0]
 
 
 def build(g):
@@ -217,6 +218,25 @@ def build(g):
         p1 = (m[0] + h * (c2[1] - c1[1]) / d, m[1] - h * (c2[0] - c1[0]) / d)
         p2 = (m[0] - h * (c2[1] - c1[1]) / d, m[1] + h * (c2[0] - c1[0]) / d)
         return min(p1, p2, key=lambda p: p[1])
+
+    def frame_path(origin, deg, cmds):
+        """Build a path in a local frame (x across, y along an axis) rotated by deg about origin.
+
+        cmds: ("M"|"L", (x, y)), ("C", c1, c2, p), ("A", r, large, sweep, p) or ("Z",)."""
+        a = math.radians(deg)
+        ca, sa = math.cos(a), math.sin(a)
+        T = lambda q: pt((origin[0] + q[0] * ca - q[1] * sa, origin[1] + q[0] * sa + q[1] * ca))
+        out = ""
+        for c in cmds:
+            if c[0] in "ML":
+                out += c[0] + T(c[1])
+            elif c[0] == "C":
+                out += "C" + T(c[1]) + " " + T(c[2]) + " " + T(c[3])
+            elif c[0] == "A":
+                out += f"A{_f(c[1])},{_f(c[1])} 0 {c[2]} {c[3]} " + T(c[4])
+            else:
+                out += "Z"
+        return out
 
     def sparkle(c, r, waist=0.3):
         """Four-pointed sparkle with concave sides (quadratic edges through a pinched waist)."""
@@ -330,14 +350,14 @@ def build(g):
     add("ac_unit", snowflake())
     add("auto_awesome", [sparkle((10, 14), 7.25), sparkle((17.75, 6.25), 3.25)])
     # 2x2 cells on a 9-unit pitch, each glyph about 6.5 across, so neighbours keep ~1.5 clear.
-    add("interests", [circle(7.5, 7.5, 3.25), rrect(13.25, 4.25, 6.5, 6.5, SM),
-                      poly([(7.5, 13.5), (11, 19.75), (4, 19.75)], SM, closed=True),
-                      "M16.5,20C14.25,18.5 13,17.1 13,15.6A1.75,1.75 0 0 1 16.5,14.9A1.75,1.75 0 0 1 20,15.6"
-                      "C20,17.1 18.75,18.5 16.5,20Z"])
-    add("category", [poly([(12, 3.75), (16, 10.25), (8, 10.25)], SM, closed=True), circle(7.5, 16.5, 3.25),
-                     rrect(13.25, 13.25, 6.5, 6.5, SM)])
-    add("widgets", [rrect(4.25, 4.25, 6.5, 6.5, SM), rrect(4.25, 13.25, 6.5, 6.5, SM), rrect(13.25, 13.25, 6.5, 6.5, SM),
-                    poly(regular(4, 16.5, 7.5, 3.5), SM, closed=True)])
+    add("interests", [circle(7.4, 7.4, 3.5), rrect(13.5, 4.25, 6.25, 6.25, SM),
+                      poly([(7.4, 12.9), (11.4, 19.9), (3.4, 19.9)], SM, closed=True),
+                      "M16.6,20.1C14.1,18.5 12.85,17 12.85,15.35A1.875,1.875 0 0 1 16.6,14.6A1.875,1.875 0 0 1 20.35,15.35"
+                      "C20.35,17 19.1,18.5 16.6,20.1Z"])
+    add("category", [poly([(12, 3.25), (16.4, 10.75), (7.6, 10.75)], SM, closed=True), circle(7.5, 16.4, 3.5),
+                     rrect(13.4, 13.25, 6.25, 6.25, SM)])
+    add("widgets", [rrect(4.25, 4.25, 6, 6, SM), rrect(4.25, 13.5, 6, 6, SM), rrect(13.5, 13.5, 6, 6, SM),
+                    poly(regular(4, 16.5, 7.25, 4.1), SM, closed=True)])
     add("apps", [], [dot(x, y, 1.65) for x in (5.25, 12, 18.75) for y in (5.25, 12, 18.75)])
     add("dashboard", [rrect(4.25, 4.25, 6.25, 8.25, MD), rrect(4.25, 15.5, 6.25, 4.25, MD),
                       rrect(13.5, 4.25, 6.25, 4.25, MD), rrect(13.5, 11.5, 6.25, 8.25, MD)])
@@ -368,9 +388,9 @@ def build(g):
     add("css", [line(10.25, 4.25, 8.75, 19.75), line(15.25, 4.25, 13.75, 19.75), line(5, 9, 19.75, 9), line(4.25, 15, 19, 15)])
     add("html", [poly([(7.75, 7), (3.25, 12), (7.75, 17)], MD), poly([(16.25, 7), (20.75, 12), (16.25, 17)], MD),
                  line(13.5, 5.25, 10.5, 18.75)])
-    add("javascript", [rrect(4.25, 4.25, 15.5, 15.5, LG), "M11,9V14.5A1.75,1.75 0 0 1 7.5,14.5",
-                       "M16.75,9.6C16.35,9.2 15.85,9 15.25,9C14.35,9 13.75,9.55 13.75,10.3C13.75,12.1 17,11.6 17,13.75"
-                       "C17,14.75 16.25,15.5 15.25,15.5C14.5,15.5 13.9,15.15 13.5,14.6"])
+    add("javascript", [rrect(4.25, 4.25, 15.5, 15.5, LG), "M11,9.25V14.5A2.25,2.25 0 0 1 6.75,15.25",
+                       "M17.5,10.4C17.1,9.65 16.35,9.25 15.5,9.25C14.4,9.25 13.6,9.95 13.6,10.95C13.6,13.15 17.6,12.6 17.6,14.95"
+                       "C17.6,16 16.7,16.75 15.55,16.75C14.6,16.75 13.8,16.3 13.4,15.55"])
     add("api", [poly([(7.75, 7), (3.25, 12), (7.75, 17)], MD), poly([(16.25, 7), (20.75, 12), (16.25, 17)], MD),
                 poly(regular(4, 12, 12, 3), SM, closed=True)])
     # Clipboard: the clip sits on the board's top edge; the glyph centres on the board below the clip.
@@ -379,18 +399,13 @@ def build(g):
     add("developer_mode", [rrect(6.25, 3.25, 11.5, 17.5, LG)] + chevrons((12, 12), 4.5, 2.0, 6.5))
     add("developer_board", [rrect(3.75, 5, 14, 14, MD)] + [line(17.75, y, 20.5, y) for y in (8.5, 12, 15.5)]
         + [rrect(7.5, 8.75, 6.5, 6.5, SM)])
-    # Bug: a capsule body, a half-round head clear above it, three legs a side and nothing else.
-    bug, body_r, body_x0 = [], 4.25, 7.75
-    top_c, bot_c = 14.0, 16.0             # centres of the capsule's top and bottom half-circles
-    bug.append(rrect(body_x0, top_c - body_r, 2 * body_r, bot_c - top_c + 2 * body_r, body_r))
-    bug.append("M9.25,7.25A2.75,2.75 0 0 1 14.75,7.25Z")
-    for y, dy_tip in ((12.75, -1.75), (15.25, 0), (17.75, 1.75)):
-        if y < top_c:
-            xe = 12 - math.sqrt(body_r ** 2 - (top_c - y) ** 2)
-        elif y > bot_c:
-            xe = 12 - math.sqrt(body_r ** 2 - (y - bot_c) ** 2)
-        else:
-            xe = body_x0
+    # Bug: one outline; the head is a bump on the body's top edge, three legs a side.
+    bug, body_r = [], 4.25
+    bot_c, top_y, cr, hr_ = 16.0, 10.5, 1.75, 2.5
+    bug.append(f"M7.75,{_f(top_y + cr)}A{_f(cr)},{_f(cr)} 0 0 1 9.5,{_f(top_y)}A{_f(hr_)},{_f(hr_)} 0 0 1 14.5,{_f(top_y)}"
+               f"A{_f(cr)},{_f(cr)} 0 0 1 16.25,{_f(top_y + cr)}V{_f(bot_c)}A{_f(body_r)},{_f(body_r)} 0 0 1 7.75,{_f(bot_c)}Z")
+    for y, dy_tip in ((13.0, -1.75), (15.25, 0), (17.75, 1.75)):
+        xe = 7.75 if y <= bot_c else 12 - math.sqrt(body_r ** 2 - (y - bot_c) ** 2)
         bug.append(line(xe, y, 4.25, y + dy_tip))
         bug.append(line(24 - xe, y, 19.75, y + dy_tip))
     add("bug_report", bug)
@@ -406,11 +421,21 @@ def build(g):
     # Two sheets: the back one shows only its top-left L; the front carries a small plus over a minus.
     add("difference", [rrect(8.75, 7.75, 11, 12.5, MD), poly([(4.25, 16.25), (4.25, 3.75), (15, 3.75)], LG),
                        line(14.25, 10.5, 14.25, 14.0), line(12.5, 12.25, 16, 12.25), line(12.5, 17.0, 16, 17.0)])
-    add("build", ["M14.75,4.25A4.75,4.75 0 0 0 10.4,10.9L4.9,16.4A1.9,1.9 0 0 0 7.6,19.1L13.1,13.6"
-                  "A4.75,4.75 0 0 0 19.75,9.25L16.6,12.4L11.6,11.1Z"])
+    R, hw, sw, hc = 4.25, 1.6, 1.6, -11.5
+    yh = hc + math.sqrt(R * R - hw * hw)
+    ys = hc - math.sqrt(R * R - sw * sw)
+    add("build", [frame_path((9, 15), 45, [("M", (hw, 0)), ("L", (hw, yh)), ("A", R, 0, 0, (sw, ys)), ("L", (sw, hc - 0.5)),
+                                           ("A", sw, 0, 1, (-sw, hc - 0.5)), ("L", (-sw, ys)), ("A", R, 0, 0, (-hw, yh)),
+                                           ("L", (-hw, 0)), ("A", hw, 0, 0, (hw, 0)), ("Z",)])])
     add("handyman", [rrect(3.75, 9, 16.5, 10.75, MD), poly([(9, 9), (9, 5.75), (15, 5.75), (15, 9)], SM),
                      line(3.75, 13.75, 10.25, 13.75), line(13.75, 13.75, 20.25, 13.75), rrect(10.25, 12.5, 3.5, 2.75, 0.75)])
     add("construction", [line(4.5, 19.5, 13.45, 10.55), poly(rot(rect_pts(10, 6.75, 10, 4.5), 45, (15, 9)), SM, closed=True)])
+    add("extension", [poly([(5, 8.5), (9, 8.5)], 0) + "V7A2,2 0 0 1 13,7V8.5H17V12.5H18.5A2,2 0 0 1 18.5,16.5H17V20H13V18.5"
+                       "A2,2 0 0 0 9,18.5V20H5Z"])
+    # Calculator: the four operators on their own, with room around each.
+    add("calculate", [line(7.5, 4.75, 7.5, 10.25), line(4.75, 7.5, 10.25, 7.5), line(13.75, 7.5, 19.25, 7.5),
+                      line(5.5, 14.5, 9.5, 18.5), line(9.5, 14.5, 5.5, 18.5), line(13.75, 15.25, 19.25, 15.25), line(13.75, 17.75, 19.25, 17.75)])
+    add("tune", [line(4, 7, 20, 7), line(4, 12, 20, 12), line(4, 17, 20, 17)], [dot(15, 7, 2), dot(8.5, 12, 2), dot(13, 17, 2)])
     # Connectors end on each node's ring.
     nodes, nr = [(12, 6.5), (6.25, 16.75), (17.75, 16.75)], 2.5
     wh = [circle(*n, nr) for n in nodes]
@@ -484,7 +509,7 @@ def build(g):
                              [0, LG, SM, SM, LG, 0]),
                         poly([(3.75, 18.75), (6.75, 10.5), (21, 10.5), (18, 18.75)], SM, closed=True)])
     add("folder_code", [folder()] + chevrons(fc, 4.75, 2.1, 7.0))
-    add("folder_shared", [folder(), circle(12, 11.25, 1.6), "M8.5,16.5A3.5,2.75 0 0 1 15.5,16.5"])
+    add("folder_shared", [folder(), circle(12, 11.75, 1.75), "M7.75,18.75A4.25,2.6 0 0 1 16.25,18.75"])
     add("folder_zip", [folder(), line(12, 7.5, 12, 12), rrect(10.5, 12, 3, 4, 1)])
     add("topic", [folder(), line(7.75, 11.75, 16.25, 11.75), line(7.75, 15, 13.25, 15)])
     add("article", [rrect(4.75, 3.75, 14.5, 16.5, LG), line(8.25, 8.5, 15.75, 8.5), line(8.25, 12, 15.75, 12),
@@ -509,11 +534,11 @@ def build(g):
                       line(12, 4.25, 12, 11)])
     add("newspaper", [rrect(*frame, LG), rrect(7.25, 8.25, 5, 4.25, SM), line(15, 8.75, 16.75, 8.75),
                       line(15, 12, 16.75, 12), line(7.25, 15.75, 16.75, 15.75)])
-    book_l = "M12,7C10,5.75 7,5.25 3.75,5.75V18.25C7,17.75 10,18.25 12,19.5"
-    book_r = "M12,7C14,5.75 17,5.25 20.25,5.75V18.25C17,17.75 14,18.25 12,19.5"
-    add("auto_stories", [book_l, book_r, line(12, 7, 12, 19.5)])
-    add("menu_book", [book_l, book_r, line(12, 7, 12, 19.5), line(6.25, 9.5, 9.5, 9.9), line(14.5, 9.9, 17.75, 9.5),
-                      line(6.25, 13, 9.5, 13.4), line(14.5, 13.4, 17.75, 13)])
+    book_l = "M12,8C10.6,5.9 7.6,5.15 3.75,5.6V17.6C7.6,17.15 10.6,17.9 12,20"
+    book_r = "M12,8C13.4,5.9 16.4,5.15 20.25,5.6V17.6C16.4,17.15 13.4,17.9 12,20"
+    add("auto_stories", [book_l, book_r, line(12, 8, 12, 20)])
+    add("menu_book", [book_l, book_r, line(12, 8, 12, 20), "M6.25,9.4C7.5,9.35 8.6,9.55 9.6,9.95", "M17.75,9.4C16.5,9.35 15.4,9.55 14.4,9.95",
+                      "M6.25,12.9C7.5,12.85 8.6,13.05 9.6,13.45", "M17.75,12.9C16.5,12.85 15.4,13.05 14.4,13.45"])
     add("image", [rrect(3.75, 4.25, 16.5, 15.5, LG), poly([(3.75, 16.5), (8.5, 11.75), (12, 15.25), (14.75, 12.5), (20.25, 18)], SM)],
         [dot(15.5, 8.75, 1.5)])
     add("photo_library", [rrect(7.5, 3.75, 12.75, 12.75, MD), poly([(7.5, 14), (10.75, 10.75), (13, 13), (15, 11), (20.25, 16.25)], SM),
@@ -539,16 +564,17 @@ def build(g):
     # ================================================================== network, cloud, sync
     add("cloud", [cloud(18.5)])
     # Cut-out: the base opens around the arrow and the arrow runs through the opening.
-    add("cloud_upload", [cloud(17.25, gap=(9.5, 14.5))] + glyph_arrow(12, 20.5, 10.5, arm=3))
-    add("backup", [cloud(17.25, gap=(9.5, 14.5))] + glyph_arrow(12, 20.5, 10.5, arm=3))
-    add("cloud_download", [cloud(17.25, gap=(7.75, 16.25))] + glyph_arrow(12, 9.75, 19.5, arm=2.75))
+    add("cloud_upload", [cloud(17.25, gap=(9.5, 14.5))] + glyph_arrow(12, 18.25, 10.75, arm=3))
+    add("backup", [cloud(17.25, gap=(9.5, 14.5))] + glyph_arrow(12, 18.25, 10.75, arm=3))
+    add("cloud_download", [cloud(17.25, gap=(7.75, 16.25))] + glyph_arrow(12, 11.25, 18.75, arm=2.75))
     # Badge cut-out: the sync glyph sits at the lower right and the cloud is cut away around it.
     sync_c, sync_r, cs = (16.5, 16.5), 3.5, []
     for start in (200.0, 20.0):
         cs.append(arc(sync_c[0], sync_c[1], sync_r, start, 125))
         e, b = on(sync_c, sync_r, start + 125), on(sync_c, sync_r, start + 100)
         cs.append(arrowhead(e, heading(b, e), arm=2.25, spread=42, r=0.9))
-    add("cloud_sync", clip_out(cloud(16.25), sync_c[0], sync_c[1], sync_r + 2.75) + cs)
+    reach = max(math.hypot(x - sync_c[0], y - sync_c[1]) for path in cs for x, y in flatten(path))
+    add("cloud_sync", clip_out(cloud(16.25), sync_c[0], sync_c[1], reach + 2.75) + cs)
     add("upload", [line(12, 14.75, 12, 4.25), arrowhead((12, 4.25), -90, arm=5.5),
                    poly([(4.75, 15.25), (4.75, 19.25), (19.25, 19.25), (19.25, 15.25)], LG)])
     add("sync", sync_arrows())
@@ -584,8 +610,11 @@ def build(g):
 
     # ================================================================== people and communication
     add("person", person(12, 7.75, 3.5, 6.75, 20.5))
-    add("group", [circle(8.75, 8.5, 3), "M3.5,19.5A5.25,5.25 0 0 1 14,19.5", circle(16.75, 8.25, 2.5),
-                  "M16.75,15.25A4.25,4.25 0 0 1 21,19.5"])
+    fc_, fr_ = (8.75, 19.5), 5.25
+    bc_, br_ = (16.75, 19.5), 4.25
+    em = circles_meet(bc_, br_, fc_, fr_ + 2.75)
+    add("group", [circle(8.75, 8.5, 3), f"M3.5,19.5A5.25,5.25 0 0 1 14,19.5", circle(16.75, 8.25, 2.5),
+                  f"M{pt(em)}A{_f(br_)},{_f(br_)} 0 0 1 21,19.5"])
     add("face", [circle(12, 12, 8.75), "M3.78,9C8.5,9.6 12.5,7.5 14.26,3.55"], [dot(9.25, 13), dot(14.75, 13)])
     add("mood", [circle(12, 12, 8.75), "M8.75,14.25Q12,17 15.25,14.25"], [dot(9.25, 10.25), dot(14.75, 10.25)])
     add("psychology", ["M7.5,20.5V16.5C5.4,15 4.25,13 4.25,10.5A7,7 0 0 1 18,9.25L19.75,13H17.75V15.5A1.5,1.5 0 0 1 16.25,17H14V20.5",
@@ -647,15 +676,15 @@ def build(g):
     fpc = (12, 13.5)
     add("fingerprint", [arc(fpc[0], fpc[1], 8, 205, 130), arc(fpc[0], fpc[1], 5.25, 190, 160), arc(fpc[0], fpc[1], 2.5, 180, 180),
                         "M9.5,13.5V15.25C9.5,17.25 10.5,19 12,20.25", "M14.5,13.5V16.75",
-                        "M6.75,13.5V15.5C6.75,16.75 7,17.75 7.5,18.75", "M17.25,13.5V17"])
-
+                        "M6.75,13.5V15.5C6.75,16.75 7,17.75 7.5,18.75", "M17.25,13.5V17", "M12,13.5V17.25"])
     # ================================================================== media and creative
     add("palette", ["M12,3.5A8.5,8.5 0 0 0 12,20.5C13.25,20.5 14,19.75 14,18.75C14,17.25 13,17 13,15.75C13,14.75 13.75,14.25 14.75,14.25"
                     "H16.75A3.75,3.75 0 0 0 20.5,10.5C20.5,6.5 16.75,3.5 12,3.5Z"],
         [dot(7.75, 11.5), dot(9.5, 7.75), dot(13.75, 7), dot(16.75, 10.25)])
-    add("brush", [line(20, 4, 12.25, 11.75),
-                  "M12.25,11.75C13.75,13.25 13.5,16 11.5,17.75C9.5,19.5 6.5,20.25 4,20C4.5,17.5 5,14.5 7,12.5"
-                  "C8.75,10.75 10.75,10.25 12.25,11.75Z"])
+    hw = 1.5
+    add("brush", [frame_path((13.25, 10.75), 45, [("M", (hw, 0)), ("L", (hw, -9.5)), ("A", hw, 0, 0, (-hw, -9.5)), ("L", (-hw, 0)),
+                                                   ("C", (-3.4, 1.6), (-3.3, 4.6), (0, 7.5)), ("C", (3.3, 4.6), (3.4, 1.6), (hw, 0)), ("Z",)]),
+                  frame_path((13.25, 10.75), 45, [("M", (-hw, 0)), ("L", (hw, 0))])])
     add("format_paint", [rrect(4.25, 3.75, 13.5, 5.75, MD), poly([(17.75, 6.6), (19.75, 6.6), (19.75, 11.75), (12, 11.75), (12, 14)], SM),
                          rrect(10.6, 14, 2.8, 6.5, SM)])
     dsc, l_end, r_end, yb = (12, 5.25), (6.25, 20), (17.75, 20), 15.25
@@ -665,8 +694,9 @@ def build(g):
     add("movie", [rrect(*frame, MD), line(3.75, 9.5, 20.25, 9.5), line(8, 4.75, 9.5, 9.5), line(12.5, 4.75, 14, 9.5),
                   line(17, 4.75, 18.5, 9.5)])
     add("music_note", [line(15, 4, 15, 16.5), circle(11.75, 16.5, 3.25), "M15,4C17.25,5 18.75,6.25 18.75,8.5"])
-    add("piano", [rrect(3.75, 4.25, 16.5, 15.5, MD), line(8.25, 4.25, 8.25, 19.75), line(12, 4.25, 12, 19.75),
-                  line(15.75, 4.25, 15.75, 19.75)], [rrect(9.15, 4.25, 1.95, 7.75, 0.6), rrect(12.9, 4.25, 1.95, 7.75, 0.6)])
+    add("piano", [rrect(3.75, 4.25, 16.5, 15.5, MD), line(8, 12.25, 8, 19.75), line(12, 12.25, 12, 19.75),
+                  line(16, 12.25, 16, 19.75)],
+        [rrect(6.6, 4.25, 2.8, 8, 0.7), rrect(10.6, 4.25, 2.8, 8, 0.7), rrect(14.6, 4.25, 2.8, 8, 0.7)])
     add("sports_esports", ["M7.5,7.25H16.5C19,7.25 20.5,9.75 20.75,12.75C21,15.75 19.5,17.75 18,17.75C16.5,17.75 15.75,16.25 14.75,15.25"
                            "H9.25C8.25,16.25 7.5,17.75 6,17.75C4.5,17.75 3,15.75 3.25,12.75C3.5,9.75 5,7.25 7.5,7.25Z",
                            line(8.5, 10, 8.5, 13), line(7, 11.5, 10, 11.5)], [dot(15.75, 11, 1.05), dot(17.5, 13.25, 1.05)])
