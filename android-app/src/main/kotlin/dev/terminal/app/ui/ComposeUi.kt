@@ -511,7 +511,7 @@ fun TerminalEmptyState(
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(painterResource(R.drawable.ic_notification_terminal), stringResource(R.string.empty_terminal_title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), modifier = Modifier.size(64.dp))
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), modifier = Modifier.size(TermLogoSize))
             // Blue marks the in-progress connection; failures use the error colour.
             status?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.height(16.dp))

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import dev.terminal.app.ui.TermGlowLight
 import dev.terminal.app.ui.TermLoadingIndicator
+import dev.terminal.app.ui.TermLogoSize
 import dev.terminal.app.ui.UpdateGlow
 import dev.terminal.app.ui.termUpdateGlow
 import dev.terminal.app.update.AppUpdateManifest
@@ -118,7 +119,7 @@ class AppUpdatesActivity : TerminalActivity() {
         val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
         Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(painterResource(R.drawable.ic_notification_terminal), stringResource(R.string.app_name),
-                tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(72.dp))
+                tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(TermLogoSize))
             Spacer(Modifier.height(16.dp))
             Text(manifest?.versionName ?: BuildConfig.VERSION_NAME,
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

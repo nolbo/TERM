@@ -319,6 +319,9 @@ internal fun Modifier.termUpdateGlow(target: TermGlowLight, moving: Boolean): Mo
     }
 }
 
+/** Size of the centred app mark on full-screen pages (the no-session screen, the update screen). */
+internal val TermLogoSize = 64.dp
+
 // ---------------------------------------------------------------- cells and loading
 
 private const val CellCorner = 0.2f
