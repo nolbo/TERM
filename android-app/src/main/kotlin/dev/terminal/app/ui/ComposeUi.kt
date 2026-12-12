@@ -4,6 +4,7 @@ package dev.terminal.app.ui
 
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import android.app.Activity
 import android.view.KeyEvent
 import androidx.annotation.DrawableRes
@@ -266,6 +267,9 @@ fun SettingsPageScaffold(
     snackbarHostState: SnackbarHostState? = null,
     snackbarMessage: String? = null,
     onSnackbarMessageShown: () -> Unit = {},
+    // False for pages whose own content carries their identity (the update screen): only the back
+    // button stays, and [title] is still announced to accessibility services as the pane title.
+    showTitle: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val ownSnackbarHost = remember { SnackbarHostState() }
@@ -314,7 +318,7 @@ fun SettingsPageScaffold(
         LocalSettingsToolbarInset provides toolbarInset) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .onGloballyPositioned { pageBottomPx = (it.positionInRoot().y + it.size.height).roundToInt() }
-        .semantics { isTraversalGroup = true }) {
+        .semantics { isTraversalGroup = true; if (!showTitle) paneTitle = title }) {
         Scaffold(
             // Content moves one pixel per scroll pixel; the title fades as the large bar collapses.
             modifier = Modifier.nestedScroll(contentScrollBehavior.nestedScrollConnection)
@@ -328,7 +332,7 @@ fun SettingsPageScaffold(
             // Top space belongs to the two header stages, including the initial status-bar inset.
             contentWindowInsets = systemInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
             topBar = {
-                if (floatingFraction < 1f) LargeTopAppBar(
+                if (showTitle && floatingFraction < 1f) LargeTopAppBar(
                     // Material crossfades the large/small titles; extra scrolling fades the small title.
                     modifier = Modifier.graphicsLayer { alpha = 1f - floatingFraction },
                     title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis,
