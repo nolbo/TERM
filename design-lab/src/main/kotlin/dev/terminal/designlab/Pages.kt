@@ -178,7 +178,6 @@ fun OverviewPage() {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1.15f).clip(RoundedCornerShape(28.dp))
                 .background(TermColors.IconBackground)
-                .drawBehind { drawRect(ambientWash(size)) }
                 .clickable { replay++ },
             contentAlignment = Alignment.Center,
         ) {
@@ -190,7 +189,7 @@ fun OverviewPage() {
         Principle("01", "셀", "모든 형태는 모서리 0.2c의 둥근 사각형 셀에서 시작한다. 아이콘의 셀과 터미널의 문자 셀은 같은 단위다.") {
             MonoMark(Modifier.size(56.dp), GlyphState(link = 0f, barExtent = 0f))
         }
-        Principle("02", "이음과 끊김", "관계는 모서리로 말한다. 연결은 두 셀의 모서리가 0.1c 겹치는 것, 단절은 그 이음매가 점으로 남는 것이다.") {
+        Principle("02", "이음과 끊김", "관계는 모서리로 말한다. 다가오는 두 모서리의 외곽이 점점 각지며 맞닿고, 겹치면 두 외곽에서 오목 곡선이 자라 0.1c로 이어진다. 끊길 때는 그 반대.") {
             var s by remember { mutableStateOf(LinkState.Connected) }
             LaunchedEffect(Unit) { while (true) { delay(1600); s = if (s == LinkState.Connected) LinkState.Disconnected else LinkState.Connected } }
             LinkIndicator(s, size = 48.dp)
@@ -201,11 +200,12 @@ fun OverviewPage() {
             val b by animateFloatAsState(if (on) 1f else 0f, if (on) TermMotion.bloom() else TermMotion.collapse(), label = "b")
             CellBox(b, 44.dp)
         }
-        Principle("04", "그라데이션은 배경과 상태에", "버튼·막대·칩 같은 컴포넌트는 단색을 지킨다. 그라데이션은 화면 배경과, 진행·오류처럼 표면이 처한 상태를 표현할 때만 쓴다.") {
+        Principle("04", "그라데이션은 화면 배경과 브랜드 마크에", "컴포넌트의 채우기·배경·테두리는 단색을 지킨다. 그라데이션은 화면 배경의 옅은 ambient(상태 색 포함)와 로고 자체에만 쓴다.") {
             var active by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) { while (true) { delay(1600); active = !active } }
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .stateWash(if (active) SurfaceState.Active else SurfaceState.Idle))
+            Box(Modifier.size(width = 40.dp, height = 64.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.background)
+                .screenStateWash(if (active) SurfaceState.Active else SurfaceState.Idle)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)))
         }
         SectionLabel("층위")
         SpecCard("세 개의 층", caption = "M3 Expressive를 대체하지 않고 그 위에 TERM만의 층을 얹는다.") {
@@ -221,7 +221,7 @@ private fun MonoMark(modifier: Modifier, state: GlyphState) {
     val c = MaterialTheme.colorScheme.onSurface
     Canvas(modifier) {
         val l = glyphLayout()
-        drawPromptGlyph(state, Brush.linearGradient(listOf(c, c)), layout = l, showSeams = false)
+        drawPromptGlyph(state, Brush.linearGradient(listOf(c, c)), layout = l)
     }
 }
 
@@ -322,7 +322,7 @@ fun MotionPage() {
     LabPage("모션", "M3 Expressive의 spring 토큰을 그대로 쓰되, 동작마다 의미 있는 이름을 붙였다.") {
         var linked by remember { mutableStateOf(true) }
         val link by animateFloatAsState(if (linked) 1f else 0f, if (linked) TermMotion.link() else TermMotion.breakApart(), label = "l")
-        SpecCard("이음 · 끊김", caption = "끊어질 때 맞닿은 모서리는 다시 둥글어지고, 그 사이의 목은 점으로 떨어져 이음매에 남는다. 이어질 때는 점이 목으로 부풀어 두 모서리를 붙인다.") {
+        SpecCard("이음 · 끊김", caption = "두 모서리 사이에 아무것도 끼워 넣지 않는다. 다가오는 모서리의 외곽이 점점 각져 맞닿고, 겹치기 시작하면 두 외곽에서 오목 곡선이 자라 이어진다. 끊어질 때는 곡선이 거둬지고 모서리가 다시 둥글어진다.") {
             Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(20.dp)).background(TermColors.IconBackground).clickable { linked = !linked }) {
                 PromptMark(Modifier.fillMaxWidth().height(180.dp).padding(20.dp), GlyphState(link = link, barExtent = link))
             }
@@ -376,7 +376,7 @@ fun MotionPage() {
             TokenRow("keyframed", "M3 emphasized", "반복 모션(로딩·실행 중)은 cubic(0.2, 0, 0, 1)")
         }
 
-        SpecCard("로딩", caption = "로고를 재사용하지 않는다. 2×2 자리 중 한 대각선의 두 점이 사각형으로 자라고, 그 두 사각형이 점을 거쳐 사라지는 동시에 다른 대각선의 두 점이 사각형으로 자란다. 쉬는 점은 그리지 않는다. M3 LoadingIndicator와 같은 크기로 교체할 수 있다.") {
+        SpecCard("로딩", caption = "로고를 재사용하지 않는다. 0.9c 간격 2×2 자리에서 한 대각선의 두 점이 사각형으로 자라며 모서리가 이어지고, 그 쌍이 이음을 풀며 점을 거쳐 사라지는 동시에 다른 대각선이 자라 이어진다. 쉬는 점은 그리지 않는다. M3 LoadingIndicator와 같은 크기로 교체할 수 있다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CellLoadingIndicator(size = 64.dp)
@@ -466,19 +466,24 @@ fun ColorPage() {
                 Swatch("status", TermColors.StatusBlue); Swatch("glyph", TermColors.Glyph)
             }
         }
-        SectionLabel("상태 — 표면의 배경으로")
+        SectionLabel("상태 — 화면 배경으로")
         GradientToken(TermGradient.Signal)
         GradientToken(TermGradient.Ember)
-        SpecCard("상태 배경", caption = "상태는 컴포넌트가 아니라 그 컴포넌트가 놓인 표면이 말한다. 시작 모서리에서 번지는 옅은 그라데이션이 상태가 끝나면 중립으로 돌아간다.") {
+        SpecCard("화면 상태 배경", caption = "카드·행·버튼은 단색 그대로다. 화면 전체가 처한 상태(설치 진행 중, 오류)만 화면 배경의 ambient 색으로 번지고, 상태가 끝나면 중립으로 돌아간다.") {
             var state by remember { mutableStateOf(SurfaceState.Active) }
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .stateWash(state).padding(16.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.background)
+                    .screenStateWash(state).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Debian 13 설치", style = MaterialTheme.typography.titleMedium)
-                Text(state.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LinearProgressIndicator(progress = { if (state == SurfaceState.Idle) 1f else 0.46f }, modifier = Modifier.fillMaxWidth())
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(state.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(progress = { if (state == SurfaceState.Idle) 1f else 0.46f }, modifier = Modifier.fillMaxWidth())
+                }
             }
             SingleChoiceRow(SurfaceState.entries.map { it.label }, state.ordinal) { state = SurfaceState.entries[it] }
         }
@@ -487,7 +492,7 @@ fun ColorPage() {
             Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.background)
                 .drawBehind { drawRect(ambientWash(size)) }.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)))
         }
-        SpecCard("채널 배지", caption = "채널 색조만 남긴 차분한 두 정지점 그라데이션을 배지의 배경에만 옅게 깐다. 마크와 글자는 단색. 앱 정보·업데이트 화면에서만 쓴다.") {
+        SpecCard("채널 배지", caption = "배지 칩은 단색이다. 채널 색조만 남긴 차분한 그라데이션은 채널 아이콘 마크 자체에만 쓴다. 앱 정보·업데이트 화면에서만.") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChannelBadge(TermGradient.Stable, "TERM")
                 ChannelBadge(TermGradient.Preview, "Preview")
@@ -498,17 +503,16 @@ fun ColorPage() {
         SectionLabel("브랜드 마크")
         GradientToken(TermGradient.Prompt)
         SpecCard("그라데이션 규칙", caption = "드물게 나타나야 나타날 때 의미가 있다.") {
-            Rule("버튼·진행 막대·칩·키·선택 강조 같은 컴포넌트에는 그라데이션을 쓰지 않는다. 단색과 M3 tonal로 충분하다.")
-            Rule("그라데이션은 두 곳에만: 화면·배지의 배경, 그리고 진행 중·오류처럼 상태를 표현하는 표면의 배경.")
-            Rule("Prompt는 로고 자체(실행 화면, 아이콘)에만 쓴다. 컴포넌트 안의 작은 마크는 단색.")
-            Rule("넓은 표면의 Ambient wash는 8%, 상태 배경은 20%를 넘지 않는다.")
+            Rule("컴포넌트(버튼·진행 막대·칩·카드·행·키)의 채우기·배경·테두리에는 그라데이션을 쓰지 않는다.")
+            Rule("그라데이션은 두 곳에만: 화면 배경의 ambient(상태 색 포함), 그리고 로고·채널 아이콘 같은 브랜드 마크 자체.")
+            Rule("Ambient wash는 8%를 넘지 않는다.")
             Rule("방향은 시작 모서리에서 번진다(135°). 텍스트에는 쓰지 않는다.")
             Rule("상태가 바뀔 때만 색이 움직인다. 대기 중 반짝임(shimmer)은 쓰지 않는다.")
         }
         SpecCard("좋은 예 · 나쁜 예") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DoDont(Modifier.weight(1f), true, "상태는 표면 배경으로") {
-                    Column(Modifier.fillMaxWidth().stateWash(SurfaceState.Active).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DoDont(Modifier.weight(1f), true, "화면 배경에만 옅게") {
+                    Column(Modifier.fillMaxWidth().screenStateWash(SurfaceState.Active).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.fillMaxWidth(0.7f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(progress = { 0.5f }, modifier = Modifier.fillMaxWidth())
@@ -601,10 +605,9 @@ fun ComponentsPage() {
                 Switch(on, { on = it })
             }
         }
-        SpecCard("배경과 테두리", caption = "같은 M3 컴포넌트를 TERM 표면에 올린 예. 진행 중이라는 상태는 컨테이너 배경(Signal wash)과 셀 비율(0.2c) 테두리가 말하고, 컴포넌트 자체는 바뀌지 않는다.") {
+        SpecCard("배경과 테두리", caption = "같은 M3 컴포넌트를 TERM 표면에 올린 예. 표면은 단색 tonal 배경과 단색 테두리뿐이며 그라데이션은 쓰지 않는다. 컴포넌트 자체는 바뀌지 않는다.") {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .stateWash(SurfaceState.Active)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -613,7 +616,7 @@ fun ComponentsPage() {
                 OutlinedButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("취소") }
             }
         }
-        SpecCard("LinkIndicator", caption = "세션·실행환경·SSH 연결 상태. 프롬프트의 최소 단위인 두 셀과 이음매로 상태를 말한다.") {
+        SpecCard("LinkIndicator", caption = "세션·실행환경·SSH 연결 상태. 두 셀 사이에는 아무것도 없다. 끊김은 떨어진 둥근 셀(회색), 연결 중은 모서리가 각져 닿기 직전까지 다가오기를 반복(파랑), 연결됨은 아이콘처럼 이어진 셀(파랑).") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 LinkState.entries.forEach { s ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -631,13 +634,13 @@ fun ComponentsPage() {
                 Text(if (busy) "실행 중" else "입력 대기", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        SpecCard("CellLoadingIndicator", caption = "로고와 무관한 로딩. 2×2 자리에서 한 대각선의 두 점이 사각형으로 자라고, 사라지는 동시에 다른 대각선의 두 점이 사각형이 된다. 쉬는 점은 보이지 않는다.") {
+        SpecCard("CellLoadingIndicator", caption = "로고와 무관한 로딩. 아이콘과 같은 0.9c 간격의 2×2 자리에서 한 대각선의 두 점이 사각형으로 자라 모서리가 이어지고, 이음이 풀리며 사라지는 동시에 다른 대각선이 자라 이어진다. 쉬는 점은 보이지 않는다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 CellLoadingIndicator(size = 24.dp); CellLoadingIndicator(size = 32.dp); CellLoadingIndicator(size = 48.dp)
                 CellLoadingIndicator(size = 48.dp, color = TermColors.StatusBlue)
             }
         }
-        SpecCard("상태 표면", caption = "선택은 M3 tonal 채우기와 체크로 충분하다. 그라데이션은 선택이 아니라 상태(진행 중·오류)를 가진 행의 배경에만 깔린다.") {
+        SpecCard("상태 표면", caption = "행은 단색이다. 선택은 M3 tonal 채우기와 체크, 상태는 LinkIndicator와 설명 문구가 말한다.") {
             var selected by remember { mutableIntStateOf(0) }
             listOf(
                 Triple("Debian 13", "Userspace Linux · 패키지 업데이트 중", SurfaceState.Active),
@@ -647,7 +650,7 @@ fun ComponentsPage() {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                         .background(if (selected == i) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .stateWash(state).clickable { selected = i }.padding(16.dp),
+                        .clickable { selected = i }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     LinkIndicator(when (state) { SurfaceState.Active -> LinkState.Connected; SurfaceState.Error -> LinkState.Disconnected; else -> LinkState.Disconnected }, size = 24.dp)

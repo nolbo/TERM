@@ -73,8 +73,8 @@ private enum class Mock(val label: String, val note: String) {
     Launch("실행", "하나의 spring 제스처. 셀이 팁에서 바깥으로 겹치며 제자리에서 점→셀로 자라 저절로 이어지고, 밑줄은 앞 끝이 달려 나가 선으로 그려진다. 화면을 탭하면 다시 재생."),
     Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊기고 커서는 점이 된다. 배경에는 Ambient wash만, 버튼은 M3 기본 그대로. 새 세션을 누르면 셀이 이어지고 커서가 선으로 늘어나며 연결을 시작한다."),
     Terminal("터미널", "커서는 셀이다. 명령이 실행되는 동안 점으로 접히고, 탭의 상태는 LinkIndicator와 ReadyIndicator로. 캔버스를 탭해 실행을 흉내 낸다."),
-    Install("설치", "진행 막대와 버튼은 M3 기본 그대로. 설치가 진행 중이라는 상태는 카드 배경의 옅은 Signal이 말하고, 끝나면 중립으로 돌아간다."),
-    Settings("설정", "기존 설정 골격(큰 제목, 28dp 그룹)을 유지한다. 선택은 tonal 채우기와 체크, 실행 중인 환경만 행 배경에 상태 그라데이션을 얻는다."),
+    Install("설치", "진행 막대와 버튼은 M3 기본 그대로, 카드는 단색. 설치가 진행 중이라는 상태는 화면 배경의 옅은 ambient가 말하고, 끝나면 중립으로 돌아간다."),
+    Settings("설정", "기존 설정 골격(큰 제목, 28dp 그룹)을 유지한다. 선택은 tonal 채우기와 체크, 실행 상태는 LinkIndicator와 설명 문구로. 그라데이션은 없다."),
 }
 
 @Composable
@@ -183,16 +183,12 @@ private fun SessionTab(title: String, selected: Boolean, link: LinkState, busy: 
 private fun EmptyMock() {
     var connecting by remember { mutableStateOf(false) }
     val link by animateFloatAsState(if (connecting) 1f else 0f, if (connecting) TermMotion.link() else TermMotion.breakApart(), label = "link")
-    val transition = rememberInfiniteTransition(label = "empty")
-    val breathe by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "breathe")
     LaunchedEffect(connecting) { if (connecting) { delay(2600); connecting = false } }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(ambientWash(size)) }) {
         SessionArea {}
         Column(Modifier.align(Alignment.Center).padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            val seamPulse = 0.55f + 0.45f * kotlin.math.sin(breathe * 2 * Math.PI).toFloat()
-            PromptMark(Modifier.width(120.dp).aspectRatio(1.3f), GlyphState(link = link, barCap = link, barExtent = link),
-                seamColor = TermColors.StatusBlue.copy(alpha = if (connecting) 1f else seamPulse))
+            PromptMark(Modifier.width(120.dp).aspectRatio(1.3f), GlyphState(link = link, barCap = link, barExtent = link))
             Spacer(Modifier.height(8.dp))
             Text(if (connecting) "연결하는 중" else "열린 세션이 없습니다", style = MaterialTheme.typography.headlineSmall)
             Text("새 세션을 열어 실행환경에 연결하세요.", style = MaterialTheme.typography.bodyMedium,
@@ -301,7 +297,8 @@ private fun InstallMock() {
     }
     val steps = listOf("다운로드", "검증", "압축 해제", "구성")
     val step = when { progress < 0.55f -> 0; progress < 0.65f -> 1; progress < 0.9f -> 2; progress < 1f -> 3; else -> 4 }
-    Column(Modifier.fillMaxSize().padding(top = 36.dp)) {
+    // The installing state colours the screen's ambient background, never the card.
+    Column(Modifier.fillMaxSize().screenStateWash(if (step >= 4) SurfaceState.Idle else SurfaceState.Active).padding(top = 36.dp)) {
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 Ico(R.drawable.ic_material_symbol_arrow_back_24)
@@ -309,8 +306,7 @@ private fun InstallMock() {
         }
         Text("Debian 13 설치", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 16.dp))
         Column(
-            Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-                .stateWash(if (step >= 4) SurfaceState.Idle else SurfaceState.Active).padding(20.dp),
+            Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -366,7 +362,6 @@ private fun SettingsMock() {
                 Row(
                     Modifier.fillMaxWidth().clip(shape)
                         .background(if (selectedEnv == i) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                        .stateWash(if (i == 0) SurfaceState.Active else SurfaceState.Idle)
                         .clickable { selectedEnv = i }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {

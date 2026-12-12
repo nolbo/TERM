@@ -98,20 +98,20 @@ object TermCell {
     val Chevron = listOf(0 to 0, 1 to 1, 2 to 2, 1 to 3, 0 to 4)
 }
 
-/** Gradient vocabulary: backgrounds and state only. Components themselves stay solid. */
+/** Gradient vocabulary: screen backgrounds and brand marks only. Components stay solid. */
 enum class TermGradient(val label: String, val stops: List<Color>, val role: String) {
     Prompt("Prompt", listOf(Color(0xFFF1F3F5), TermColors.Ice, TermColors.StatusBlue),
         "브랜드 마크 전용 — 실행 화면과 아이콘"),
     Signal("Signal", listOf(TermColors.StatusBlue, TermColors.Aqua),
-        "상태 — 진행 중·연결 중인 표면의 배경"),
+        "상태 — 진행 중인 화면의 ambient 배경 색"),
     Ember("Ember", listOf(Color(0xFFFFB4AB), TermColors.Coral),
-        "상태 — 오류·주의 표면의 배경"),
+        "상태 — 오류 화면의 ambient 배경 색"),
     // Channel badges keep each channel's hue but drop its neon chroma: low-saturation,
     // near-equal lightness stops so a badge reads as a tint, not a highlight.
-    Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFFB4BAC3)), "정식 채널 배지 배경"),
-    Debug("Debug", listOf(Color(0xFFA9D8C4), Color(0xFF8DB7C2)), "main/debug 채널 배지 배경"),
-    Preview("Preview", listOf(Color(0xFFE6BE9C), Color(0xFFCB9E92)), "프리릴리즈 채널 배지 배경"),
-    Dev("Dev", listOf(Color(0xFFDDA3B4), Color(0xFFA9A0CC)), "dev/debug 채널 배지 배경");
+    Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFFB4BAC3)), "정식 채널 아이콘 마크"),
+    Debug("Debug", listOf(Color(0xFFA9D8C4), Color(0xFF8DB7C2)), "main/debug 채널 아이콘 마크"),
+    Preview("Preview", listOf(Color(0xFFE6BE9C), Color(0xFFCB9E92)), "프리릴리즈 채널 아이콘 마크"),
+    Dev("Dev", listOf(Color(0xFFDDA3B4), Color(0xFFA9A0CC)), "dev/debug 채널 아이콘 마크");
 
     /** Gradients run along the prompt's flow: 135° (top-start to bottom-end) by default. */
     fun brush(size: Size, angleDegrees: Float = 135f, origin: Offset = Offset.Zero): Brush {

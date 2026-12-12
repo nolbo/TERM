@@ -50,14 +50,13 @@ fun PromptMark(
     state: GlyphState = GlyphState(),
     gradient: TermGradient? = null,
     color: Color = MaterialTheme.colorScheme.onSurface,
-    seamColor: Color = TermColors.StatusBlue,
     guides: Boolean = false,
 ) {
     val guideColor = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier) {
         val layout = glyphLayout()
         val brush = gradient?.brush(layout.size, origin = layout.origin) ?: SolidColor(color)
-        drawPromptGlyph(state, brush, seamColor, layout)
+        drawPromptGlyph(state, brush, layout)
         if (guides) drawGlyphGuides(layout, guideColor, TermColors.StatusBlue)
     }
 }
@@ -65,49 +64,39 @@ fun PromptMark(
 /** M3 emphasized easing: quick start, long gentle settle. Used for every keyframed move. */
 val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
-/** Smooth 0..1..0 bump over the first [width] of a wrapped phase. */
-private fun bump(phase: Float, width: Float = 0.38f): Float {
-    val x = phase - floor(phase)
-    return if (x >= width) 0f else ((1 - cos(2 * PI * x / width)) / 2).toFloat()
-}
-
-/** M3 emphasized accelerate: the exit counterpart of [Emphasized]. */
-val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-
 /**
- * Loading indicator, independent of the logo. Four slots on a 2 x 2 grid; nothing is drawn at
- * rest, so the dots stay invisible. One diagonal pair grows from a dot into squares while the
- * other diagonal pair shrinks back through a dot to nothing, and the two pairs keep trading
- * places. Corners stay at 0.2 c the whole time (dot and square are the same shape).
+ * Loading indicator, independent of the logo. Four slots on a 2 x 2 grid at the icon's 0.9c
+ * pitch; nothing is drawn at rest, so the dots stay invisible. One diagonal pair grows from a dot
+ * into squares close enough that their corners join exactly like the icon's, while the other
+ * pair releases its joint and shrinks back through a dot to nothing; the pairs keep trading.
  * Same 48 dp footprint as M3's LoadingIndicator.
  */
 @Composable
 fun CellLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 48.dp, color: Color = MaterialTheme.colorScheme.primary) {
     val transition = rememberInfiniteTransition(label = "cell-loading")
-    val phase by transition.animateFloat(0f, 2f, infiniteRepeatable(tween(2 * 720, easing = LinearEasing)), label = "phase")
+    val phase by transition.animateFloat(0f, 2f, infiniteRepeatable(tween(2 * 760, easing = LinearEasing)), label = "phase")
     Canvas(modifier.size(size).semantics { contentDescription = "불러오는 중" }) {
-        val gap = 0.3f
-        val unit = this.size.minDimension / (2f + gap + 0.4f)
-        val span = (2f + gap) * unit
-        val origin = Offset((this.size.width - span) / 2f, (this.size.height - span) / 2f)
-        val p = 1f + gap
-        // A pair's life over its own 2-unit phase: grow, hold, shrink while the other pair grows, rest.
+        val p = TermCell.Pitch
+        val extent = 1f + p
+        val unit = this.size.minDimension / (extent + 0.5f)
+        val origin = Offset((this.size.width - extent * unit) / 2f, (this.size.height - extent * unit) / 2f)
+        // A pair's life over its own 2-unit phase. The swap is simultaneous, but the outgoing pair
+        // leaves fast while the incoming pair starts a beat later, so the two pairs pass each other
+        // while small and the four cells never crowd into a block.
+        val window = 0.75f; val beat = 0.2f
         fun scaleAt(u: Float): Float = when {
-            u < 0.6f -> Emphasized.transform(u / 0.6f)
+            u < window -> Emphasized.transform(((u - beat) / (window - beat)).coerceIn(0f, 1f))
             u < 1f -> 1f
-            u < 1.6f -> 1f - EmphasizedAccelerate.transform((u - 1f) / 0.6f)
+            u < 1f + window -> 1f - Emphasized.transform(((u - 1f) / (window - beat)).coerceIn(0f, 1f))
             else -> 0f
         }
-        val diagonals = listOf(listOf(0f to 0f, p to p), listOf(p to 0f, 0f to p))
-        diagonals.forEachIndexed { k, pair ->
+        val cp = CellPath(unit, origin)
+        // Each diagonal is a two-cell chain: top-start to bottom-end, and top-end to bottom-start.
+        listOf(listOf(Offset(0f, 0f), Offset(p, p)), listOf(Offset(p, 0f), Offset(0f, p))).forEachIndexed { k, pair ->
             val sc = scaleAt((phase + k) % 2f)
-            if (sc <= 0.001f) return@forEachIndexed
-            val s = sc * unit
-            val r = min(TermCell.Corner * unit, s / 2f)
-            pair.forEach { (x, y) ->
-                drawRoundRect(color, origin + Offset((x + 0.5f) * unit - s / 2f, (y + 0.5f) * unit - s / 2f), Size(s, s), CornerRadius(r))
-            }
+            if (sc > 0.001f) cp.diagonalChain(pair, listOf(sc, sc))
         }
+        drawPath(cp.path, color)
     }
 }
 
@@ -136,85 +125,65 @@ fun ReadyIndicator(busy: Boolean, modifier: Modifier = Modifier, height: Dp = 12
 enum class LinkState(val label: String) { Disconnected("연결 끊김"), Connecting("연결 중"), Connected("연결됨") }
 
 /**
- * Two cells and their joint, the smallest unit of the prompt. The seam carries the state colour:
- * outline when broken, a pulsing Signal dot while linking, and a fading glow once joined.
+ * Two cells and their joint, the smallest unit of the prompt. State is carried only by the two
+ * outlines and their colour, never by an element between the corners:
+ * disconnected = apart, fully rounded, outline grey; connecting = the cells keep approaching
+ * until their corners tighten to near contact, blue; connected = joined with icon fillets, blue.
  */
 @Composable
 fun LinkIndicator(state: LinkState, modifier: Modifier = Modifier, size: Dp = 24.dp) {
     val transition = rememberInfiniteTransition(label = "link")
-    val pulse by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "pulse")
-    val target = when (state) { LinkState.Disconnected -> 0f; LinkState.Connecting -> 0.45f; LinkState.Connected -> 1f }
+    val pulse by transition.animateFloat(0f, 2f, infiniteRepeatable(tween(2 * 650, easing = LinearEasing)), label = "pulse")
+    val target = when (state) { LinkState.Disconnected -> 0f; LinkState.Connecting -> 0.55f; LinkState.Connected -> 1f }
     val link by animateFloatAsState(target, if (target > 0.5f) TermMotion.link() else TermMotion.breakApart(), label = "link")
-    val seam by animateColorAsState(
+    val color by animateColorAsState(
         if (state == LinkState.Disconnected) MaterialTheme.colorScheme.outline else TermColors.StatusBlue,
-        TermMotion.tint(), label = "seam",
+        TermMotion.tint(), label = "linkColor",
     )
-    val cellColor = MaterialTheme.colorScheme.onSurface
     Canvas(modifier.size(size).semantics { contentDescription = state.label }) {
-        val l = if (state == LinkState.Connecting) link + 0.12f * bump(pulse, 0.6f) else link
-        val pitch = lerp(1.35f, TermCell.Pitch, l)
-        val unit = this.size.minDimension / (1f + 1.35f)
+        // Connecting breathes between "approaching" and "almost touching" (corners tight, no joint).
+        val approach = if (state == LinkState.Connecting) {
+            val u = pulse % 1f
+            val e = if (pulse < 1f) Emphasized.transform(u) else 1f - Emphasized.transform(u)
+            lerp(0f, 0.23f, e)
+        } else 0f
+        // Contact happens at link 0.8 (pitch 1c); connecting stops just short of it.
+        val l = (link + approach).coerceAtMost(if (state == LinkState.Connecting) 0.78f else 1.2f)
+        val pitch = lerp(1.4f, TermCell.Pitch, l)
+        val unit = this.size.minDimension / (1f + 1.4f)
         val off = (this.size.minDimension - (pitch + 1f) * unit) / 2f
-        val o = Offset(off, off)
-        val cp = CellPath(unit, o)
-        val rj = TermCell.Corner * (1f - smoothstep(0.55f, 1f, l))
-        val t = TermCell.Corner
-        cp.cell(0f, 0f, 1f, 1f, Corners(t, t, rj, t))
-        cp.cell(pitch, pitch, 1f, 1f, Corners(rj, t, t, t))
-        val f = TermCell.Fillet * smoothstep(0.85f, 1f, l)
-        cp.fillet(1f, pitch, 1f, 0f, 0f, -1f, f)
-        cp.fillet(pitch, 1f, -1f, 0f, 0f, 1f, f)
-        val m = Offset((1f + pitch) / 2f, (1f + pitch) / 2f)
-        cp.dot(m.x, m.y, 0.16f * smoothstep(0.35f, 0.95f, l))
-        drawPath(cp.path, cellColor)
-        val seamAlpha = when (state) {
-            LinkState.Connected -> 1f - smoothstep(0.6f, 1f, link)
-            LinkState.Connecting -> 0.6f + 0.4f * bump(pulse, 0.6f)
-            LinkState.Disconnected -> 1f
-        }
-        drawCircle(seam.copy(alpha = seamAlpha), unit * 0.14f, o + m * unit)
-        drawCircle(seam.copy(alpha = seamAlpha * 0.22f), unit * 0.34f, o + m * unit)
+        val cp = CellPath(unit, Offset(off, off))
+        cp.diagonalChain(listOf(Offset(0f, 0f), Offset(pitch, pitch)), listOf(1f, 1f))
+        drawPath(cp.path, color)
     }
 }
 
-/** States that may colour a surface. Idle surfaces carry no gradient at all. */
-enum class SurfaceState(val label: String, val gradient: TermGradient?) {
-    Idle("대기", null), Active("진행 중", TermGradient.Signal), Error("오류", TermGradient.Ember),
+/** States a screen can be in. Expressed only by the screen-level ambient background. */
+enum class SurfaceState(val label: String, val color: Color?) {
+    Idle("대기", null), Active("진행 중", TermColors.StatusBlue), Error("오류", TermColors.Coral),
 }
 
 /**
- * State is expressed by the surface, not by the component: a low-alpha gradient washes in from
- * the start corner of the container behind the content. Apply after the container background.
+ * Screen-level state backdrop: the ambient wash takes the state colour (at most 8 %) and fades
+ * back to neutral when the state ends. Use on a screen root only, never on a component.
  */
 @Composable
-fun Modifier.stateWash(state: SurfaceState): Modifier {
-    val strength by animateFloatAsState(if (state.gradient == null) 0f else 1f, TermMotion.tint(), label = "wash")
-    val first by animateColorAsState(state.gradient?.stops?.first() ?: TermColors.StatusBlue, TermMotion.tint(), label = "washA")
-    val last by animateColorAsState(state.gradient?.stops?.last() ?: TermColors.StatusBlue, TermMotion.tint(), label = "washB")
-    return drawBehind {
-        if (strength > 0.01f) drawRect(
-            Brush.linearGradient(
-                listOf(first.copy(alpha = 0.20f * strength), last.copy(alpha = 0.07f * strength), Color.Transparent),
-                start = Offset.Zero, end = Offset(size.width * 0.85f, size.height * 1.1f),
-            ),
-        )
-    }
+fun Modifier.screenStateWash(state: SurfaceState): Modifier {
+    val strength by animateFloatAsState(if (state.color == null) 0f else 1f, TermMotion.tint(), label = "wash")
+    val color by animateColorAsState(state.color ?: TermColors.StatusBlue, TermMotion.tint(), label = "washColor")
+    return drawBehind { if (strength > 0.01f) drawRect(ambientWash(size, color, 0.08f * strength)) }
 }
 
-/** Channel badge: the channel gradient is the chip's background wash; the mark stays solid. */
+/** Channel badge: a solid chip; only the mark carries its channel's icon colours. */
 @Composable
 fun ChannelBadge(gradient: TermGradient, label: String, modifier: Modifier = Modifier) {
     Row(
         modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .drawBehind {
-                drawRect(Brush.linearGradient(gradient.stops.map { it.copy(alpha = 0.22f) } + Color.Transparent,
-                    start = Offset.Zero, end = Offset(size.width, size.height)))
-            }
             .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PromptMark(Modifier.size(22.dp), color = gradient.stops.first())
+        PromptMark(Modifier.size(22.dp), gradient = gradient)
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }

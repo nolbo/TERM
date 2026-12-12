@@ -53,12 +53,6 @@ class CellPath(private val unit: Float, private val origin: Offset) {
         cell(slotX + (w - sw) / 2f, slotY + (1f - s) / 2f, sw, s, corners)
     }
 
-    fun dot(cx: Float, cy: Float, diameter: Float) {
-        if (diameter <= 0f) return
-        val r = diameter / 2f
-        path.addOval(Rect(px(cx - r), py(cy - r), px(cx + r), py(cy + r)))
-    }
-
     /** Concave fillet at [px0],[py0] between two perpendicular edges running along a1 and a2. */
     fun fillet(px0: Float, py0: Float, a1x: Float, a1y: Float, a2x: Float, a2y: Float, f: Float) {
         if (f <= 0.001f) return
@@ -76,7 +70,7 @@ class CellPath(private val unit: Float, private val origin: Offset) {
 
 /**
  * The parametric TERM prompt glyph.
- * [link]  1 = joined exactly like the icon; 0 = cells drift apart and each joint becomes a seam dot.
+ * [link]  1 = joined exactly like the icon; 0 = cells drift apart and their corners round off.
  * [bloom] per chevron cell, 1 = cell, 0 = dot (corners meet); below 0 the dot shrinks away.
  * [barCap] size of the cursor's two end cells, same scale as [bloom].
  * [barExtent] line ⇄ dot: 1 = the trailing and leading end cells sit 3c apart and their edge
@@ -130,55 +124,54 @@ private fun chevronSlots(link: Float): List<Slot> {
 }
 
 /**
- * Draws the glyph. Joints are derived from the real overlap of neighbouring cells, so a joint
- * forms by itself whenever two cells grow (bloom) or move (link) far enough to share a corner.
+ * A chain of cells on diagonal slots: each next slot sits one pitch lower and one pitch to the
+ * left or right, with full-size cells (1c) top-left aligned to their slot. Joints come from the
+ * real overlap of facing corners, and only the two outlines change: while the corners approach,
+ * their 0.2c rounding tightens into a point; once they overlap, concave fillets grow out of both
+ * outlines until they reach the icon's 0.1c. Nothing is ever inserted between the corners.
  */
-fun DrawScope.drawPromptGlyph(
-    state: GlyphState,
-    brush: Brush,
-    seamColor: Color = TermColors.StatusBlue,
-    layout: GlyphLayout = glyphLayout(),
-    showSeams: Boolean = true,
-) {
-    val cp = CellPath(layout.unit, layout.origin)
-    val slots = chevronSlots(state.link)
-    val pitch = lerp(1.3f, TermCell.Pitch, state.link)
-    val sizes = state.bloom.map { lerp(TermCell.Dot, 1f, it) }
-    val seams = mutableListOf<Offset>()
-
-    // ov: how far two facing corners overlap (0.1c in the icon, negative while apart).
-    val overlap = FloatArray(4) { i -> (sizes[i] + sizes[i + 1]) / 2f - pitch }
-    val join = FloatArray(4) { i -> smoothstep(0f, TermCell.Overlap, overlap[i]) }
-
-    // Facing corners square off as the overlap closes; every other corner keeps 0.2c.
-    val corners = MutableList(5) { floatArrayOf(TermCell.Corner, TermCell.Corner, TermCell.Corner, TermCell.Corner) }
-    for (i in 0 until 4) {
-        val dx = TermCell.Chevron[i + 1].first - TermCell.Chevron[i].first
-        val rj = TermCell.Corner * (1f - join[i])
-        if (dx > 0) { corners[i][2] = rj; corners[i + 1][0] = rj } else { corners[i][3] = rj; corners[i + 1][1] = rj }
+fun CellPath.diagonalChain(slots: List<Offset>, sizes: List<Float>) {
+    val n = slots.size
+    val c = TermCell.Corner
+    val corners = List(n) { floatArrayOf(c, c, c, c) }
+    val overlap = FloatArray(maxOf(0, n - 1))
+    for (i in 0 until n - 1) {
+        val pitch = slots[i + 1].y - slots[i].y
+        overlap[i] = (sizes[i] + sizes[i + 1]) / 2f - pitch
+        // Facing corners tighten over the last 0.15c of approach, so contact is corner to corner.
+        val rj = c * (1f - smoothstep(-0.15f, 0f, overlap[i]))
+        if (slots[i + 1].x > slots[i].x) {
+            corners[i][2] = min(corners[i][2], rj); corners[i + 1][0] = min(corners[i + 1][0], rj)
+        } else {
+            corners[i][3] = min(corners[i][3], rj); corners[i + 1][1] = min(corners[i + 1][1], rj)
+        }
     }
-    slots.forEachIndexed { i, s ->
-        val c = corners[i]
-        cp.bloomCell(s.x, s.y, state.bloom[i], Corners(c[0], c[1], c[2], c[3]))
+    for (i in 0 until n) {
+        val sz = sizes[i]
+        if (sz <= 0.001f) continue
+        val k = corners[i]
+        cell(slots[i].x + (1f - sz) / 2f, slots[i].y + (1f - sz) / 2f, sz, sz, Corners(k[0], k[1], k[2], k[3]))
     }
-    for (i in 0 until 4) {
-        val dx = TermCell.Chevron[i + 1].first - TermCell.Chevron[i].first
+    for (i in 0 until n - 1) {
+        if (overlap[i] <= 0f) continue
         val p = slots[i]; val q = slots[i + 1]
         val hp = sizes[i] / 2f; val hq = sizes[i + 1] / 2f
         val pl = p.x + 0.5f - hp; val pr = p.x + 0.5f + hp; val pb = p.y + 0.5f + hp
         val ql = q.x + 0.5f - hq; val qr = q.x + 0.5f + hq; val qt = q.y + 0.5f - hq
-        val f = TermCell.Fillet * smoothstep(0.35f, 1f, join[i])
-        if (dx > 0) {
-            if (overlap[i] > 0f) { cp.fillet(pr, qt, 1f, 0f, 0f, -1f, f); cp.fillet(ql, pb, -1f, 0f, 0f, 1f, f) }
-            seams += Offset((pr + ql) / 2f, (pb + qt) / 2f)
+        val f = TermCell.Fillet * smoothstep(0f, TermCell.Overlap, overlap[i])
+        if (q.x > p.x) {
+            fillet(pr, qt, 1f, 0f, 0f, -1f, f); fillet(ql, pb, -1f, 0f, 0f, 1f, f)
         } else {
-            if (overlap[i] > 0f) { cp.fillet(pl, qt, -1f, 0f, 0f, -1f, f); cp.fillet(qr, pb, 1f, 0f, 0f, 1f, f) }
-            seams += Offset((pl + qr) / 2f, (pb + qt) / 2f)
+            fillet(pl, qt, -1f, 0f, 0f, -1f, f); fillet(qr, pb, 1f, 0f, 0f, 1f, f)
         }
-        // The neck: a bead that swells just before the corners meet, so contact is never a hard pop.
-        val neck = smoothstep(-0.07f, 0.05f, overlap[i])
-        if (neck > 0f) cp.dot(seams.last().x, seams.last().y, 0.16f * neck)
     }
+}
+
+/** Draws the glyph: the prompt as a diagonal chain, the cursor as a span. */
+fun DrawScope.drawPromptGlyph(state: GlyphState, brush: Brush, layout: GlyphLayout = glyphLayout()) {
+    val cp = CellPath(layout.unit, layout.origin)
+    val slots = chevronSlots(state.link)
+    cp.diagonalChain(slots.map { Offset(it.x, it.y) }, state.bloom.map { lerp(TermCell.Dot, 1f, it) })
 
     // The underscore is a span: its trailing end stays in the first slot, the leading end travels.
     val cap = lerp(TermCell.Dot, 1f, state.barCap)
@@ -189,15 +182,6 @@ fun DrawScope.drawPromptGlyph(
         cp.span(trail, trail + 2f * state.barExtent, slots[4].y + inset, cap)
     }
     drawPath(cp.path, brush)
-
-    if (showSeams) {
-        val seamAlpha = 1f - smoothstep(0.5f, 0.95f, state.link)
-        if (seamAlpha > 0.01f) seams.forEach { m ->
-            val center = layout.origin + m * layout.unit
-            drawCircle(seamColor.copy(alpha = seamAlpha), radius = layout.unit * 0.09f, center = center)
-            drawCircle(seamColor.copy(alpha = seamAlpha * 0.25f), radius = layout.unit * 0.22f, center = center)
-        }
-    }
 }
 
 /** Draws dashed construction guides (cell boxes, pitch grid and corner circles) over the glyph. */
