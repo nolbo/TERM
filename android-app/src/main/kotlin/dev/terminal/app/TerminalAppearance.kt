@@ -90,9 +90,6 @@ object TerminalAppearance {
     fun profilePalette(preferences: SharedPreferences, profile: dev.terminal.runtime.session.SessionProfile?): PaletteColors =
         profile?.palette?.let(::fromPaletteList) ?: paletteColors(preferences)
 
-    fun backgroundColor(preferences: SharedPreferences): Int =
-        Color.parseColor(paletteColors(preferences).background)
-
     fun paletteColors(preferences: SharedPreferences): PaletteColors = fromPaletteList(
         dev.terminal.runtime.session.TerminalPalette.resolve({ key, fallback -> preferences.getString(key, fallback).orEmpty() }),
     )
