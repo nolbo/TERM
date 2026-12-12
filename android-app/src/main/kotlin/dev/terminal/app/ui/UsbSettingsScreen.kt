@@ -112,7 +112,7 @@ internal fun UsbSettingsScreen(
             item(key = UsbSectionKeys.STORAGE) {
                 UsbSection(R.string.usb_section_storage, state?.storage?.size) {
                     ListItem(onClick = onStorage, enabled = connected && !busy, leadingContent = { UsbIcon(R.drawable.ic_term_add) },
-                        trailingContent = { UsbIcon(R.drawable.ic_term_chevron_right) }, shapes = terminalListItemShapes(),
+                        trailingContent = { SettingsChevron() }, shapes = terminalListItemShapes(),
                         colors = usbListColors(), verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.usb_add_storage)) }
                     state?.storage?.forEach { root ->
                         ListItem(modifier = Modifier.settingsItemSurface(), colors = usbListColors(), supportingContent = {

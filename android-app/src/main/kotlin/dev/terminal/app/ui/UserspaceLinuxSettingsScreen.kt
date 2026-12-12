@@ -74,7 +74,7 @@ private fun EngineSection(@StringRes title: Int, groupModifier: Modifier = Modif
 @Composable
 private fun EngineLink(@StringRes title: Int, summary: String? = null, onClick: () -> Unit) {
     ListItem(onClick = onClick, supportingContent = summary?.let { { Text(it) } },
-        trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
+        trailingContent = { SettingsChevron() },
         verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(title)) }
 }

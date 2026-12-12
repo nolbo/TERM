@@ -461,7 +461,7 @@ private fun WorkspaceEditor(encoded: String, generation: Int, profiles: List<Ses
                             Icon(painterResource(R.drawable.ic_term_play_arrow),
                                 stringResource(R.string.workspace_run, names.getValue(launch.id)))
                         }
-                        Icon(painterResource(R.drawable.ic_term_chevron_right), contentDescription = null)
+                        SettingsChevron()
                     }
                 })
         }

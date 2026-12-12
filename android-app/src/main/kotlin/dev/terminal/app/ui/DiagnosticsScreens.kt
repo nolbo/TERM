@@ -45,7 +45,7 @@ internal fun DiagnosticsMenuScreen(onBack: () -> Unit, onOpen: (String) -> Unit)
                     SettingsGroup {
                         entries.forEach { (destination, title) ->
                             ListItem(onClick = { onOpen(destination) },
-                                trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
+                                trailingContent = { SettingsChevron() },
                                 verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
                                 colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(title)) }
                         }
@@ -212,7 +212,7 @@ internal fun CrashReportsScreen(reports: List<CrashReport>, loading: Boolean, er
                             val date = remember(report.createdAt, locale) { java.text.DateFormat.getDateTimeInstance(
                                 java.text.DateFormat.MEDIUM, java.text.DateFormat.MEDIUM, locale).format(java.util.Date(report.createdAt)) }
                             ListItem(onClick = { onOpen(report) }, supportingContent = { Text(date) },
-                                trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
+                                trailingContent = { SettingsChevron() },
                                 shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
                                 verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Text(report.summary.ifBlank { stringResource(R.string.crash_report_title) })

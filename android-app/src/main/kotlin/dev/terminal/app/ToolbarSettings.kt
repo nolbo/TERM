@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.SettingsDescription
+import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.SettingsItemSpacing
@@ -247,8 +248,7 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
                             val trailingWidth by animateDpAsState(if (editing) 48.dp else 24.dp,
                                 MaterialTheme.motionScheme.defaultSpatialSpec(), label = "toolbarActionWidth")
                             Box(Modifier.width(trailingWidth).height(48.dp), contentAlignment = Alignment.Center) {
-                                if (tool.settings != null) Icon(painterResource(R.drawable.ic_term_chevron_right), null,
-                                    Modifier.graphicsLayer { alpha = 1f - editAlpha })
+                                if (tool.settings != null) SettingsChevron(Modifier.graphicsLayer { alpha = 1f - editAlpha })
                                 if (tool.removable && (editing || editAlpha > 0.01f)) IconButton(onClick = {
                                     cancel()
                                     onUpdate(if (added) config.removeTool(id) else config.addTool(id))

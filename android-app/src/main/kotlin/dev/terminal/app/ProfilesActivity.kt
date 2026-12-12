@@ -20,6 +20,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.LIST_FILTER_THRESHOLD
+import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.ListFilterField
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.SettingsSectionTitle
@@ -61,7 +62,7 @@ class ProfilesActivity : TerminalActivity() {
                     ProfileSection(R.string.profiles) {
                         ListItem(onClick = { startActivity(Intent(this@ProfilesActivity, ProfileEditActivity::class.java)) },
                             leadingContent = { Icon(painterResource(R.drawable.ic_term_add), null) },
-                            trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), null) },
+                            trailingContent = { SettingsChevron() },
                             shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(stringResource(R.string.add_profile)) }

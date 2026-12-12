@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.terminal.app.ui.ProfileIcon
+import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.runtimeTitleResource
 import dev.terminal.runtime.session.SessionProfile
@@ -255,7 +256,7 @@ internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
             val supporting: (@Composable () -> Unit)? = if (hasSupportingContent(item)) { { supportingContent(item) } } else null
             val trailing: @Composable () -> Unit = {
                 Box(Modifier.graphicsLayer { alpha = 1f - editAlpha }) {
-                    trailingContent?.invoke(item) ?: Icon(painterResource(R.drawable.ic_term_chevron_right), null)
+                    trailingContent?.invoke(item) ?: SettingsChevron()
                 }
             }
             // Items without a detail screen (for example fonts) are not announced as clickable.

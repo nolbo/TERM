@@ -147,13 +147,21 @@ internal fun SettingsDescription(text: String) {
     }
 }
 
+/** Trailing navigation chevron of settings rows: smaller than a row icon so it reads as a hint, not an action. */
+@Composable
+internal fun SettingsChevron(modifier: Modifier = Modifier) {
+    Icon(painterResource(R.drawable.ic_term_chevron_right), contentDescription = null, modifier = modifier.size(SettingsChevronSize))
+}
+
+internal val SettingsChevronSize = 18.dp
+
 @Composable
 internal fun SettingsNavigationRow(title: String, supporting: String? = null, enabled: Boolean = true,
     leadingIcon: Int? = null, onClick: () -> Unit) {
     ListItem(onClick = onClick, enabled = enabled,
         supportingContent = supporting?.let { { Text(it) } },
         leadingContent = leadingIcon?.let { { Icon(painterResource(it), contentDescription = null) } },
-        trailingContent = { Icon(painterResource(R.drawable.ic_term_chevron_right), contentDescription = null) },
+        trailingContent = { SettingsChevron() },
         verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
         colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) { Text(title) }
 }

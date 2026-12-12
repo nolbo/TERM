@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import dev.terminal.app.ui.DestructiveConfirmDialog
+import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.LocalTerminalMonospaceFontFamily
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.SettingsSectionTitle
@@ -728,7 +729,7 @@ class SettingsDetailActivity : TerminalActivity() {
             supportingContent = { Text(supportingText ?: supporting?.let { stringResource(it) }.orEmpty()) },
             trailingContent = {
                 if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                else Icon(painterResource(R.drawable.ic_term_chevron_right), null)
+                else SettingsChevron()
             },
             verticalAlignment = Alignment.CenterVertically,
             shapes = terminalListItemShapes(),

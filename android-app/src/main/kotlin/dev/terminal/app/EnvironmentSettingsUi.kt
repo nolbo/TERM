@@ -17,6 +17,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.terminalListItemShapes
+import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.terminalSettingsListItemColors
 
 @Composable internal fun EnvironmentSection(title: Int, content: @Composable ColumnScope.() -> Unit) {
@@ -27,7 +28,7 @@ import dev.terminal.app.ui.terminalSettingsListItemColors
     supporting: Int? = null, destructive: Boolean = false, navigation: Boolean = false, onClick: () -> Unit) {
     ListItem(onClick = onClick, enabled = enabled,
         supportingContent = supporting?.let { { Text(stringResource(it)) } },
-        trailingContent = if (navigation) { { Icon(painterResource(R.drawable.ic_term_chevron_right), null) } } else null,
+        trailingContent = if (navigation) { { SettingsChevron() } } else null,
         leadingContent = icon?.let { iconResource -> {
             Icon(painterResource(iconResource), contentDescription = null,
                 tint = if (destructive && enabled) MaterialTheme.colorScheme.error else LocalContentColor.current)

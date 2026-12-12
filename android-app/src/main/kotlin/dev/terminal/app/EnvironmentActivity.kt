@@ -2,6 +2,7 @@
 package dev.terminal.app
 
 import dev.terminal.app.ui.TermLoadingIndicator
+import dev.terminal.app.ui.SettingsChevron
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.ViewModelProvider
@@ -769,7 +770,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         }
     }
     @Composable private fun EnvironmentChevron() {
-        Icon(painterResource(R.drawable.ic_term_chevron_right), null)
+        SettingsChevron()
     }
 
     override fun onStop() {

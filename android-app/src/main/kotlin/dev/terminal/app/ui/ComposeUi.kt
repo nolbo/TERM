@@ -614,7 +614,7 @@ private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (Se
         supportingContent = destination.path.takeIf { it.isNotEmpty() }?.let { path -> { Text(path) } },
         leadingContent = { Icon(painterResource(destination.entry.icon), contentDescription = null, modifier = Modifier.size(24.dp)) },
         trailingContent = when {
-            !isCategory -> { { Icon(painterResource(R.drawable.ic_term_chevron_right), null) } }
+            !isCategory -> { { SettingsChevron() } }
             value != null -> { { Text(value, style = MaterialTheme.typography.bodyMedium) } }
             else -> null
         },
