@@ -805,11 +805,15 @@ def build(g):
     add("eco", ["M4.75,19.25C4.75,10 10,4.75 19.25,4.75C19.25,14 14,19.25 4.75,19.25Z", line(4.75, 19.25, 13, 11)])
     add("park", [poly([(12, 3.5), (16.75, 10), (14.75, 10), (18.75, 16), (5.25, 16), (9.25, 10), (7.25, 10)], SM, closed=True),
                  line(12, 16, 12, 20.5)])
-    add("forest", [poly([(7.75, 4), (11, 8.75), (9.75, 8.75), (12.25, 13.5), (3.25, 13.5), (5.75, 8.75), (4.5, 8.75)], SM, closed=True),
-                   line(7.75, 13.5, 7.75, 17),
-                   poly([(17.25, 7.5), (19.75, 11.25), (18.5, 11.25), (20.75, 15.5), (13.75, 15.5), (16, 11.25), (14.75, 11.25)], SM,
-                        closed=True),
-                   line(17.25, 15.5, 17.25, 19)])
+    # Forest: two tiered pines standing on one ground line, the nearer one larger, spaced so their
+    # crowns keep a clear gap.
+    def pine(cx, top, base, hw):
+        y1 = top + (base - top) * 0.45
+        return poly([(cx, top), (cx + hw * 0.62, y1), (cx + hw * 0.38, y1), (cx + hw, base), (cx - hw, base),
+                     (cx - hw * 0.38, y1), (cx - hw * 0.62, y1)], SM, closed=True)
+    ground = 18.5
+    add("forest", [pine(7.5, 3.75, 14.75, 4.25), line(7.5, 14.75, 7.5, ground),
+                   pine(17.5, 7.25, 15.75, 3.5), line(17.5, 15.75, 17.5, ground)])
     add("landscape", [poly([(2.75, 19), (9, 7.5), (13, 14), (15.75, 10.5), (21.25, 19)], [SM, MD, SM, MD, SM], closed=True)])
     add("pets", ["M8,17.75C8,14.75 10,13 12,13C14,13 16,14.75 16,17.75A2,2 0 0 1 14,19.75H10A2,2 0 0 1 8,17.75Z",
                  ellipse(5, 11.25, 1.75, 2.25), ellipse(8.75, 6.25, 1.75, 2.25), ellipse(15.25, 6.25, 1.75, 2.25), ellipse(19, 11.25, 1.75, 2.25)])
