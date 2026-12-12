@@ -57,11 +57,14 @@ internal fun sessionTabExits(state: SessionTabPresentation): Map<String, Session
     val exiting = state.exitingIds
     return state.displayed.associate { session -> session.id to key(state, session.id) {
         val transition = updateTransition(session.id !in exiting, label = "Session tab exit")
+        // One slow spatial motion shrinks, scales and fades a closing tab together while its
+        // neighbours close the gap, so it stays visible until it is gone. The default specs, with a
+        // separate fast fade, finished in a few frames and read as the tab vanishing.
         val size = transition.animateFloat(
-            transitionSpec = { MaterialTheme.motionScheme.defaultSpatialSpec() }, label = "Session tab size",
+            transitionSpec = { MaterialTheme.motionScheme.slowSpatialSpec() }, label = "Session tab size",
         ) { if (it) 1f else 0f }
         val alpha = transition.animateFloat(
-            transitionSpec = { MaterialTheme.motionScheme.defaultEffectsSpec() }, label = "Session tab opacity",
+            transitionSpec = { MaterialTheme.motionScheme.slowSpatialSpec() }, label = "Session tab opacity",
         ) { if (it) 1f else 0f }
         LaunchedEffect(transition.currentState, transition.targetState) {
             if (!transition.currentState && !transition.targetState) state.finished(session.id)
@@ -73,7 +76,7 @@ internal fun sessionTabExits(state: SessionTabPresentation): Map<String, Session
 internal fun Modifier.sessionTabExit(exit: SessionTabExit?, exiting: Boolean): Modifier =
     graphicsLayer {
         alpha = exit?.alpha?.value?.coerceIn(0f, 1f) ?: 1f
-        val scale = 0.85f + 0.15f * (exit?.fraction ?: 1f)
+        val scale = 0.8f + 0.2f * (exit?.fraction ?: 1f)
         scaleX = scale
         scaleY = scale
     }.then(if (exiting) Modifier.clearAndSetSemantics { } else Modifier)
