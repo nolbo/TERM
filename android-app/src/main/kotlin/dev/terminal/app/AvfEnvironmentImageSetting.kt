@@ -67,7 +67,7 @@ import kotlinx.coroutines.withContext
                 true -> R.string.avf_image_installed
                 false -> R.string.avf_image_not_installed
                 null -> R.string.avf_image_checking
-            })) }) { Text(stringResource(R.string.avf_image_installation_status)) }
+            })) }) { Text(stringResource(R.string.environment_software_status)) }
         if (installed == true && (aptPending || aptCompletedAt != null)) {
             ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
                 supportingContent = { Text(if (aptPending) stringResource(R.string.avf_apt_pending)
@@ -93,15 +93,16 @@ import kotlinx.coroutines.withContext
                     BundledAvfImageCatalog.find(distribution), revision, requesting || progress?.active == true,
                     canManage, onUpdate = { confirmedAction = it })
             }
+            val removable = canRemove && !requesting && progress?.active != true
             EnvironmentActionSetting(R.string.environment_distribution_remove, R.drawable.ic_term_delete,
-                enabled = canRemove && !requesting && progress?.active != true,
-                supporting = R.string.environment_software_protected, destructive = true, onClick = onRemove)
+                enabled = removable, supporting = if (removable) R.string.environment_avf_image_remove_summary
+                    else R.string.environment_software_protected, destructive = true, onClick = onRemove)
         }
     }
     if ((installed == true || hasData) && hasPrevious) {
         EnvironmentSection(R.string.avf_recovery_section) {
             val enabled = canManage && !requesting && progress?.active != true
-            EnvironmentActionSetting(R.string.avf_rollback_image, R.drawable.ic_term_download,
+            EnvironmentActionSetting(R.string.avf_rollback_image, R.drawable.ic_term_history,
                 enabled = enabled, supporting = R.string.avf_rollback_image_summary,
                 onClick = { confirmedAction = "ROLLBACK_IMAGE" })
             EnvironmentActionSetting(R.string.avf_discard_history, R.drawable.ic_term_delete,

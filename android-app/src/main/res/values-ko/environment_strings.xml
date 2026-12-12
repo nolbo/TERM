@@ -19,6 +19,8 @@
     <string name="environment_distribution_install">배포판 설치</string>
     <string name="environment_distribution_remove">배포판 제거</string>
     <string name="environment_distribution_remove_message">배포판 이미지와 그 안의 패키지·파일을 삭제하며 되돌릴 수 없습니다. 홈과 작업 디렉터리는 기본적으로 보존합니다. 실행환경과 프로필은 남아 있어 다시 설치할 수 있습니다.</string>
+    <string name="environment_distribution_remove_summary">이미지와 그 안의 패키지·파일을 삭제합니다. 홈은 기본으로 보존합니다.</string>
+    <string name="environment_avf_image_remove_summary">이미지와 VM 안의 홈·패키지·설정을 삭제합니다.</string>
     <string name="environment_debian_remove_message">배포판 이미지와 VM 안의 홈·패키지·설정을 삭제하며 되돌릴 수 없습니다. 실행환경·프로필·공유 파일은 남아 있어 다시 설치할 수 있습니다.</string>
     <string name="environment_software_protected">활성 세션·작업이 있거나 안전을 확인할 수 없으면 제거할 수 없습니다.</string>
 </resources>

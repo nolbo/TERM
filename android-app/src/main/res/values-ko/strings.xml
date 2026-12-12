@@ -187,7 +187,6 @@
     <string name="battery_optimization_settings_unavailable">이 기기에서 배터리 최적화 설정을 열 수 없습니다.</string>
     <string name="avf_image_settings_description">설치 상태는 AVF 실행환경 상세에서 확인합니다.</string>
     <string name="avf_image_profile_support">AVF 실행환경에서 이미지 상태를 확인합니다.</string>
-    <string name="avf_image_installation_status">이미지 설치 여부</string>
     <string name="avf_image_installed">설치됨</string>
     <string name="avf_image_not_installed">미설치</string>
     <string name="avf_image_checking">설치 여부 확인 중</string>

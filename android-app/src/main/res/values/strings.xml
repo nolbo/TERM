@@ -302,7 +302,6 @@
     <string name="license_runtime_logos">Distribution logo notices</string>
     <string name="avf_image_settings_description">Installation status is in the AVF environment details.</string>
     <string name="avf_image_profile_support">Check image status in the AVF environment.</string>
-    <string name="avf_image_installation_status">Image installation status</string>
     <string name="avf_image_installed">Installed</string>
     <string name="avf_image_not_installed">Not installed</string>
     <string name="avf_image_checking">Checking installation status</string>

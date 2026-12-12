@@ -94,7 +94,7 @@ class AvfImageSettingsTest {
         ActivityScenario.launch<SettingsDetailActivity>(intent).use { scenario ->
             waitUntil { find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.avf_image_profile_support)) != null }
             assertNull(find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.setup_headline)))
-            assertNull(find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.avf_image_installation_status)))
+            assertNull(find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.avf_image_checking)))
             assertNull(find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.avf_image_current_build)))
             scenario.recreate()
             waitUntil { find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.avf_image_profile_support)) != null }

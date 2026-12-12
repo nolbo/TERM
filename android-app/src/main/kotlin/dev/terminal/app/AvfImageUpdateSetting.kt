@@ -83,7 +83,7 @@ private val AvfImageUpdateResultSaver = Saver<AvfImageUpdateResult?, String>(
             checking = false
         }
     }
-    EnvironmentActionSetting(R.string.avf_check_updates, R.drawable.ic_term_download,
+    EnvironmentActionSetting(R.string.avf_check_updates, R.drawable.ic_term_sync,
         enabled = approved && !working && !checking,
         supporting = when {
             release == null -> R.string.avf_image_catalog_missing

@@ -19,6 +19,8 @@
     <string name="environment_distribution_install">Install distribution</string>
     <string name="environment_distribution_remove">Remove distribution</string>
     <string name="environment_distribution_remove_message">Deletes the distribution image and its packages and files. This can’t be undone. Home and work directories are kept by default. The environment and profiles remain so you can reinstall.</string>
+    <string name="environment_distribution_remove_summary">Delete the image and its packages and files. Home is kept by default.</string>
+    <string name="environment_avf_image_remove_summary">Delete the image and the VM\'s home, packages and settings.</string>
     <string name="environment_debian_remove_message">Deletes the distribution image and the VM’s home, packages and settings. This can’t be undone. The environment, profiles and shared files remain so you can reinstall.</string>
     <string name="environment_software_protected">Can\'t remove while sessions or tasks are active or safety can\'t be verified.</string>
 </resources>
