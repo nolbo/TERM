@@ -1,0 +1,131 @@
+package dev.terminal.app
+
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.ui.graphics.Color
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.terminal.app.ui.DroidTheme
+import dev.terminal.app.ui.FloatingSessionBar
+import dev.terminal.app.ui.TerminalChromeColors
+import dev.terminal.app.ui.TerminalHapticFeedbackProvider
+import dev.terminal.app.ui.TerminalPaneState
+import dev.terminal.runtime.session.SessionProfile
+import dev.terminal.runtime.session.SessionRuntime
+import dev.terminal.runtime.workspace.Workspace
+import dev.terminal.runtime.workspace.WorkspaceLaunch
+import dev.terminal.runtime.workspace.WorkspaceRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Long-pressing the tab switcher button adds a session from a menu instead of the tab overview. */
+@RunWith(AndroidJUnit4::class)
+class FloatingSessionBarNewSessionMenuTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val profile = SessionProfile("profile-menu-shell", "Menu shell", SessionRuntime.NATIVE, "/system/bin/sh")
+    private val workspaceId = "55555555-5555-4555-8555-555555555555"
+    private val launch = WorkspaceLaunch("66666666-6666-4666-8666-666666666666", "Menu build", profile.id)
+    private val state = WorkspaceRegistry.State(listOf(Workspace(workspaceId, "Project", false, listOf(launch))),
+        selected = workspaceId)
+
+    @Test fun longPressOpensNewSessionMenuAndTapStillOpensTabs() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var tabs = 0
+            var prepared = 0
+            val selectedProfiles = mutableListOf<String>()
+            val launched = mutableListOf<String>()
+            var button = ""
+            scenario.onActivity { activity ->
+                button = activity.resources.getQuantityString(R.plurals.session_tab_switcher_open, 0, 0)
+                activity.setContent {
+                    DroidTheme { TerminalHapticFeedbackProvider {
+                        FloatingSessionBar(sessions = emptyList(), activeSessionId = null, active = true,
+                            terminatingSessionIds = emptySet(), onSelect = {}, onRename = {}, onMove = {}, onTerminate = {},
+                            onTabs = { tabs++ }, onSettings = {}, colors = TerminalChromeColors(Color.Black),
+                            workspaceState = state, onSelectWorkspace = {}, onCreateWorkspace = {},
+                            workspaceSessionStateKnown = true, onRunWorkspaceStartups = {}, onInfo = {},
+                            paneState = TerminalPaneState(), canSplit = { false }, onSplit = {}, onUnsplit = {},
+                            onSplitDirection = {}, profiles = listOf(profile),
+                            onPrepareNewSessionMenu = { prepared++; true },
+                            onSelectProfile = { selectedProfiles += it.id },
+                            onLaunchWorkspace = { launched += it.id })
+                    } }
+                }
+            }
+            settle()
+            assertTrue(button(button).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            settle()
+            assertEquals("A tap still opens the tab overview", 1, tabs)
+            assertNull("A tap does not open the menu", find { it.text?.toString() == profile.name })
+
+            assertTrue(button(button).performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+            settle()
+            assertEquals("A long press does not open the tab overview", 1, tabs)
+            assertEquals(1, prepared)
+            assertNotNull("The menu lists the Workspace launch configuration", find { it.text?.toString() == launch.name })
+            click(profile.name)
+            settle()
+            assertEquals(listOf(profile.id), selectedProfiles)
+            assertEquals("Choosing a profile does not launch the configuration", emptyList<String>(), launched)
+            assertNull("Choosing a profile closes the menu", find { it.text?.toString() == profile.name })
+
+            assertTrue(button(button).performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+            settle()
+            click(launch.name)
+            settle()
+            assertEquals(listOf(launch.id), launched)
+            assertEquals(1, tabs)
+        }
+    }
+
+    /** Waits for the tab switcher button; a failure lists what accessibility exposes instead. */
+    private fun button(description: String): AccessibilityNodeInfo {
+        val end = SystemClock.uptimeMillis() + 5_000
+        while (SystemClock.uptimeMillis() < end) {
+            find { it.contentDescription?.toString() == description }?.let { labelled ->
+                // The label may sit on a child of the merged clickable node.
+                var node: AccessibilityNodeInfo? = labelled
+                while (node != null && !node.isClickable) node = node.parent
+                assertNotNull("The button is clickable", node)
+                assertTrue("The button offers a long press", node!!.isEnabled && node.isLongClickable)
+                return node
+            }
+            SystemClock.sleep(100)
+        }
+        val labels = mutableListOf<String>()
+        find { node -> (node.contentDescription ?: node.text)?.let { labels += it.toString() }; false }
+        throw AssertionError("No \"$description\" button; shown: $labels")
+    }
+
+    private fun settle() { SystemClock.sleep(800); instrumentation.waitForIdleSync() }
+
+    /** The profile name also labels named launch rows, so profiles are matched last (their own group). */
+    private fun click(text: String) {
+        var last: AccessibilityNodeInfo? = null
+        find { if (it.text?.toString() == text) last = it; false }
+        var node = last
+        assertNotNull("Menu item $text is shown", node)
+        while (node != null && !node.isClickable) node = node.parent
+        assertTrue(node!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    /** Searches every window: the menu is a popup above the activity window. */
+    private fun find(predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        instrumentation.uiAutomation.clearCache()
+        fun visit(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.isVisibleToUser && predicate(node)) return node
+            for (i in 0 until node.childCount) visit(node.getChild(i))?.let { return it }
+            return null
+        }
+        val roots = instrumentation.uiAutomation.windows.mapNotNull { it.root } +
+            listOfNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+        return roots.firstNotNullOfOrNull(::visit)
+    }
+}

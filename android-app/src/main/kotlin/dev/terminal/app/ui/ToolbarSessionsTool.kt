@@ -323,8 +323,15 @@ internal fun FloatingSessionBar(
     onUnsplit: () -> Unit,
     onSplitDirection: (SplitDirection) -> Unit,
     modifier: Modifier = Modifier,
+    profiles: List<SessionProfile> = emptyList(),
+    profileInstallationStatuses: Map<EnvironmentId, ProfileInstallationStatus> = emptyMap(),
+    // Refreshes profile choices; false keeps the menu closed (for example, no runtime yet).
+    onPrepareNewSessionMenu: () -> Boolean = { false },
+    onSelectProfile: (SessionProfile) -> Unit = {},
+    onLaunchWorkspace: (dev.terminal.runtime.workspace.WorkspaceLaunch) -> Unit = {},
 ) {
     val haptics = LocalTerminalHaptics.current
+    var newSessionMenu by remember { mutableStateOf(false) }
     val presentation = rememberSessionTabPresentation(sessions, paneState.splitSessionIds, workspaceState.selected)
     val tabExits = sessionTabExits(presentation)
     val displayed = presentation.displayed
@@ -404,9 +411,23 @@ internal fun FloatingSessionBar(
                                 stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
                         }
                     }
-                    TabSwitcherButton(sessions.size, active, colors.appBarIcon) {
-                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                        onTabs()
+                    Box {
+                        TabSwitcherButton(sessions.size, active, colors.appBarIcon, onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (onPrepareNewSessionMenu()) newSessionMenu = true
+                        }) {
+                            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                            onTabs()
+                        }
+                        NewSessionMenu(newSessionMenu && active, { newSessionMenu = false }, selectedWorkspace,
+                            profiles, profileInstallationStatuses,
+                            onLaunchWorkspace = { launch ->
+                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                onLaunchWorkspace(launch)
+                            }, onSelectProfile = { profile ->
+                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                onSelectProfile(profile)
+                            })
                     }
                     TerminalSettingsButton(onSettings, enabled = active, tint = colors.appBarIcon)
                 }
@@ -425,12 +446,24 @@ internal fun FloatingSessionSurface(colors: TerminalChromeColors, shape: android
     }
 }
 
-/** Chrome-style tab switcher button: the open tab count inside a rounded square. */
+/**
+ * Chrome-style tab switcher button: the open tab count inside a rounded square. A long press,
+ * when [onLongClick] is set, opens the quick new-session menu instead of the tab overview.
+ */
 @Composable
-internal fun TabSwitcherButton(count: Int, enabled: Boolean, tint: Color, onClick: () -> Unit) {
+internal fun TabSwitcherButton(count: Int, enabled: Boolean, tint: Color, onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit) {
     val label = androidx.compose.ui.res.pluralStringResource(R.plurals.session_tab_switcher_open, count, count)
-    IconButton(onClick = onClick, enabled = enabled, shapes = IconButtonDefaults.shapes(),
-        modifier = Modifier.semantics { contentDescription = label }) {
+    val longClickLabel = stringResource(R.string.new_session)
+    // IconButton has no long press; keep its 48dp target, circular ripple and button role.
+    Box(Modifier.size(48.dp).semantics { contentDescription = label }.clip(CircleShape).combinedClickable(
+        enabled = enabled,
+        role = androidx.compose.ui.semantics.Role.Button,
+        hapticFeedbackEnabled = false,
+        onLongClickLabel = if (onLongClick != null) longClickLabel else null,
+        onLongClick = onLongClick,
+        onClick = onClick,
+    ), contentAlignment = Alignment.Center) {
         val color = if (enabled) tint else tint.copy(alpha = 0.38f)
         Box(Modifier.size(22.dp).border(2.dp, color, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
             Text(if (count > 99) ":D" else count.toString(), color = color, maxLines = 1,

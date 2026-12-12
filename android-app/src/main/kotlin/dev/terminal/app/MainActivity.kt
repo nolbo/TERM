@@ -1367,6 +1367,12 @@ class MainActivity : TerminalActivity() {
                     onSplit = { openSplit(it.id) },
                     onUnsplit = { applyPaneState(paneState.unsplit()) },
                     onSplitDirection = { applyPaneState(paneState.copy(direction = it)) },
+                    profiles = profiles,
+                    profileInstallationStatuses = profileInstallationStatuses,
+                    // The long-press menu adds a session in place, without the new-session page.
+                    onPrepareNewSessionMenu = ::refreshRuntimeChoicesForNewSession,
+                    onSelectProfile = ::selectProfile,
+                    onLaunchWorkspace = ::selectWorkspaceLaunch,
                 )
             }
             TabSwitcherScreen(
