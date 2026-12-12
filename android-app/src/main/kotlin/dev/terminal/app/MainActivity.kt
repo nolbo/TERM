@@ -1357,6 +1357,8 @@ class MainActivity : TerminalActivity() {
                 onTaskCompletionClick = openTaskCompletion,
             ) {
                 FloatingSessionBar(
+                    // Reaching for the controls after adding a session keeps them on screen.
+                    onInteraction = { hideSessionBarAfterNewTab = false },
                     tabsCollapsed = sessionTabsCollapsed,
                     onToggleTabsCollapsed = {
                         sessionTabsCollapsed = !sessionTabsCollapsed

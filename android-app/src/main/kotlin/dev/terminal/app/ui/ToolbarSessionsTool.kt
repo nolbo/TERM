@@ -314,6 +314,8 @@ internal fun ToolbarSessionsTool(
  */
 @Composable
 internal fun FloatingSessionBar(
+    // Any touch on a floating control (not the gaps between them), e.g. to keep the bar shown.
+    onInteraction: () -> Unit = {},
     // Tabs show only their icon and buttons; double tapping the active tab toggles it.
     tabsCollapsed: Boolean = false,
     onToggleTabsCollapsed: () -> Unit = {},
@@ -347,6 +349,9 @@ internal fun FloatingSessionBar(
     onSelectProfile: (SessionProfile) -> Unit = {},
     onLaunchWorkspace: (dev.terminal.runtime.workspace.WorkspaceLaunch) -> Unit = {},
 ) {
+    // A stable observer keeps the touch watchers running across recompositions.
+    val currentInteraction by rememberUpdatedState(onInteraction)
+    val interaction = remember { { currentInteraction() } }
     val haptics = LocalTerminalHaptics.current
     // One spatial motion narrows tab slots, padding and titles together, in both directions.
     val collapseMotion by animateFloatAsState(if (tabsCollapsed) 1f else 0f,
@@ -381,7 +386,8 @@ internal fun FloatingSessionBar(
             key(workspaceState.selected) { if (displayed.isEmpty()) {
                 // Without tabs the Workspace name has room, as in the former empty header.
                 Box(Modifier.weight(1f)) {
-                    FloatingSessionSurface(colors, RoundedCornerShape(24.dp), Modifier.width(IntrinsicSize.Max)) {
+                    FloatingSessionSurface(colors, RoundedCornerShape(24.dp),
+                        Modifier.width(IntrinsicSize.Max).observeTouch(interaction)) {
                         WorkspaceSelector(workspaceState, active, onSelectWorkspace, onCreateWorkspace, colors.appBarIcon,
                             showName = true)
                     }
@@ -398,6 +404,7 @@ internal fun FloatingSessionBar(
                 // The offscreen layer (for the edge fades) draws past the row's height so the tab
                 // shadows are not cut; the layout height stays the tab height.
                 Box(Modifier.weight(1f).height(tabHeight).requiredHeight(tabHeight + FloatingTabShadowRoom * 2)
+                    .observeTouch(interaction)
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
@@ -432,7 +439,7 @@ internal fun FloatingSessionBar(
             } }
             // The trailing actions share one pill. Running the Workspace's startup launches grows in
             // from the pill's start (and shrinks away) as Workspaces change; the pill follows its width.
-            FloatingSessionSurface(colors, RoundedCornerShape(50)) {
+            FloatingSessionSurface(colors, RoundedCornerShape(50), Modifier.observeTouch(interaction)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AnimatedVisibility(runStartups,
                         enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
@@ -499,6 +506,14 @@ internal fun FloatingSessionBar(
 internal val FloatingSessionShadow = 3.dp
 /** Room above and below floating tabs so their clipped slots keep the whole shadow. */
 private val FloatingTabShadowRoom = 6.dp
+
+/** Reports each touch that starts on this element before its children handle it; consumes nothing. */
+private fun Modifier.observeTouch(onTouch: () -> Unit): Modifier = pointerInput(onTouch) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        onTouch()
+    }
+}
 
 /** One floating element: its own surface and shadow over the terminal, 48dp tall at minimum. */
 @Composable
