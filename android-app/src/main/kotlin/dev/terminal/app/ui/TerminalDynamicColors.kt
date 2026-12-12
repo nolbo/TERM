@@ -127,7 +127,7 @@ private fun cachedTerminalDynamicColors(background: Color): TerminalChromeColors
             checkedContainer = scheme.primary,
             onCheckedContainer = scheme.onPrimary,
             unselectedTabContent = supporting,
-            appBarIcon = supporting,
+            appBarIcon = androidx.compose.ui.graphics.lerp(supporting, foreground, 0.65f),
             colorScheme = scheme,
             buttonContainer = button,
             onButtonContainer = terminalRoleForeground(Color(source.onSurface), button),

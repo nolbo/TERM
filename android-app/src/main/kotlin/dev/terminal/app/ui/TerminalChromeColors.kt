@@ -15,7 +15,9 @@ internal data class TerminalChromeColors(
     val checkedContainer: Color = readableAccent(background, terminalSheetBackground(background)),
     val onCheckedContainer: Color = readableForeground(checkedContainer),
     val unselectedTabContent: Color = mutedForeground(background, foreground),
-    val appBarIcon: Color = mutedForeground(background, foreground, minimumPercent = 70),
+    // The floating session-area buttons' icons stay close to full foreground (darker on light
+    // canvases, brighter on dark ones) so they read clearly on their floating surfaces.
+    val appBarIcon: Color = mutedForeground(background, foreground, minimumPercent = 90),
     val colorScheme: ColorScheme? = null,
     val buttonContainer: Color = colorScheme?.surfaceContainerHigh ?: container,
     val onButtonContainer: Color = colorScheme?.onSurface ?: onContainer,
