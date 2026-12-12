@@ -1,0 +1,79 @@
+// TERM design lab: a standalone showcase of the proposed TERM Cell design language
+// and screen mockups. It is not part of the product APK and does not depend on
+// product modules, so design exploration can never change runtime behavior.
+
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+/** Reuses the product's bundled fonts without keeping a second copy in source control. */
+abstract class SyncBundledFonts extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getFonts()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @javax.inject.Inject abstract FileSystemOperations getFileSystemOperations()
+
+    @TaskAction
+    void sync() {
+        fileSystemOperations.sync {
+            from fonts
+            into outputDir.dir('font')
+        }
+    }
+}
+
+def syncBundledFonts = tasks.register('syncBundledFonts', SyncBundledFonts) {
+    def fontDir = rootProject.file('android-app/src/main/res/font')
+    fonts.from(new File(fontDir, 'google_sans_regular.ttf'),
+        new File(fontDir, 'google_sans_code_regular.ttf'),
+        new File(fontDir, 'pretendard_variable.ttf'))
+    outputDir = layout.buildDirectory.dir('generated/bundledFonts')
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.res.addGeneratedSourceDirectory(syncBundledFonts, { it.outputDir })
+    }
+}
+
+android {
+    namespace 'dev.terminal.designlab'
+    compileSdk project.properties.compileSdkVersion.toInteger()
+
+    defaultConfig {
+        applicationId 'dev.terminal.designlab'
+        minSdk project.properties.minSdkVersion.toInteger()
+        targetSdk project.properties.targetSdkVersion.toInteger()
+        versionCode 1
+        versionName '0.1-lab'
+    }
+
+    buildTypes {
+        release {
+            // Never published; keep the release variant debuggable-free but unsigned.
+            signingConfig null
+        }
+    }
+
+    buildFeatures {
+        compose true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.16.0'
+    implementation platform('androidx.compose:compose-bom:2026.08.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3:1.5.0-alpha27'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+}

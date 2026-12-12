@@ -14,3 +14,6 @@ include ':aosp-avf-api', ':aosp-avf-compat', ':aosp-avf-runtime'
 project(':aosp-avf-api').projectDir = file('platform/aosp-avf-api')
 project(':aosp-avf-compat').projectDir = file('platform/aosp-avf-compat')
 project(':aosp-avf-runtime').projectDir = file('platform/aosp-avf-runtime')
+
+// Standalone design-language showcase; never packaged into the product APK.
+include ':design-lab'
