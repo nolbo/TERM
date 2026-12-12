@@ -76,7 +76,8 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
                 intListOf(abovePosition.calculatePosition(anchorBounds, windowSize, layoutDirection, menuSize).y)
             })
     }
-    val menuPosition = rememberGappedMenuPosition(MenuDefaults.rememberDropdownMenuPopupPositionProvider(anchorPosition))
+    val menuPosition = rememberGappedMenuPosition(MenuDefaults.rememberDropdownMenuPopupPositionProvider(anchorPosition),
+        shadowInset = MenuShadowInset)
     Box(modifier) {
         Box {
             if (showName && selected != null) TextButton(onClick = { expanded = true }, enabled = enabled,
@@ -93,8 +94,9 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
             }
             DropdownMenuPopup(expanded && enabled, { expanded = false },
                 popupPositionProvider = menuPosition) { PrimarySelectionColors {
-                Column(Modifier.widthIn(min = minOf(240.dp, menuMaxWidth), max = menuMaxWidth)
-                    .width(IntrinsicSize.Max).verticalScroll(rememberScrollState())) {
+                // The scroll container clips, so the groups sit inset by [MenuShadowInset] to keep their shadows.
+                Column(Modifier.widthIn(min = minOf(240.dp, menuMaxWidth) + MenuShadowInset * 2, max = menuMaxWidth + MenuShadowInset * 2)
+                    .width(IntrinsicSize.Max).verticalScroll(rememberScrollState()).padding(MenuShadowInset)) {
                     DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 2), modifier = Modifier.fillMaxWidth()) {
                         SelectableDropdownMenuItem(selected = state.selected == WorkspaceRegistry.UNASSIGNED, text = {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

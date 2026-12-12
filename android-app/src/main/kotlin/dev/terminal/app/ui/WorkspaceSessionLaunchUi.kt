@@ -69,11 +69,15 @@ internal fun NewSessionMenu(expanded: Boolean, onDismiss: () -> Unit, workspace:
     val groups = (if (launches.isNotEmpty()) 1 else 0) + (if (profiles.isNotEmpty()) 1 else 0)
     val menuMaxWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(48.dp)
     // Open below the button; [maxHeight] makes a long list fit there instead of covering it.
-    val menuPosition = rememberGappedMenuPosition(MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below))
+    val menuPosition = rememberGappedMenuPosition(MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below),
+        shadowInset = MenuShadowInset)
     DropdownMenuPopup(expanded && groups > 0, onDismiss, popupPositionProvider = menuPosition) {
         // A long list scrolls inside the menu instead of growing over its anchor and the status bar.
-        Column(Modifier.widthIn(min = minOf(240.dp, menuMaxWidth), max = menuMaxWidth)
-            .heightIn(max = maxHeight).width(IntrinsicSize.Max).verticalScroll(rememberScrollState())) {
+        // The scroll container clips, so the groups sit inset by [MenuShadowInset] to keep their shadows.
+        // [maxHeight] bounds the whole popup, inset included, so it still fits below the button.
+        Column(Modifier.widthIn(min = minOf(240.dp, menuMaxWidth) + MenuShadowInset * 2, max = menuMaxWidth + MenuShadowInset * 2)
+            .heightIn(max = maxHeight).width(IntrinsicSize.Max).verticalScroll(rememberScrollState())
+            .padding(MenuShadowInset)) {
             if (workspace != null && launches.isNotEmpty()) {
                 DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, groups), modifier = Modifier.fillMaxWidth()) {
                     MenuDefaults.DropdownMenuGroupLabel {
@@ -130,27 +134,51 @@ private fun ProfileMissingInstallationIcon(profile: SessionProfile,
 internal val SessionMenuGap = 8.dp
 
 /**
+ * Transparent room around the groups of a scrolling menu. A scroll container clips its content, which
+ * would cut the groups' shadows (Material's 3 dp menu elevation) at the menu's edges.
+ */
+internal val MenuShadowInset = 8.dp
+
+/**
  * Wraps a menu position so the menu keeps [SessionMenuGap] from its anchor: pushed down when it opens
- * below, up when it opens above, and still kept inside the window.
+ * below, up when it opens above, and still kept inside the window. With [shadowInset] the popup carries
+ * that transparent margin around its visible groups; the position is offset by it so the groups, not
+ * the popup bounds, line up with the anchor and keep the gap.
  */
 @Composable
-internal fun rememberGappedMenuPosition(base: DropdownMenuPopupPositionProvider): DropdownMenuPopupPositionProvider {
-    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { SessionMenuGap.roundToPx() }
-    return remember(base, gap) {
+internal fun rememberGappedMenuPosition(base: DropdownMenuPopupPositionProvider,
+    shadowInset: androidx.compose.ui.unit.Dp = 0.dp): DropdownMenuPopupPositionProvider {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val gap = with(density) { SessionMenuGap.roundToPx() }
+    val inset = with(density) { shadowInset.roundToPx() }
+    return remember(base, gap, inset) {
         object : DropdownMenuPopupPositionProvider {
             override val transformOrigin get() = base.transformOrigin
             override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
-                layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset {
-                val p = base.calculatePosition(anchorBounds, windowSize, layoutDirection, popupContentSize)
-                val y = when {
-                    p.y >= anchorBounds.bottom - 1 -> p.y + gap
-                    p.y + popupContentSize.height <= anchorBounds.top + 1 -> p.y - gap
-                    else -> p.y
-                }
-                return androidx.compose.ui.unit.IntOffset(p.x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
-            }
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset =
+                gappedMenuPosition(base.calculatePosition(anchorBounds, windowSize, layoutDirection, popupContentSize),
+                    anchorBounds, windowSize, popupContentSize, gap, inset)
         }
     }
+}
+
+/** [rememberGappedMenuPosition]'s arithmetic: [base] is the position Material computed for the popup bounds. */
+internal fun gappedMenuPosition(base: androidx.compose.ui.unit.IntOffset, anchorBounds: androidx.compose.ui.unit.IntRect,
+    windowSize: androidx.compose.ui.unit.IntSize, popupContentSize: androidx.compose.ui.unit.IntSize, gap: Int, inset: Int,
+): androidx.compose.ui.unit.IntOffset {
+    val y = when {
+        base.y >= anchorBounds.bottom - 1 -> base.y + gap - inset
+        base.y + popupContentSize.height <= anchorBounds.top + 1 -> base.y - gap + inset
+        else -> base.y
+    }
+    // A start- or end-aligned menu keeps that edge of its groups on the anchor's edge.
+    val x = when (base.x) {
+        anchorBounds.left -> base.x - inset
+        anchorBounds.right - popupContentSize.width -> base.x + inset
+        else -> base.x
+    }
+    return androidx.compose.ui.unit.IntOffset(x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+        y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
 }
 
 /** Material's menu margin from the window's top and bottom edges (`MenuVerticalMargin`). */
