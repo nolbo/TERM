@@ -36,8 +36,10 @@ class FloatingSessionBarAnimationTest {
         val state = mutableStateOf(unassigned)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             var run = ""
+            var tabs = ""
             scenario.onActivity { activity ->
                 run = activity.getString(R.string.workspace_run_default_sessions)
+                tabs = activity.resources.getQuantityString(R.plurals.session_tab_switcher_open, 0, 0)
                 activity.setContent {
                     DroidTheme { TerminalHapticFeedbackProvider {
                         FloatingSessionBar(sessions = emptyList(), activeSessionId = null, active = true,
@@ -52,6 +54,7 @@ class FloatingSessionBarAnimationTest {
             }
             settle()
             assertNull("No startups in the unassigned filter", bounds(run))
+            assertNull("Without sessions the tab button is hidden", bounds(tabs))
 
             scenario.onActivity { state.value = withStartups }
             val growing = sampleWidths(run)

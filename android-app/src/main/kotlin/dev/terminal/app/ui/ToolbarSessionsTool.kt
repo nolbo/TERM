@@ -447,9 +447,17 @@ internal fun FloatingSessionBar(
                             maxHeight = (with(density) { (visibleHeight - newSessionButtonBottom).toDp() } -
                                 NewSessionMenuVerticalMargin).coerceAtLeast(48.dp))
                     }
-                    TabSwitcherButton(sessions.size, active, colors.appBarIcon) {
-                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                        onTabs()
+                    // Without tabs there is nothing to switch between (new sessions start from + beside it);
+                    // it folds away as settings unfold in its place, and returns with the first tab.
+                    AnimatedVisibility(displayed.isNotEmpty(),
+                        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                            expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec(), expandFrom = Alignment.End),
+                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                            shrinkHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec(), shrinkTowards = Alignment.End)) {
+                        TabSwitcherButton(sessions.size, active && displayed.isNotEmpty(), colors.appBarIcon) {
+                            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                            onTabs()
+                        }
                     }
                     // Like the Workspace button, settings leave the session area while the filter has
                     // tabs (the tab overview keeps its own settings button); the pill shrinks from its end.
