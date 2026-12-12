@@ -148,10 +148,28 @@ class UiModelsTest {
 
     @Test fun darkSchemeMeetsTextContrastTargets() {
         assertTextContrast(TerminalDarkColors)
-        assertTrue(contrast(TerminalStatusBlue, TerminalDarkColors.surface) >= 4.5f)
-        assertTrue(contrast(TerminalStatusBlueContainer, TerminalOnStatusBlueContainer) >= 4.5f)
+        assertTrue(contrast(terminalStatusBlue(false), TerminalDarkColors.surface) >= 4.5f)
+        assertTrue(contrast(terminalStatusBlueContainer(false), terminalOnStatusBlueContainer(false)) >= 4.5f)
         // TERM palette: state tokens are the primary role's tones.
-        assertEquals(TerminalDarkColors.primary, TerminalStatusBlue)
+        assertEquals(TerminalDarkColors.primary, terminalStatusBlue(false))
+    }
+
+    @Test fun lightSchemeMeetsTextContrastTargets() {
+        val c = TerminalLightColors
+        assertTextContrast(c)
+        assertTrue(c.background.luminance() > 0.9f)
+        assertTrue(contrast(terminalStatusBlue(true), c.surface) >= 4.5f)
+        assertTrue(contrast(terminalStatusBlue(true), c.surfaceContainer) >= 4.5f)
+        assertTrue(contrast(terminalStatusBlueContainer(true), terminalOnStatusBlueContainer(true)) >= 4.5f)
+        assertEquals(c.primary, terminalStatusBlue(true))
+        assertTrue(hctChroma(c.primary) >= 45.0)
+        listOf(
+            c.onSecondary to c.secondary, c.onSecondaryContainer to c.secondaryContainer,
+            c.onTertiary to c.tertiary, c.onTertiaryContainer to c.tertiaryContainer,
+            c.onErrorContainer to c.errorContainer, c.onSurface to c.surfaceContainerHighest,
+            c.onSurfaceVariant to c.surfaceContainerHigh, c.primary to c.surfaceContainerHigh,
+        ).forEach { (fg, bg) -> assertTrue(contrast(fg, bg) >= 4.5f) }
+        assertTrue(contrast(c.outline, c.surface) >= 3f)
     }
 
     @Test fun termPaletteKeepsBlueChromaAndTextContrast() {

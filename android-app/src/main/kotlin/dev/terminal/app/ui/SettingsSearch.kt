@@ -73,6 +73,8 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     entry("backups", R.string.backup_import, R.string.backup_import_summary, listOf(R.string.storage_title, R.string.backup_title), icon = R.drawable.ic_term_download)
     entry("environments", R.string.backup_create, R.string.backup_data_summary, listOf(R.string.storage_title), icon = R.drawable.ic_term_save)
     entry("language", R.string.settings_language_title, R.string.settings_language_summary, icon = R.drawable.ic_term_language)
+    // The theme row opens its choices (system, light, dark) in place, from the home and from search.
+    entry("theme", R.string.settings_theme_title, R.string.settings_theme_summary, icon = R.drawable.ic_term_dark_mode)
     entry("terminal", R.string.settings_terminal_title, R.string.settings_terminal_summary, icon = R.drawable.ic_term_terminal)
     entry("rootless", R.string.settings_userspace_title, R.string.settings_rootless_summary, icon = R.drawable.ic_runtime_rootless_group)
     entry("avf", R.string.settings_avf_title, R.string.settings_avf_summary, icon = R.drawable.ic_term_memory)
@@ -131,6 +133,9 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     entry("appearance", R.string.add_italic_font, R.string.add_italic_font_support, appearance + R.string.section_custom_fonts, section = 3)
     entry("appearance", R.string.custom_font_list, R.string.no_custom_fonts_support, appearance + R.string.section_custom_fonts, section = 3)
     entry("appearance", R.string.color_palette, R.string.color_palette_support, appearance + R.string.section_palette, section = 4)
+    entry("appearance", R.string.use_light_palette, R.string.use_light_palette_support, appearance + R.string.section_palette, section = 4)
+    entry("appearance", R.string.light_palette, R.string.light_palette_support, appearance + R.string.section_palette, section = 4)
+    entry("appearance", R.string.customize_light_palette, R.string.customize_palette_support, appearance + R.string.section_palette, section = 4)
     entry("avf", R.string.memory, R.string.avf_memory_support, listOf(R.string.settings_avf_title) + R.string.section_resources, section = 1)
     entry("avf", R.string.virtual_cpu, R.string.virtual_cpu_support, listOf(R.string.settings_avf_title) + R.string.section_resources, section = 1)
     entry("avf", R.string.protected_vm, R.string.protected_vm_support, listOf(R.string.settings_avf_title) + R.string.section_resources, section = 1)
@@ -191,7 +196,8 @@ internal val settingsSearchEntries: List<SettingsSearchEntry> = buildList {
     // Profile fields live in each profile's editor: the result opens the list and says so.
     val profileField = R.string.settings_search_profile_summary
     val profileSettings = listOf(R.string.profiles, R.string.profile_settings)
-    for (title in listOf(R.string.profile_name, R.string.profile_icon, R.string.profile_palette, R.string.profile_runtime,
+    for (title in listOf(R.string.profile_name, R.string.profile_icon, R.string.profile_palette, R.string.use_light_palette,
+        R.string.light_palette, R.string.profile_runtime,
         R.string.profile_distribution, R.string.profile_storage, R.string.profile_shell, R.string.profile_arguments,
         R.string.profile_directory, R.string.profile_startup, R.string.profile_environment))
         entry("profiles", title, profileField, profileSettings)

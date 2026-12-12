@@ -62,12 +62,15 @@ class PaletteEditorActivity : TerminalActivity() {
     companion object {
         const val EXTRA_PALETTE = "palette"
         const val EXTRA_RETURN_PALETTE = "returnPalette"
+        /** Edits the light mode palette: its global custom colors, or a profile's light palette. */
+        const val EXTRA_LIGHT = "light"
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val preferences = getSharedPreferences(SettingsDetailActivity.TERMINAL_PREFERENCES, MODE_PRIVATE)
+        val light = intent.getBooleanExtra(EXTRA_LIGHT, false)
         val initial = intent.getStringArrayListExtra(EXTRA_PALETTE)?.let(TerminalAppearance::fromPaletteList)
-            ?: TerminalAppearance.paletteColors(preferences)
+            ?: if (light) TerminalAppearance.lightPaletteColors(preferences) else TerminalAppearance.paletteColors(preferences)
         val original = listOf(initial.foreground, initial.background, initial.cursor) + initial.ansi
         val returnsPalette = intent.getBooleanExtra(EXTRA_RETURN_PALETTE, false)
         val initialSection = intent.getIntExtra(SettingsDetailActivity.EXTRA_SECTION_INDEX, 0).coerceIn(0, 4)
@@ -81,7 +84,7 @@ class PaletteEditorActivity : TerminalActivity() {
             val changed = draft != baseline
             val leave = { if (changed) discard = true else finish() }
             BackHandler { leave() }
-            SettingsPageScaffold(stringResource(R.string.customize_palette), leave,
+            SettingsPageScaffold(stringResource(if (light) R.string.customize_light_palette else R.string.customize_palette), leave,
                 floatingActionButtonPosition = FabPosition.Center,
                 floatingActionButton = {
                     val snackbar = LocalPageSnackbar.current
@@ -94,7 +97,9 @@ class PaletteEditorActivity : TerminalActivity() {
                                     setResult(RESULT_OK, android.content.Intent().putStringArrayListExtra(EXTRA_PALETTE, ArrayList(colors)))
                                     finish()
                                 } else runCatching {
-                                    TerminalAppearance.saveCustomPalette(preferences, TerminalAppearance.fromPaletteList(colors))
+                                    val palette = TerminalAppearance.fromPaletteList(colors)
+                                    if (light) TerminalAppearance.saveCustomLightPalette(preferences, palette)
+                                    else TerminalAppearance.saveCustomPalette(preferences, palette)
                                 }.onSuccess {
                                     baseline = draft
                                     snackbar?.show(savedMessage)

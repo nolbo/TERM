@@ -67,6 +67,50 @@ internal fun ProfilePaletteSetting(palette: List<String>?, others: List<SessionP
         dismissButton = { TextButton(onClick = { importing = false }) { Text(stringResource(R.string.cancel)) } })
 }
 
+/** Values of the profile's "use light mode palette" choice; [FOLLOW] stores null. */
+internal object ProfileLightPaletteUse {
+    const val FOLLOW = "follow"
+    const val ON = "on"
+    const val OFF = "off"
+    fun encode(value: Boolean?): String = when (value) { null -> FOLLOW; true -> ON; false -> OFF }
+    fun decode(value: String): Boolean? = when (value) { ON -> true; OFF -> false; else -> null }
+}
+
+/**
+ * The profile's light mode palette: whether it applies in the light theme (following the terminal
+ * setting by default) and its colors (following the global light mode palette by default).
+ */
+@Composable
+internal fun ProfileLightPaletteSetting(use: Boolean?, palette: List<String>?, changeUse: (Boolean?) -> Unit,
+    change: (List<String>?) -> Unit) {
+    val context = LocalContext.current
+    val preferences = remember { context.getSharedPreferences(SettingsDetailActivity.TERMINAL_PREFERENCES, Context.MODE_PRIVATE) }
+    val editor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(PaletteEditorActivity.EXTRA_PALETTE)?.let { colors ->
+                change(TerminalAppearance.fromPaletteList(colors).toList())
+            }
+        }
+    }
+    dev.terminal.app.ui.SettingsChoiceRow(stringResource(R.string.use_light_palette), stringResource(R.string.use_light_palette_support),
+        listOf(
+            dev.terminal.app.ui.SettingsChoice(stringResource(R.string.profile_use_light_palette_follow), ProfileLightPaletteUse.FOLLOW),
+            dev.terminal.app.ui.SettingsChoice(stringResource(R.string.profile_use_light_palette_on), ProfileLightPaletteUse.ON),
+            dev.terminal.app.ui.SettingsChoice(stringResource(R.string.profile_use_light_palette_off), ProfileLightPaletteUse.OFF),
+        ), ProfileLightPaletteUse.encode(use)) { changeUse(ProfileLightPaletteUse.decode(it)) }
+    PaletteAction(R.string.customize_light_palette,
+        stringResource(if (palette == null) R.string.profile_light_palette_global else R.string.profile_light_palette_custom)) {
+        editor.launch(Intent(context, PaletteEditorActivity::class.java)
+            .putExtra(PaletteEditorActivity.EXTRA_RETURN_PALETTE, true)
+            .putExtra(PaletteEditorActivity.EXTRA_LIGHT, true)
+            .putStringArrayListExtra(PaletteEditorActivity.EXTRA_PALETTE,
+                ArrayList(palette ?: TerminalAppearance.lightPaletteColors(preferences).toList())))
+    }
+    PaletteAction(R.string.profile_light_palette_reset, stringResource(R.string.profile_light_palette_reset_hint), palette != null) {
+        change(null)
+    }
+}
+
 @Composable
 private fun PaletteAction(label: Int, summary: String, enabled: Boolean = true, action: () -> Unit) {
     ListItem(onClick = action, enabled = enabled,

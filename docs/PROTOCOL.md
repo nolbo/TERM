@@ -25,6 +25,9 @@ Userspace Linux appends host-only `getUserspaceLinuxSettingsJson()` and `setUser
 An optional `palette` array carries exactly 19 `#RRGGBB` strings (foreground,
 background, cursor, then ANSI 0–15); absent/null means global inheritance. Existing
 version 1 snapshots remain valid. The array is validated and defensively copied.
+Optional `lightPalette` (the same 19-color form) and `useLightPalette` (boolean;
+absent/null follows the terminal setting) are renderer preferences for the app's
+light theme; older readers ignore them.
 The UI resolves saved profile palettes for live sessions; a deleted profile falls
 back to this launch snapshot. It grants no runtime capability.
 No guest protocol change is needed: launch arguments continue through the existing

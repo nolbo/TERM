@@ -34,7 +34,7 @@ class SettingsSearchTest {
     @Test fun avfCategoriesAndNestedSearchResultsRequirePrivileges() {
         val unprivileged = visibleSettingsSearchEntries(false)
         assertFalse(unprivileged.any { it.target.screen == "avf" })
-        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "terminal", "rootless", "labs", "diagnostics", "updates", "about"),
+        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "theme", "terminal", "rootless", "labs", "diagnostics", "updates", "about"),
             unprivileged.filter { it.path.isEmpty() }.map { it.target.screen })
         assertEquals(settingsSearchEntries, visibleSettingsSearchEntries(true))
         assertTrue(visibleSettingsSearchEntries(true).any { it.target.screen == "avf" && it.path.isNotEmpty() })
@@ -92,7 +92,7 @@ class SettingsSearchTest {
     }
 
     @Test fun homeIncludesEnvironmentsAndResultKeysAreUnique() {
-        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "terminal", "rootless", "avf", "labs", "diagnostics", "updates", "about"),
+        assertEquals(listOf("environments", "profiles", "workspaces", "shared-folders", "language", "theme", "terminal", "rootless", "avf", "labs", "diagnostics", "updates", "about"),
             settingsSearchEntries.filter { it.path.isEmpty() }.map { it.target.screen })
         val keys = settingsSearchEntries.map { it.target.screen to it.title }
         assertEquals(keys.size, keys.toSet().size)

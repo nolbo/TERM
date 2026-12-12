@@ -8,4 +8,18 @@
     <string name="profile_palette_import_hint">Copy the selected profile’s current colors.</string>
     <string name="profile_palette_reset">Reset palette</string>
     <string name="profile_palette_reset_hint">Follow the global palette and its changes.</string>
+    <string name="use_light_palette">Use light mode palette</string>
+    <string name="use_light_palette_support">In the light theme, sessions use the light mode palette and the toolbar and session area turn light.</string>
+    <string name="light_palette">Light mode palette</string>
+    <string name="light_palette_support">Colors used while the light mode palette is on.</string>
+    <string name="customize_light_palette">Edit light mode palette colors</string>
+    <string name="palette_term_light" translatable="false">TERM Light</string>
+    <string name="palette_solarized_light" translatable="false">Solarized Light</string>
+    <string name="profile_use_light_palette_follow">Follow terminal settings</string>
+    <string name="profile_use_light_palette_on">Use</string>
+    <string name="profile_use_light_palette_off">Don’t use</string>
+    <string name="profile_light_palette_global">Follow global light mode palette</string>
+    <string name="profile_light_palette_custom">Independent light mode palette</string>
+    <string name="profile_light_palette_reset">Reset light mode palette</string>
+    <string name="profile_light_palette_reset_hint">Follow the global light mode palette and its changes.</string>
 </resources>

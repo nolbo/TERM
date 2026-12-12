@@ -25,6 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -84,13 +87,27 @@ import kotlin.math.roundToInt
 /** The TERM palette's dark scheme: blue primary, blue-tinted neutrals (see TermDesign.kt). */
 internal val TerminalDarkColors = termDarkColorScheme()
 
+/** The TERM palette's light scheme, used when the app theme is light (see [dev.terminal.app.AppTheme]). */
+internal val TerminalLightColors = termLightColorScheme()
+
+/** Whether the current scheme is a light one (the app's light theme or a light terminal canvas). */
+internal val lightColorSchemeActive: Boolean
+    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background.luminance() > 0.5f
+
 /**
  * Active, available, ready and in-progress state. With a blue primary these are the primary role's
- * tones, kept as named tokens so state colour stays explicit at call sites.
+ * tones, kept as named tokens so state colour stays explicit at call sites. Each token follows the
+ * light or dark scheme in effect.
  */
-internal val TerminalStatusBlue = TermKeys.Primary.tone(72)
-internal val TerminalStatusBlueContainer = TermKeys.Primary.tone(30)
-internal val TerminalOnStatusBlueContainer = TermKeys.Primary.tone(92)
+internal val TerminalStatusBlue: Color
+    @Composable @ReadOnlyComposable get() = terminalStatusBlue(lightColorSchemeActive)
+internal val TerminalStatusBlueContainer: Color
+    @Composable @ReadOnlyComposable get() = terminalStatusBlueContainer(lightColorSchemeActive)
+internal val TerminalOnStatusBlueContainer: Color
+    @Composable @ReadOnlyComposable get() = terminalOnStatusBlueContainer(lightColorSchemeActive)
+internal fun terminalStatusBlue(light: Boolean) = TermKeys.Primary.tone(if (light) 40 else 72)
+internal fun terminalStatusBlueContainer(light: Boolean) = TermKeys.Primary.tone(if (light) 90 else 30)
+internal fun terminalOnStatusBlueContainer(light: Boolean) = TermKeys.Primary.tone(if (light) 10 else 92)
 /**
  * Keeps list surfaces visibly rounded at rest while retaining Material Expressive's
  * state-specific shapes for press, focus, hover, selection, and drag transitions.
@@ -154,16 +171,19 @@ fun DroidTheme(
 ) {
     val view = LocalView.current
     val typography = remember { Typography(fontFamily = GoogleSansFontFamily).withPhraseLineBreaks() }
+    // The app's own night mode (AppTheme) arrives as the configuration's uiMode.
+    val dark = isSystemInDarkTheme()
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
+        val darkIcons = systemBarBackground?.let { TerminalChromeColors(it).darkSystemIcons } ?: !dark
         WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = systemBarBackground?.let { TerminalChromeColors(it).darkSystemIcons } ?: false
-            isAppearanceLightNavigationBars = systemBarBackground?.let { TerminalChromeColors(it).darkSystemIcons } ?: false
+            isAppearanceLightStatusBars = darkIcons
+            isAppearanceLightNavigationBars = darkIcons
         }
     }
     CompositionLocalProvider(LocalTerminalMonospaceFontFamily provides GoogleSansCodeFontFamily) {
         MaterialExpressiveTheme(
-            colorScheme = TerminalDarkColors,
+            colorScheme = if (dark) TerminalDarkColors else TerminalLightColors,
             motionScheme = MotionScheme.expressive(),
             typography = typography,
             shapes = Shapes(),
@@ -521,9 +541,20 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
     labsVisible: Boolean) {
     // The language category shows the current choice (including "system default"), not the options.
     val languageLabel = stringResource(dev.terminal.app.AppLanguage.selected().label)
+    val context = LocalContext.current
+    // Choosing the theme the configuration already shows recreates nothing, so the label is state.
+    var appTheme by remember { mutableStateOf(dev.terminal.app.AppTheme.selected(context)) }
+    val themeLabel = stringResource(appTheme.label)
+    val onTheme: (dev.terminal.app.AppTheme) -> Unit = { theme ->
+        if (theme != appTheme) { appTheme = theme; theme.apply(context) }
+    }
     val rows = visibleSettingsSearchEntries(hasAvfPrivileges, dev.terminal.app.BuildConfig.DEBUG, labsVisible).map { entry ->
-        val summary = if (entry.target.screen == "language" && entry.path.isEmpty()) languageLabel
-            else entry.summary?.let { stringResource(it) }.orEmpty()
+        val summary = when {
+            entry.path.isNotEmpty() -> entry.summary?.let { stringResource(it) }.orEmpty()
+            entry.target.screen == "language" -> languageLabel
+            entry.target.screen == "theme" -> themeLabel
+            else -> entry.summary?.let { stringResource(it) }.orEmpty()
+        }
         LocalizedSettingsEntry(entry, stringResource(entry.title), summary,
             entry.path.map { stringResource(it) }.joinToString(" › "))
     }
@@ -582,18 +613,18 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
                 }
             } else if (query.isBlank()) {
                 val groups = listOf(listOf("environments", "profiles", "workspaces"),
-                    listOf("shared-folders"), listOf("language", "terminal"),
+                    listOf("shared-folders"), listOf("language", "theme", "terminal"),
                     listOf("rootless", "avf"), listOf("labs"), listOf("diagnostics", "updates", "about"), listOf("debug"))
                     .map { screens -> visibleRows.filter { it.entry.target.screen in screens } }
                     .filter { it.isNotEmpty() }
                 items(groups, key = { "group:${it.first().entry.target.screen}" }) { group ->
                     SettingsGroup {
-                        group.forEach { destination -> SettingsOverviewRow(destination, onOpen) }
+                        group.forEach { destination -> SettingsOverviewRow(destination, onOpen, appTheme, onTheme) }
                     }
                 }
             } else {
                 items(visibleRows, key = { "${it.entry.target.screen}:${it.entry.title}" }) { destination ->
-                    SettingsOverviewRow(destination, onOpen)
+                    SettingsOverviewRow(destination, onOpen, appTheme, onTheme)
                 }
             }
         }
@@ -601,19 +632,22 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
 }
 
 @Composable
-private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (SettingsSearchTarget) -> Unit) {
+private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (SettingsSearchTarget) -> Unit,
+    appTheme: dev.terminal.app.AppTheme, onTheme: (dev.terminal.app.AppTheme) -> Unit) {
     // Rows show only the title: no per-item description and no container behind the icon. Search
-    // results keep their location path so same-named items stay distinguishable; the language row
-    // keeps its current choice as a trailing value.
+    // results keep their location path so same-named items stay distinguishable; the language and
+    // theme rows keep their current choice as a trailing value.
     val isCategory = destination.entry.path.isEmpty()
-    val value = destination.summary.takeIf { isCategory && destination.entry.target.screen == "language" && it.isNotEmpty() }
-    // App language opens its choices in place instead of a separate screen.
-    val languageMenu = destination.entry.target.screen == "language"
+    val screen = destination.entry.target.screen
+    val value = destination.summary.takeIf { isCategory && (screen == "language" || screen == "theme") && it.isNotEmpty() }
+    // App language and theme open their choices in place instead of a separate screen.
+    val languageMenu = screen == "language"
+    val themeMenu = screen == "theme" && isCategory
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     Box {
     ListItem(
-        onClick = { if (languageMenu) menuOpen = true else onOpen(destination.entry.target) },
+        onClick = { if (languageMenu || themeMenu) menuOpen = true else onOpen(destination.entry.target) },
         supportingContent = destination.path.takeIf { it.isNotEmpty() }?.let { path -> { Text(path) } },
         leadingContent = { Icon(painterResource(destination.entry.icon), contentDescription = null, modifier = Modifier.size(24.dp)) },
         trailingContent = when {
@@ -640,6 +674,25 @@ private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (Se
                             if (language != selected) language.apply(context)
                         },
                         trailingContent = { if (language == selected) Icon(painterResource(R.drawable.ic_term_check), null,
+                            modifier = Modifier.size(MenuDefaults.TrailingIconSize)) })
+                }
+            }
+        } }
+    }
+    if (themeMenu) Box(Modifier.align(Alignment.BottomEnd)) {
+        val selected = appTheme
+        val choices = dev.terminal.app.AppTheme.entries
+        DropdownMenuPopup(expanded = menuOpen, onDismissRequest = { menuOpen = false }) { PrimarySelectionColors {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                choices.forEachIndexed { index, theme ->
+                    SelectableDropdownMenuItem(selected = theme == selected,
+                        shapes = MenuDefaults.itemShape(index, choices.size),
+                        text = { Text(stringResource(theme.label)) },
+                        onClick = {
+                            menuOpen = false
+                            onTheme(theme)
+                        },
+                        trailingContent = { if (theme == selected) Icon(painterResource(R.drawable.ic_term_check), null,
                             modifier = Modifier.size(MenuDefaults.TrailingIconSize)) })
                 }
             }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +90,30 @@ internal fun termDarkColorScheme(): ColorScheme {
         surfaceContainerLowest = n.tone(1), surfaceContainerLow = n.tone(4), surfaceContainer = n.tone(6),
         surfaceContainerHigh = n.tone(9), surfaceContainerHighest = n.tone(13),
         outline = nv.tone(56), outlineVariant = nv.tone(20), scrim = Color.Black,
+    )
+}
+
+/**
+ * The TERM light scheme: the same keys at Material's light tones. Accents sit at tone 40 with white
+ * on-colours, containers at tone 90 with tone-10 text; surfaces are near white with the cool
+ * neutral cast (background tone 98, containers 100/96/94/92/90). Text pairs stay >= 4.5:1.
+ */
+internal fun termLightColorScheme(): ColorScheme {
+    val p = TermKeys.Primary; val s = TermKeys.Secondary; val t = TermKeys.Tertiary
+    val e = TermKeys.Error; val n = TermKeys.Neutral; val nv = TermKeys.NeutralVariant
+    return lightColorScheme(
+        primary = p.tone(40), onPrimary = p.tone(100), primaryContainer = p.tone(90), onPrimaryContainer = p.tone(10),
+        inversePrimary = p.tone(72),
+        secondary = s.tone(40), onSecondary = s.tone(100), secondaryContainer = s.tone(90), onSecondaryContainer = s.tone(10),
+        tertiary = t.tone(40), onTertiary = t.tone(100), tertiaryContainer = t.tone(90), onTertiaryContainer = t.tone(10),
+        error = e.tone(40), onError = e.tone(100), errorContainer = e.tone(90), onErrorContainer = e.tone(10),
+        background = n.tone(98), onBackground = n.tone(10),
+        surface = n.tone(98), onSurface = n.tone(10), surfaceVariant = nv.tone(90), onSurfaceVariant = nv.tone(30),
+        surfaceTint = p.tone(40), inverseSurface = n.tone(20), inverseOnSurface = n.tone(95),
+        surfaceDim = n.tone(87), surfaceBright = n.tone(98),
+        surfaceContainerLowest = n.tone(100), surfaceContainerLow = n.tone(96), surfaceContainer = n.tone(94),
+        surfaceContainerHigh = n.tone(92), surfaceContainerHighest = n.tone(90),
+        outline = nv.tone(50), outlineVariant = nv.tone(80), scrim = Color.Black,
     )
 }
 

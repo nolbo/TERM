@@ -18,12 +18,23 @@ private val terminalDynamicColorCache = object : LinkedHashMap<Int, TerminalChro
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, TerminalChromeColors>) = size > 16
 }
 
-internal fun terminalDynamicColors(background: Color, defaultBackground: Color? = null): TerminalChromeColors {
+internal fun terminalDynamicColors(background: Color, defaultBackground: Color? = null,
+    lightChrome: Boolean = false): TerminalChromeColors {
     // Entering alternate screen alone must not recolor the normal terminal UI. Compare with
     // the configured session default, since the live palette can already contain an OSC color.
-    if (defaultBackground?.toArgb() == background.toArgb()) return TerminalChromeColors(background)
+    if (defaultBackground?.toArgb() == background.toArgb()) return terminalDefaultChrome(background, lightChrome)
     return cachedTerminalDynamicColors(background)
 }
+
+/**
+ * Chrome for the session palette itself. A session rendering its light-mode palette
+ * ([lightChrome]) gives the toolbar and session area the TERM light scheme, as long as the canvas
+ * really is light; otherwise Material components keep the dark scheme of the terminal screen.
+ */
+internal fun terminalDefaultChrome(background: Color, lightChrome: Boolean): TerminalChromeColors =
+    if (lightChrome && colorContrast(Color.Black, background) >= colorContrast(Color.White, background))
+        TerminalChromeColors(background, colorScheme = TerminalLightColors)
+    else TerminalChromeColors(background)
 
 private fun cachedTerminalDynamicColors(background: Color): TerminalChromeColors = synchronized(terminalDynamicColorCache) {
     terminalDynamicColorCache.getOrPut(background.toArgb()) {

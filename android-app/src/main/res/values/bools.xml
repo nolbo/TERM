@@ -1,0 +1,4 @@
+<resources>
+    <!-- Dark system bar icons only for the light app theme (values-notnight). -->
+    <bool name="light_system_bars">false</bool>
+</resources>

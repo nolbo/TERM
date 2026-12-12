@@ -1,0 +1,4 @@
+<resources>
+    <!-- Light app theme (AppTheme.LIGHT, or SYSTEM on a light device): TERM light background, tone 98. -->
+    <color name="launch_surface">#F9F9FF</color>
+</resources>

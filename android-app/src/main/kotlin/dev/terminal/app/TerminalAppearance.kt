@@ -20,6 +20,10 @@ object TerminalAppearance {
     const val KEY_PALETTE = "palette"
     const val KEY_FOLLOW_TUI_BACKGROUND = "follow-tui-background"
     const val CUSTOM_PALETTE = "CUSTOM"
+    const val KEY_LIGHT_PALETTE = "light-palette"
+    const val DEFAULT_LIGHT_PALETTE = "TERM_LIGHT"
+    const val KEY_USE_LIGHT_PALETTE = "use-light-palette"
+    private const val KEY_CUSTOM_LIGHT_PREFIX = "custom-light-palette-"
     private const val KEY_CUSTOM_FOREGROUND = "custom-palette-foreground"
     private const val KEY_CUSTOM_BACKGROUND = "custom-palette-background"
     private const val KEY_CUSTOM_CURSOR = "custom-palette-cursor"
@@ -92,6 +96,39 @@ object TerminalAppearance {
     fun paletteColors(preferences: SharedPreferences): PaletteColors = fromPaletteList(
         dev.terminal.runtime.session.TerminalPalette.resolve({ key, fallback -> preferences.getString(key, fallback).orEmpty() }),
     )
+
+    fun lightPaletteColors(preferences: SharedPreferences): PaletteColors = fromPaletteList(
+        dev.terminal.runtime.session.TerminalPalette.resolveLight({ key, fallback -> preferences.getString(key, fallback).orEmpty() }),
+    )
+
+    /**
+     * Whether [profile]'s sessions use their light palette: only while the app theme is light, and
+     * only when the profile (or, when it follows the terminal setting, the global switch) enables it.
+     */
+    fun usesLightPalette(preferences: SharedPreferences, profile: dev.terminal.runtime.session.SessionProfile?,
+        lightTheme: Boolean): Boolean =
+        lightTheme && (profile?.useLightPalette ?: preferences.getBoolean(KEY_USE_LIGHT_PALETTE, false))
+
+    /** The palette a session renders with for the current app theme. */
+    fun sessionPalette(preferences: SharedPreferences, profile: dev.terminal.runtime.session.SessionProfile?,
+        lightTheme: Boolean): PaletteColors =
+        if (usesLightPalette(preferences, profile, lightTheme)) profileLightPalette(preferences, profile)
+        else profilePalette(preferences, profile)
+
+    fun profileLightPalette(preferences: SharedPreferences, profile: dev.terminal.runtime.session.SessionProfile?): PaletteColors =
+        profile?.lightPalette?.let(::fromPaletteList) ?: lightPaletteColors(preferences)
+
+    fun saveCustomLightPalette(preferences: SharedPreferences, colors: PaletteColors) {
+        require(colors.toList().all(::isHexColor))
+        preferences.edit().apply {
+            putString("${KEY_CUSTOM_LIGHT_PREFIX}foreground", colors.foreground.uppercase())
+            putString("${KEY_CUSTOM_LIGHT_PREFIX}background", colors.background.uppercase())
+            putString("${KEY_CUSTOM_LIGHT_PREFIX}cursor", colors.cursor.uppercase())
+            colors.ansi.forEachIndexed { index, color -> putString("${KEY_CUSTOM_LIGHT_PREFIX}color-$index", color.uppercase()) }
+            putString(KEY_LIGHT_PALETTE, CUSTOM_PALETTE)
+            apply()
+        }
+    }
 
     fun saveCustomPalette(preferences: SharedPreferences, colors: PaletteColors) {
         require(isHexColor(colors.foreground) && isHexColor(colors.background) && isHexColor(colors.cursor) && colors.ansi.all(::isHexColor))

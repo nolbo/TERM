@@ -150,6 +150,7 @@ import dev.terminal.app.ui.AvfImageInstallationUi
 import dev.terminal.app.ui.AvfSessionLaunchPane
 import dev.terminal.app.ui.LocalTerminalHaptics
 import dev.terminal.app.ui.TerminalChromeColors
+import dev.terminal.app.ui.TerminalDarkColors
 import dev.terminal.app.ui.TerminalSheetBackdrop
 import dev.terminal.app.ui.ToolbarTaskCompletion
 import dev.terminal.app.ui.WorkspaceMoveDialog
@@ -442,7 +443,9 @@ class MainActivity : TerminalActivity() {
     private var followTuiBackground = false
     private inner class PanelRenderer(val view: TerminalView) {
         var paletteSessionId: String? = null
-        val transition = TerminalPaletteTransition(followTuiBackground = { followTuiBackground }) { colors ->
+        /** The shown session renders its light-mode palette, so the toolbar and session area turn light. */
+        var lightChrome = false
+        val transition = TerminalPaletteTransition(followTuiBackground = { followTuiBackground }, lightChrome = { lightChrome }) { colors ->
             terminalSheetBackdrop.update(view, colors.background)
             terminalPaneLayout?.setPaneBackground(view, colors.background.toArgb())
             if (terminalView === view) terminalChromeColors = colors
@@ -888,7 +891,8 @@ class MainActivity : TerminalActivity() {
         runtimeConnection = RuntimeConnection.Connecting
         rootlessStatus = getString(R.string.rootless_setup_required)
         rootlessDetail = getString(R.string.rootless_setup_initial)
-        terminalChromeColors = TerminalChromeColors(Color(TerminalAppearance.backgroundColor(terminalPreferences())))
+        terminalChromeColors = TerminalChromeColors(Color(android.graphics.Color.parseColor(
+            TerminalAppearance.sessionPalette(terminalPreferences(), null, AppTheme.isLight(this)).background)))
         terminalPaddingDp = TerminalAppearance.paddingDp(terminalPreferences())
         terminalInputCallbacks = TerminalInputCallbacks(
             onModifierStateChanged = ::syncModifierState,
@@ -1024,8 +1028,10 @@ class MainActivity : TerminalActivity() {
 
     @Composable
     private fun TerminalScreen() {
-        val dynamicScheme = terminalChromeColors.colorScheme.takeIf { activeSessionId != null }
-        MaterialTheme(colorScheme = dynamicScheme ?: MaterialTheme.colorScheme) {
+        // An open session brings its own chrome: the TUI-derived or light-palette scheme, otherwise the
+        // dark terminal scheme even while the app theme is light. Without a session, the app theme applies.
+        val sessionScheme = if (activeSessionId == null) null else terminalChromeColors.colorScheme ?: TerminalDarkColors
+        MaterialTheme(colorScheme = sessionScheme ?: MaterialTheme.colorScheme) {
             TerminalScreenContent()
         }
     }
@@ -1864,11 +1870,17 @@ class MainActivity : TerminalActivity() {
         }
     }
 
-    private fun sessionPalette(id: String): TerminalAppearance.PaletteColors {
+    private fun sessionProfile(id: String): SessionProfile? {
         val session = sessions.firstOrNull { it.id == id }
-        val profile = profiles.firstOrNull { it.id == session?.profileId } ?: session?.launchSpec?.toProfile()
-        return TerminalAppearance.profilePalette(terminalPreferences(), profile)
+        return profiles.firstOrNull { it.id == session?.profileId } ?: session?.launchSpec?.toProfile()
     }
+
+    /** The palette for the current app theme: light-mode palettes apply only when enabled. */
+    private fun sessionPalette(id: String): TerminalAppearance.PaletteColors =
+        TerminalAppearance.sessionPalette(terminalPreferences(), sessionProfile(id), AppTheme.isLight(this))
+
+    private fun sessionUsesLightPalette(id: String): Boolean =
+        TerminalAppearance.usesLightPalette(terminalPreferences(), sessionProfile(id), AppTheme.isLight(this))
 
     private fun updateTerminalPalette(view: TerminalView, id: String) {
         val session = terminalSessions[id] ?: return
@@ -1878,9 +1890,11 @@ class MainActivity : TerminalActivity() {
         val changed = colors.setDefaultColors(palette)
         terminalStore.setPalette(id, palette)
         val renderer = panelRenderers[view] ?: return
-        if (renderer.paletteSessionId != id || changed) {
+        val lightChrome = sessionUsesLightPalette(id)
+        if (renderer.paletteSessionId != id || changed || renderer.lightChrome != lightChrome) {
             val animate = renderer.paletteSessionId != null
             renderer.paletteSessionId = id
+            renderer.lightChrome = lightChrome
             renderer.transition.show(view, animate)
             if (session.emulator.synchronizedOutputDelayMillis > 0) renderer.updateChrome.run()
         }

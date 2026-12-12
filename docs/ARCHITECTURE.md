@@ -275,9 +275,12 @@ choices with their setup, compatibility, and privilege differences.
 
 UI and settings may be reorganized when architecture or clarity requires it.
 Active application screens use the shared Jetpack Compose Material 3 system in
-docs/DESIGN_SYSTEM.md. Settings and general application chrome use the deliberate
-dark color scheme. Terminal-screen chrome follows the active session palette with
-readable contrast. An opt-in appearance setting prioritizes an explicit OSC background.
+docs/DESIGN_SYSTEM.md. Settings and general application chrome use the TERM dark
+color scheme by default, or the TERM light scheme when the app theme (System, Light,
+Dark; stored as the app's own night mode) resolves to light. Terminal-screen chrome follows the active session palette with
+readable contrast, and keeps the dark scheme for Material components unless the
+session renders its opt-in light mode palette (global setting or profile override,
+light theme only), which gives the toolbar and session area the light scheme. An opt-in appearance setting prioritizes an explicit OSC background.
 Otherwise, it retains the whole-display erase background while that color remains
 visible in bounded screen samples. Once absent, a consistent cell-painted theme,
 including a return to the default background, can replace it on the next output
@@ -445,7 +448,7 @@ AVF are initial defaults; app-private overrides retain their IDs and deletion ma
 prevent deleted defaults from reappearing. User copies have independent IDs.
 Profiles contain creation settings and a palette preference, never PTY, dimensions
 or live renderer state. Palettes are either global inheritance or 19 explicit RGB
-colors. Live UI mirrors resolve the current saved profile; deleted profiles fall
+colors; the optional light mode palette and its use flag follow the same model. Live UI mirrors resolve the current saved profile; deleted profiles fall
 back to their launch snapshot. Each emulator owns its palette defaults so OSC
 resets cannot pick up another session’s colors. Transition colors are render-only,
 with one Activity-owned animation clock for terminal and chrome.

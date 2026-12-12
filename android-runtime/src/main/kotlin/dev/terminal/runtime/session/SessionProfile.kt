@@ -22,6 +22,10 @@ data class SessionProfile(
     val environmentId: EnvironmentId? = null,
     /** Null opens the configured shell; otherwise the session connects to this SSH server from its environment. */
     val ssh: SshConnection? = null,
+    /** Null follows the global light palette; otherwise 19 colors used while the app theme is light. */
+    val lightPalette: List<String>? = null,
+    /** Null follows the terminal setting; true/false decides whether the light palette applies in light theme. */
+    val useLightPalette: Boolean? = null,
 ) {
     val builtIn: Boolean get() = SessionRuntime.entries.any { id == builtInId(it) }
     fun resolve(): SessionLaunchSpec = SessionLaunchSpec(this)
@@ -48,9 +52,12 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
     val icon = profile.icon
     val palette: List<String>? = profile.palette?.let { Collections.unmodifiableList(ArrayList(it)) }
     val ssh: SshConnection? = profile.ssh
+    val lightPalette: List<String>? = profile.lightPalette?.let { Collections.unmodifiableList(ArrayList(it)) }
+    val useLightPalette: Boolean? = profile.useLightPalette
     init {
         require(executionEnvironment == null || profile.environmentId == null || profile.environmentId == executionEnvironment.id) { "Environment reference mismatch" }
         require(palette == null || (palette.size == 19 && palette.all { it.matches(Regex("#[0-9a-fA-F]{6}")) })) { "Invalid profile palette" }
+        require(lightPalette == null || (lightPalette.size == 19 && lightPalette.all { it.matches(Regex("#[0-9a-fA-F]{6}")) })) { "Invalid profile light palette" }
         SessionProfileIcon.validate(icon)
         SessionStorage.validate(storageId)
         require(profileId.isNotBlank() && profileId.length <= 128) { "Invalid profile ID" }
@@ -81,12 +88,15 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
         .apply {
             tabTitle?.let { put("tabTitle", it) }
             palette?.let { put("palette", JSONArray(it)) }
+            lightPalette?.let { put("lightPalette", JSONArray(it)) }
+            useLightPalette?.let { put("useLightPalette", it) }
             ssh?.let { put("ssh", it.toJson()) }
             environmentId?.let { put("environmentId", it.value) }
             executionEnvironment?.let { put("executionEnvironment", it.toJson()) }
         }
 
-    fun toProfile() = SessionProfile(profileId, profileName, runtime, shell, shellArguments, workingDirectory, environment, startupCommand, storageId, icon, palette, environmentId, ssh)
+    fun toProfile() = SessionProfile(profileId, profileName, runtime, shell, shellArguments, workingDirectory, environment, startupCommand, storageId, icon, palette, environmentId, ssh,
+        lightPalette, useLightPalette)
 
     fun withTabTitle(title: String) = SessionLaunchSpec(toProfile(), executionEnvironment, title)
 
@@ -136,7 +146,11 @@ class SessionLaunchSpec(profile: SessionProfile, val executionEnvironment: Envir
                 if (!json.has("palette") || json.isNull("palette")) null else json.getJSONArray("palette").let { colors ->
                     List(colors.length()) { index -> require(colors.get(index) is String); colors.getString(index) }
                 }, environmentId,
-                if (!json.has("ssh") || json.isNull("ssh")) null else SshConnection.fromJson(json.getJSONObject("ssh"))).let { SessionLaunchSpec(it, executionEnvironment,
+                if (!json.has("ssh") || json.isNull("ssh")) null else SshConnection.fromJson(json.getJSONObject("ssh")),
+                if (!json.has("lightPalette") || json.isNull("lightPalette")) null else json.getJSONArray("lightPalette").let { colors ->
+                    List(colors.length()) { index -> require(colors.get(index) is String); colors.getString(index) }
+                },
+                if (!json.has("useLightPalette") || json.isNull("useLightPalette")) null else json.getBoolean("useLightPalette")).let { SessionLaunchSpec(it, executionEnvironment,
                     if (json.has("tabTitle")) json.getString("tabTitle") else null) }
         }
     }

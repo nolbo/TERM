@@ -7,11 +7,14 @@ import androidx.compose.ui.graphics.toArgb
 import dev.terminal.emulator.TextStyle
 import dev.terminal.view.TerminalView
 import dev.terminal.app.ui.TerminalChromeColors
+import dev.terminal.app.ui.terminalDefaultChrome
 import dev.terminal.app.ui.terminalDynamicColors
 
 /** One clock for the canvas and chrome. Interrupted transitions resume at the visible frame. */
 internal class TerminalPaletteTransition(
     private val followTuiBackground: () -> Boolean = { false },
+    /** Whether the shown session renders its light-mode palette (light chrome for toolbar and tabs). */
+    private val lightChrome: () -> Boolean = { false },
     private val publish: (TerminalChromeColors) -> Unit,
 ) {
     private var animator: ValueAnimator? = null
@@ -25,6 +28,7 @@ internal class TerminalPaletteTransition(
         val emulator: Any,
         val palette: IntArray,
         val followsTui: Boolean,
+        val lightChrome: Boolean,
         val background: Int,
         val defaultBackground: Int,
     )
@@ -45,12 +49,13 @@ internal class TerminalPaletteTransition(
             val target = colors.mCurrentColors
             val follow = followTuiBackground()
             val followsTui = follow && emulator.isAlternateBufferActive
+            val light = lightChrome()
             val backgroundArgb = terminalChromeBackground(emulator, follow, target)
             val settledFrame = fraction >= 1f
             if (settledFrame) {
                 val previous = settled
                 if (previous != null && previous.view === view && previous.emulator === emulator &&
-                    previous.followsTui == followsTui && previous.background == backgroundArgb &&
+                    previous.followsTui == followsTui && previous.lightChrome == light && previous.background == backgroundArgb &&
                     previous.defaultBackground == colors.defaultBackgroundColor &&
                     previous.palette.contentEquals(target)) {
                     // Nothing to redraw; republish the cached chrome for a newly focused pane.
@@ -62,11 +67,11 @@ internal class TerminalPaletteTransition(
                 lerp(Color(start[index]), Color(target[index]), fraction).toArgb()
             }
             frame = current
-            settled = if (settledFrame) Settled(view, emulator, current, followsTui, backgroundArgb,
+            settled = if (settledFrame) Settled(view, emulator, current, followsTui, light, backgroundArgb,
                 colors.defaultBackgroundColor) else null
             val background = Color(backgroundArgb)
-            val targetChrome = if (followsTui) terminalDynamicColors(background, Color(colors.defaultBackgroundColor))
-                else TerminalChromeColors(background)
+            val targetChrome = if (followsTui) terminalDynamicColors(background, Color(colors.defaultBackgroundColor), light)
+                else terminalDefaultChrome(background, light)
             chrome = fromChrome.interpolate(targetChrome, fraction)
             view.setPaletteOverride(if (fraction < 1f) current else null)
             val canvasBackground = requireNotNull(chrome).background.toArgb()

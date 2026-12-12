@@ -9,6 +9,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalDynamicColorsTest {
+    @Test fun lightPaletteChromeUsesTheLightSchemeOnlyOnLightCanvases() {
+        val white = Color(0xFFFFFFFF)
+        assertSame(TerminalLightColors, terminalDefaultChrome(white, lightChrome = true).colorScheme)
+        // Without the light palette, or on a dark canvas, Material components keep the terminal's dark scheme.
+        assertNull(terminalDefaultChrome(white, lightChrome = false).colorScheme)
+        assertNull(terminalDefaultChrome(Color.Black, lightChrome = true).colorScheme)
+        // An alternate screen on the session's own background keeps that light chrome.
+        assertSame(TerminalLightColors, terminalDynamicColors(white, white, lightChrome = true).colorScheme)
+        val light = terminalDefaultChrome(white, lightChrome = true)
+        assertTrue(colorContrast(light.selectedTabContent, light.selectedTabContainer) >= 4.5f)
+        assertTrue(light.darkSystemIcons)
+    }
+
     @Test fun selectableMenusShareThePrimaryHighlightFamily() {
         for (background in listOf(Color(0xFF301B26), Color(0xFF163025), Color(0xFFF0E0D0),
             Color(0xFF407840), Color(0xFF777777))) {

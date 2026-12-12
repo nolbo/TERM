@@ -162,6 +162,8 @@ class ProfileEditActivity : TerminalActivity() {
             }
             var icon by rememberSaveable { mutableStateOf(initial.icon) }
             var palette by rememberSaveable { mutableStateOf(initial.palette?.joinToString(",")) }
+            var lightPalette by rememberSaveable { mutableStateOf(initial.lightPalette?.joinToString(",")) }
+            var useLightPalette by rememberSaveable { mutableStateOf(ProfileLightPaletteUse.encode(initial.useLightPalette)) }
             var dirty by rememberSaveable { mutableStateOf(false) }
             var discard by rememberSaveable { mutableStateOf(false) }
             var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -268,7 +270,9 @@ class ProfileEditActivity : TerminalActivity() {
                                         sshUser.trim(), if (sshKeySource == SSH_KEY_PATH) sshIdentity.trim() else "",
                                         sshOptions.trim(), sshLocalCommand, sshRemoteCommand,
                                         if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKey else "",
-                                        if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKeyName else ""))
+                                        if (sshKeySource == SSH_KEY_DEVICE) sshIdentityKeyName else ""),
+                                    lightPalette = lightPalette?.split(','),
+                                    useLightPalette = ProfileLightPaletteUse.decode(useLightPalette))
                                     .also { candidate ->
                                         // Build the launch spec with the environment the profile is saved for,
                                         // so that version's size limit applies; field checks covered the command.
@@ -345,6 +349,10 @@ class ProfileEditActivity : TerminalActivity() {
                     ProfileSection(R.string.profile_palette) {
                         ProfilePaletteSetting(palette?.split(','), otherProfiles) {
                             palette = it?.joinToString(","); dirty = true
+                        }
+                        ProfileLightPaletteSetting(ProfileLightPaletteUse.decode(useLightPalette), lightPalette?.split(','),
+                            changeUse = { useLightPalette = ProfileLightPaletteUse.encode(it); dirty = true }) {
+                            lightPalette = it?.joinToString(","); dirty = true
                         }
                     }
                     ProfileSection(R.string.profile_storage) {

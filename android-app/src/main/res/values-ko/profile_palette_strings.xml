@@ -8,4 +8,16 @@
     <string name="profile_palette_import_hint">선택한 프로필의 현재 색상을 복사합니다.</string>
     <string name="profile_palette_reset">팔레트 초기화</string>
     <string name="profile_palette_reset_hint">전역 팔레트와 그 변경을 따릅니다.</string>
+    <string name="use_light_palette">라이트 모드 팔레트 사용</string>
+    <string name="use_light_palette_support">라이트 테마에서 세션이 라이트 모드 팔레트를 사용하고 툴바와 세션 영역도 밝게 표시합니다.</string>
+    <string name="light_palette">라이트 모드 팔레트</string>
+    <string name="light_palette_support">라이트 모드 팔레트를 사용할 때 적용할 색상입니다.</string>
+    <string name="customize_light_palette">라이트 모드 팔레트 색상 편집</string>
+    <string name="profile_use_light_palette_follow">터미널 설정 따름</string>
+    <string name="profile_use_light_palette_on">사용</string>
+    <string name="profile_use_light_palette_off">사용 안 함</string>
+    <string name="profile_light_palette_global">전역 라이트 모드 팔레트 따름</string>
+    <string name="profile_light_palette_custom">이 프로필의 독립 라이트 모드 팔레트</string>
+    <string name="profile_light_palette_reset">라이트 모드 팔레트 초기화</string>
+    <string name="profile_light_palette_reset_hint">전역 라이트 모드 팔레트와 그 변경을 따릅니다.</string>
 </resources>

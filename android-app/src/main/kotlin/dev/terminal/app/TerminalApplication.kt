@@ -22,6 +22,8 @@ class TerminalApplication : Application(), androidx.work.Configuration.Provider,
         super.onCreate()
         // Runtime code in the app process (default environment names, image workers) uses localized text.
         dev.terminal.runtime.RuntimeUserText.install(this)
+        // The UI process owns the app theme; runtime processes show no windows.
+        if (Application.getProcessName() == packageName) AppTheme.restore(this)
         dev.terminal.runtime.lifecycle.ConnectionDiagnostics.initialize(filesDir)
         dev.terminal.runtime.lifecycle.ConnectionDiagnostics.record("process.create", code =
             "sdk:${android.os.Build.VERSION.SDK_INT}.build:${BuildConfig.VERSION_CODE}")

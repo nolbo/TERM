@@ -51,6 +51,36 @@ class SessionProfileTest {
         assertTrue(listOf(layout.rootfs, layout.home, layout.tmp, layout.workspace).all { it.parentFile == first })
         assertNotEquals(SessionStorage.root(base, SessionRuntime.AVF, id), SessionStorage.root(base, SessionRuntime.AVF, "legacy"))
     }
+    @Test fun lightPaletteFieldsRoundTripAndValidate() {
+        val original = profile()
+        val plain = SessionLaunchSpec.fromJson(original.resolve().toJson().toString())
+        assertNull(plain.lightPalette)
+        assertNull(plain.useLightPalette)
+        assertTrue(!original.resolve().toJson().has("lightPalette") && !original.resolve().toJson().has("useLightPalette"))
+        val snapshot = original.copy(lightPalette = List(19) { "#FAFAFA" }, useLightPalette = false).resolve()
+        val decoded = SessionLaunchSpec.fromJson(snapshot.toJson().toString())
+        assertEquals(snapshot, decoded)
+        assertEquals(false, decoded.useLightPalette)
+        assertEquals("#FAFAFA", decoded.toProfile().lightPalette!![18])
+        assertTrue(runCatching { original.copy(lightPalette = List(18) { "#FAFAFA" }).resolve() }.isFailure)
+    }
+    @Test fun lightPalettePresetsAndCustomColorsResolve() {
+        val defaults = TerminalPalette.resolveLight({ _, fallback -> fallback })
+        assertEquals(19, defaults.size)
+        assertEquals("#FFFFFF", defaults[1])
+        val solarized = TerminalPalette.resolveLight({ key, fallback -> if (key == "light-palette") "SOLARIZED_LIGHT" else fallback })
+        assertEquals("#FDF6E3", solarized[1])
+        val custom = TerminalPalette.resolveLight({ key, fallback -> when (key) {
+            "light-palette" -> "CUSTOM"
+            "custom-light-palette-background" -> "#EEEEEE"
+            "custom-light-palette-color-0" -> "invalid"
+            else -> fallback
+        } })
+        assertEquals("#EEEEEE", custom[1])
+        assertEquals(defaults[3], custom[3])
+        val own = List(19) { "#010203" }
+        assertEquals(own, TerminalPalette.resolveLight({ _, fallback -> fallback }, own))
+    }
     @Test fun paletteRoundTripIsOptionalValidatedAndDefensivelyCopied() {
         val original = profile()
         assertNull(original.palette)

@@ -72,6 +72,7 @@ class SettingsDetailActivity : TerminalActivity() {
     private var pendingCustomFontStyle = CustomTerminalFontStyle.REGULAR
     private var batteryOptimizationsIgnored by mutableStateOf(false)
     private var paletteSelection by mutableStateOf("DROID_DARK")
+    private var lightPaletteSelection by mutableStateOf(TerminalAppearance.DEFAULT_LIGHT_PALETTE)
     /** One-shot page snackbar message (operation results and failures). */
     private var pageMessage by mutableStateOf<String?>(null)
     /** Font imports outlive recreation so a rotation neither loses the copy nor its progress. */
@@ -141,6 +142,8 @@ class SettingsDetailActivity : TerminalActivity() {
         super.onResume()
         batteryOptimizationsIgnored = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         paletteSelection = terminalPreferences.getString(KEY_PALETTE, "DROID_DARK") ?: "DROID_DARK"
+        lightPaletteSelection = terminalPreferences.getString(TerminalAppearance.KEY_LIGHT_PALETTE, null)
+            ?: TerminalAppearance.DEFAULT_LIGHT_PALETTE
     }
 
     private fun openBatteryOptimizationSettings() {
@@ -432,6 +435,24 @@ class SettingsDetailActivity : TerminalActivity() {
                 ) { paletteSelection = it; terminalPreferences.edit().putString(KEY_PALETTE, it).apply() }
                 ActionSetting(R.string.customize_palette, R.string.customize_palette_support) {
                     startActivity(Intent(this@SettingsDetailActivity, PaletteEditorActivity::class.java))
+                }
+                BooleanSetting(R.string.use_light_palette, R.string.use_light_palette_support,
+                    terminalPreferences.getBoolean(TerminalAppearance.KEY_USE_LIGHT_PALETTE, false)) {
+                    terminalPreferences.edit().putBoolean(TerminalAppearance.KEY_USE_LIGHT_PALETTE, it).apply()
+                }
+                ChoiceSetting(
+                    R.string.light_palette,
+                    R.string.light_palette_support,
+                    listOf(
+                        Choice(R.string.palette_term_light, TerminalAppearance.DEFAULT_LIGHT_PALETTE),
+                        Choice(R.string.palette_solarized_light, "SOLARIZED_LIGHT"),
+                        Choice(R.string.palette_custom, TerminalAppearance.CUSTOM_PALETTE),
+                    ),
+                    lightPaletteSelection,
+                ) { lightPaletteSelection = it; terminalPreferences.edit().putString(TerminalAppearance.KEY_LIGHT_PALETTE, it).apply() }
+                ActionSetting(R.string.customize_light_palette, R.string.customize_palette_support) {
+                    startActivity(Intent(this@SettingsDetailActivity, PaletteEditorActivity::class.java)
+                        .putExtra(PaletteEditorActivity.EXTRA_LIGHT, true))
                 }
             }
         }

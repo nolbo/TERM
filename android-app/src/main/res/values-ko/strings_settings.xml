@@ -19,4 +19,9 @@
     <string name="settings_hotkey_section_layout">배치 영역</string>
     <string name="settings_palette_hue_value">%1$s · %2$d°</string>
     <string name="settings_search_profile_summary">프로필을 선택한 뒤 편집 화면에서 변경합니다.</string>
+    <string name="settings_theme_title">테마</string>
+    <string name="settings_theme_summary">시스템 · 라이트 · 다크</string>
+    <string name="settings_theme_system">시스템 기본값</string>
+    <string name="settings_theme_light">라이트</string>
+    <string name="settings_theme_dark">다크</string>
 </resources>
