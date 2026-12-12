@@ -36,10 +36,14 @@ internal fun matchesListFilter(query: String, vararg texts: String?): Boolean {
     return terms.all { term -> haystack.any { it.contains(term, ignoreCase = true) } }
 }
 
-/** Search-style filter field matching the settings home search: pill shape, search icon and a clear button. */
+/**
+ * Search-style filter field matching the settings home search: pill shape, search icon and a clear button.
+ * [containerColor] must differ from the surface behind it: pages use surfaceContainerHigh, while dialogs
+ * (whose own container is surfaceContainerHigh) pass [ListFilterFieldInDialogColor].
+ */
 @Composable
 internal fun ListFilterField(query: String, onQueryChange: (String) -> Unit, placeholder: String,
-    modifier: Modifier = Modifier) {
+    modifier: Modifier = Modifier, containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh) {
     val focusManager = LocalFocusManager.current
     TextField(
         value = query,
@@ -59,10 +63,14 @@ internal fun ListFilterField(query: String, onQueryChange: (String) -> Unit, pla
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedContainerColor = containerColor,
+            unfocusedContainerColor = containerColor,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
         ),
     )
 }
+
+/** Filter field container inside a dialog: one step above the dialog's surfaceContainerHigh. */
+internal val ListFilterFieldInDialogColor: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerHighest

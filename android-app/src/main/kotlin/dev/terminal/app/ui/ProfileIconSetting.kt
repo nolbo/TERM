@@ -69,7 +69,7 @@ internal fun ProfileIconSetting(value: String, runtime: String, onChange: (Strin
         text = {
             Column(Modifier.fillMaxWidth()) {
                 ListFilterField(query, { query = it }, stringResource(R.string.profile_icon_filter),
-                    Modifier.padding(bottom = 8.dp))
+                    Modifier.padding(bottom = 8.dp), containerColor = ListFilterFieldInDialogColor)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     if (query.isBlank()) item { Text(stringResource(R.string.profile_icon_help), style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(bottom = 4.dp)) }
