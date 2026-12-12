@@ -53,8 +53,6 @@ object GlowLights {
     val Brand = GlowLight(TermKeys.Primary.hue, 64.0, 0.34f)
     /** A completed task: the brand light's neighbour towards azure, still one family. */
     val Complete = GlowLight(TermKeys.Secondary.hue, 52.0, 0.32f)
-    /** The rim light that pairs with a key light: the same key pushed further along its fringe. */
-    fun rimOf(key: GlowLight) = GlowLight(key.hue + key.fringeShift * 1.6, key.chroma * 0.85, key.intensity * 0.55f, key.fringeShift)
 }
 
 /** Qualities to include — the colour page switches them off one at a time to explain the field. */
@@ -106,12 +104,11 @@ fun DrawScope.drawGrain(alpha: Float) {
     drawRect(ShaderBrush(ImageShader(Grain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = alpha)
 }
 
-/** The light field: a key light bleeding in from the top-start corner and its rim light from the bottom-end. */
+/** The light field: one key light at the top-start corner; the bottom of the screen stays plain. */
 fun DrawScope.drawGlowField(key: GlowLight, dark: Boolean, layers: GlowLayers = GlowLayers(), strength: Float = 1f) {
     if (strength <= 0.001f) return
     val d = max(size.width, size.height)
     drawLight(Offset(size.width * 0.04f, 0f), d * 0.58f, key, dark, layers, scale = strength)
-    drawLight(Offset(size.width, size.height), d * 0.4f, GlowLights.rimOf(key), dark, layers, scale = strength)
     if (layers.grain) drawGrain((if (dark) 0.035f else 0.025f) * strength.coerceAtMost(1f))
 }
 

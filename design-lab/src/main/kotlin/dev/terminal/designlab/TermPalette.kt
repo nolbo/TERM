@@ -37,8 +37,8 @@ object TermKeys {
     val Tertiary = PaletteKey("Tertiary", 190.0, 52.0)
     val Error = PaletteKey("Error", 25.0, 84.0)
     /** Neutrals are tinted with the primary hue — surfaces read blue-black / blue-white, not grey. */
-    val Neutral = PaletteKey("Neutral", 266.0, 10.0)
-    val NeutralVariant = PaletteKey("Neutral variant", 266.0, 18.0)
+    val Neutral = PaletteKey("Neutral", 266.0, 6.0)
+    val NeutralVariant = PaletteKey("Neutral variant", 266.0, 12.0)
     /** Extended semantic keys outside Material's roles. */
     val Success = PaletteKey("Success", 150.0, 56.0)
     val Warning = PaletteKey("Warning", 75.0, 64.0)
@@ -62,18 +62,18 @@ private val NV = TermKeys.NeutralVariant
  * blue holds chroma ~53, with tone-92 text on them (>= 7:1).
  */
 val TermDarkScheme: ColorScheme = darkColorScheme(
-    primary = P.tone(72), onPrimary = P.tone(15), primaryContainer = P.tone(30), onPrimaryContainer = P.tone(92),
+    primary = P.tone(72), onPrimary = P.tone(15), primaryContainer = P.tone(25), onPrimaryContainer = P.tone(92),
     inversePrimary = P.tone(40),
-    secondary = S.tone(76), onSecondary = S.tone(15), secondaryContainer = S.tone(30), onSecondaryContainer = S.tone(92),
-    tertiary = T.tone(80), onTertiary = T.tone(15), tertiaryContainer = T.tone(30), onTertiaryContainer = T.tone(92),
-    error = E.tone(80), onError = E.tone(20), errorContainer = E.tone(30), onErrorContainer = E.tone(92),
-    background = N.tone(3), onBackground = N.tone(92),
-    surface = N.tone(3), onSurface = N.tone(92), surfaceVariant = NV.tone(26), onSurfaceVariant = NV.tone(80),
+    secondary = S.tone(76), onSecondary = S.tone(15), secondaryContainer = S.tone(24), onSecondaryContainer = S.tone(92),
+    tertiary = T.tone(80), onTertiary = T.tone(15), tertiaryContainer = T.tone(24), onTertiaryContainer = T.tone(92),
+    error = E.tone(80), onError = E.tone(20), errorContainer = E.tone(25), onErrorContainer = E.tone(92),
+    background = N.tone(2), onBackground = N.tone(92),
+    surface = N.tone(2), onSurface = N.tone(92), surfaceVariant = NV.tone(20), onSurfaceVariant = NV.tone(78),
     surfaceTint = P.tone(72), inverseSurface = N.tone(90), inverseOnSurface = N.tone(20),
-    surfaceDim = N.tone(3), surfaceBright = N.tone(20),
-    surfaceContainerLowest = N.tone(1), surfaceContainerLow = N.tone(6), surfaceContainer = N.tone(8),
-    surfaceContainerHigh = N.tone(12), surfaceContainerHighest = N.tone(17),
-    outline = NV.tone(60), outlineVariant = NV.tone(26), scrim = Color.Black,
+    surfaceDim = N.tone(2), surfaceBright = N.tone(17),
+    surfaceContainerLowest = N.tone(1), surfaceContainerLow = N.tone(4), surfaceContainer = N.tone(6),
+    surfaceContainerHigh = N.tone(9), surfaceContainerHighest = N.tone(13),
+    outline = NV.tone(56), outlineVariant = NV.tone(20), scrim = Color.Black,
 )
 
 /**

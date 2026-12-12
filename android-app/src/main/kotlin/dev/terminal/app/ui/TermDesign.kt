@@ -37,8 +37,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -62,35 +60,35 @@ internal object TermKeys {
     val Secondary = TermPaletteKey(248.0, 48.0)
     val Tertiary = TermPaletteKey(190.0, 52.0)
     val Error = TermPaletteKey(25.0, 84.0)
-    /** Neutrals carry the primary hue: surfaces read blue-black, not grey. */
-    val Neutral = TermPaletteKey(266.0, 10.0)
-    val NeutralVariant = TermPaletteKey(266.0, 18.0)
+    /** Neutrals carry only a trace of the primary hue: surfaces read near-black with a cool cast. */
+    val Neutral = TermPaletteKey(266.0, 6.0)
+    val NeutralVariant = TermPaletteKey(266.0, 12.0)
 }
 
 /**
  * The TERM dark scheme. sRGB blue tops out near chroma 35 at Material's usual dark accent tone 80,
- * so accents sit at tone 72-76 (chroma ~45-48) with tone-15 on-colours; containers at tone 30 hold
- * chroma ~53 with tone-92 text. Surfaces are deep (background tone 3, containers 6-17).
+ * so accents sit at tone 72-76 (chroma ~45-48) with tone-15 on-colours; containers sit deep at
+ * tone 24-25 with tone-92 text. Surfaces are near black (background tone 2, containers 1-13).
  * Every text pair stays >= 4.5:1 (UiModelsTest).
  */
 internal fun termDarkColorScheme(): ColorScheme {
     val p = TermKeys.Primary; val s = TermKeys.Secondary; val t = TermKeys.Tertiary
     val e = TermKeys.Error; val n = TermKeys.Neutral; val nv = TermKeys.NeutralVariant
     return darkColorScheme(
-        primary = p.tone(72), onPrimary = p.tone(15), primaryContainer = p.tone(30), onPrimaryContainer = p.tone(92),
+        primary = p.tone(72), onPrimary = p.tone(15), primaryContainer = p.tone(25), onPrimaryContainer = p.tone(92),
         inversePrimary = p.tone(40),
-        secondary = s.tone(76), onSecondary = s.tone(15), secondaryContainer = s.tone(30), onSecondaryContainer = s.tone(92),
-        tertiary = t.tone(80), onTertiary = t.tone(15), tertiaryContainer = t.tone(30), onTertiaryContainer = t.tone(92),
-        error = e.tone(80), onError = e.tone(20), errorContainer = e.tone(30), onErrorContainer = e.tone(92),
-        // Deep surfaces: the screen sits near black (tone 3) and containers step up in small tone
-        // increments, so the UI reads dark while each level stays distinguishable.
-        background = n.tone(3), onBackground = n.tone(92),
-        surface = n.tone(3), onSurface = n.tone(92), surfaceVariant = nv.tone(26), onSurfaceVariant = nv.tone(80),
+        secondary = s.tone(76), onSecondary = s.tone(15), secondaryContainer = s.tone(24), onSecondaryContainer = s.tone(92),
+        tertiary = t.tone(80), onTertiary = t.tone(15), tertiaryContainer = t.tone(24), onTertiaryContainer = t.tone(92),
+        error = e.tone(80), onError = e.tone(20), errorContainer = e.tone(25), onErrorContainer = e.tone(92),
+        // Near-black surfaces: the screen sits at tone 2 and containers step up in small increments
+        // (1/4/6/9/13), so the whole UI reads dark while each level stays distinguishable.
+        background = n.tone(2), onBackground = n.tone(92),
+        surface = n.tone(2), onSurface = n.tone(92), surfaceVariant = nv.tone(20), onSurfaceVariant = nv.tone(78),
         surfaceTint = p.tone(72), inverseSurface = n.tone(90), inverseOnSurface = n.tone(20),
-        surfaceDim = n.tone(3), surfaceBright = n.tone(20),
-        surfaceContainerLowest = n.tone(1), surfaceContainerLow = n.tone(6), surfaceContainer = n.tone(8),
-        surfaceContainerHigh = n.tone(12), surfaceContainerHighest = n.tone(17),
-        outline = nv.tone(60), outlineVariant = nv.tone(26), scrim = Color.Black,
+        surfaceDim = n.tone(2), surfaceBright = n.tone(17),
+        surfaceContainerLowest = n.tone(1), surfaceContainerLow = n.tone(4), surfaceContainer = n.tone(6),
+        surfaceContainerHigh = n.tone(9), surfaceContainerHighest = n.tone(13),
+        outline = nv.tone(56), outlineVariant = nv.tone(20), scrim = Color.Black,
     )
 }
 
@@ -102,8 +100,6 @@ internal data class TermGlowLight(val hue: Double, val chroma: Double, val inten
     val halo get() = c(hue, chroma, 62.0)
     val lift get() = c(hue, chroma * 0.8, 74.0)
     val fringe get() = c(hue + fringeShift, chroma, 64.0)
-    /** The rim light that pairs with this key: the same hue pushed further along its fringe. */
-    fun rim() = TermGlowLight(hue + fringeShift * 1.6, chroma * 0.85, intensity * 0.55f, fringeShift)
 
     companion object {
         val Brand = TermGlowLight(TermKeys.Primary.hue, 64.0, 0.28f)
@@ -155,18 +151,15 @@ private object TermGrain {
 }
 
 /**
- * Draws the impression-moment light field: a key light from inside the top-start corner and its
- * rim light from the bottom-end. [key] and [rim] (0..1) let the light form: each source grows out
- * of its corner while its intensity rises.
+ * Draws the impression-moment light: a single key light at the top-start corner. [key] (0..1) lets
+ * it form: the light grows out of the corner while its intensity rises.
  */
-internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, key: Float = 1f, rim: Float = 1f) {
+internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, key: Float = 1f) {
     val d = max(size.width, size.height)
     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-    fun x(f: Float) = if (rtl) size.width * (1f - f) else size.width * f
-    // The light stays near its corners: it marks the screen without washing over all of it.
-    drawLight(Offset(x(0.04f), 0f), d * 0.58f * (0.45f + 0.55f * key), light, key)
-    drawLight(Offset(x(1f), size.height), d * 0.4f * (0.45f + 0.55f * rim), light.rim(), rim)
-    val grain = 0.035f * max(key, rim).coerceAtMost(1f)
+    // One light at the top-start corner only; the bottom of the screen stays plain.
+    drawLight(Offset(if (rtl) size.width * 0.96f else size.width * 0.04f, 0f), d * 0.58f * (0.45f + 0.55f * key), light, key)
+    val grain = 0.035f * key.coerceAtMost(1f)
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
 
@@ -175,19 +168,15 @@ internal fun Modifier.termGlowBackground(light: TermGlowLight = TermGlowLight.Br
     drawBehind { drawTermGlow(light) }
 
 /**
- * The no-session screen's light: when it appears, the key light grows out of the top-start corner
- * and the rim light follows from the bottom-end, rising once on slow, critically damped springs
+ * The no-session screen's light: when it appears, the key light grows out of the top-start corner,
+ * rising once on a slow, critically damped spring
  * (no repeat, no shimmer). The system animator scale and "remove animations" apply as usual.
  */
 @Composable
 internal fun Modifier.termFormingGlow(light: TermGlowLight = TermGlowLight.Brand): Modifier {
     val key = remember { Animatable(0f) }
-    val rim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        launch { key.animateTo(1f, spring(dampingRatio = 1f, stiffness = 28f)) }
-        launch { delay(260); rim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 24f)) }
-    }
-    return drawBehind { drawTermGlow(light, key.value, rim.value) }
+    LaunchedEffect(Unit) { key.animateTo(1f, spring(dampingRatio = 1f, stiffness = 28f)) }
+    return drawBehind { drawTermGlow(light, key.value) }
 }
 
 // ---------------------------------------------------------------- cells and loading

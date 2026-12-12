@@ -473,9 +473,9 @@ fun ColorPage() {
         GradientToken(TermGradient.Prompt)
         SpecCard("빛번짐 규칙", caption = "TERM의 그라데이션은 색의 혼합이 아니라 빛이다.") {
             Rule("하나의 연속된 빛이다. 안쪽 밝기·헤일로·프린지·그레인은 경계 있는 층이 아니라 촘촘히 섞인 함수로 그린다.")
-            Rule("모든 색은 하나의 메인 키에서 나온다. 프린지와 림 라이트는 메인 색조의 이웃(−22°, −35°)이라 어떤 메인 색과도 어우러진다.")
+            Rule("모든 색은 하나의 메인 키에서 나온다. 프린지는 메인 색조의 이웃(−22°)이라 어떤 메인 색과도 어우러진다.")
             Rule("직선 보간·단단한 가장자리를 쓰지 않는다. 감쇠는 exp(−3x²)로 끝이 보이지 않게 사라진다.")
-            Rule("광원은 키 라이트와 그 림 라이트 둘. 모서리(시작 위 · 끝 아래)에 묶고 화면 한가운데 떠 있는 빛은 없다.")
+            Rule("광원은 시작 위 모서리의 빛 하나다. 그 모서리 가까이에만 머물고 화면 하단과 한가운데에는 빛이 없다.")
             Rule("빛은 프롬프트의 흐름(135°)을 따라 1.45배 길게 번진다.")
             Rule("인상을 남겨야 하는 순간에만: 실행 화면, 설치·업데이트 완료, 첫 실행. 일반 화면·카드·진행 중·오류·빈 화면에는 쓰지 않는다.")
             Rule("로고에는 빛번짐을 쓰지 않는다. 컴포넌트와 텍스트에도 쓰지 않는다.")
@@ -821,7 +821,7 @@ private fun GlowSections() {
         TokenRow("프린지", "색조 −22°", "가장자리로 갈수록 메인 색의 이웃 색조로 흐름")
         TokenRow("그레인", "2.5~3.5%", "저불투명도 감쇠의 밴딩 제거")
     }
-    SpecCard("프린지는 메인 색에서", caption = "프린지와 림 라이트의 색은 고정값이 아니다. 메인 키의 색조를 이웃으로 옮겨 만들기 때문에, 메인 색이 바뀌면 함께 바뀌고 언제나 같은 계열로 어우러진다.") {
+    SpecCard("프린지는 메인 색에서", caption = "프린지의 색은 고정값이 아니다. 메인 키의 색조를 이웃으로 옮겨 만들기 때문에, 메인 색이 바뀌면 함께 바뀌고 언제나 같은 계열로 어우러진다.") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("브랜드" to GlowLights.Brand, "완료" to GlowLights.Complete, "예: 따뜻한 키" to GlowLight(TermKeys.Warning.hue, 56.0, 0.32f)).forEach { (label, light) ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -829,7 +829,7 @@ private fun GlowSections() {
                         .border(1.dp, cs.outlineVariant, RoundedCornerShape(16.dp))
                         .drawBehind { drawGlowField(light, dark) })
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(light.halo(dark), light.fringe(dark), GlowLights.rimOf(light).halo(dark)).forEach { c ->
+                        listOf(light.lift(dark), light.halo(dark), light.fringe(dark)).forEach { c ->
                             Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(c))
                         }
                     }

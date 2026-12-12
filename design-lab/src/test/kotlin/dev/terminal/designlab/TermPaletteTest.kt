@@ -32,9 +32,9 @@ class TermPaletteTest {
             assertTrue("$name primary", chromaOf(s.primary) >= 45.0)
             assertTrue("$name primaryContainer", chromaOf(s.primaryContainer) >= 33.0)
             assertTrue("$name secondary", chromaOf(s.secondary) >= 38.0)
-            assertTrue("$name secondaryContainer", chromaOf(s.secondaryContainer) >= 30.0)
-            // Surfaces are tinted, not grey (light near-white is gamut-limited to ~5).
-            assertTrue("$name surfaceContainerHigh", chromaOf(s.surfaceContainerHigh) >= 8.0)
+            assertTrue("$name secondaryContainer", chromaOf(s.secondaryContainer) >= 25.0)
+            // Surfaces keep a cool cast rather than turning neutral grey.
+            assertTrue("$name surfaceContainerHigh", chromaOf(s.surfaceContainerHigh) >= 3.0)
         }
     }
 

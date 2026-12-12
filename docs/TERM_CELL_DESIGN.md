@@ -70,7 +70,7 @@ TERM은 Material 3 Expressive(명시적 다크 색상표, Google Sans, `MotionSc
 | Secondary | 248 | 48 | 약간 초록 쪽 파랑. 내비게이션 인디케이터·tonal 버튼이 파랑 계열을 유지 |
 | Tertiary | 190 | 52 | 아쿠아. 파랑과 구분되는 두 번째 의미 |
 | Error | 25 | 84 | |
-| Neutral / Neutral variant | 266 | 10 / 18 | 푸른 표면 |
+| Neutral / Neutral variant | 266 | 6 / 12 | 차가운 기운만 남은 거의 검은 표면 |
 | Success / Warning (확장) | 150 / 75 | 56 / 64 | M3 역할 밖의 의미 색 |
 
 ### 역할 톤
@@ -78,13 +78,13 @@ TERM은 Material 3 Expressive(명시적 다크 색상표, Google Sans, `MotionSc
 | 역할 | 다크 | 라이트 |
 | --- | --- | --- |
 | primary / onPrimary | P72 / P15 | P40 / P100 |
-| primaryContainer / on | P30 / P92 | P80 / P15 |
-| secondary / on, container / on | S76 / S15, S30 / S92 | S40 / S100, S82 / S15 |
-| tertiary / on, container / on | T80 / T15, T30 / T92 | T38 / T100, T86 / T15 |
-| error / on, container / on | E80 / E20, E30 / E92 | E40 / E100, E88 / E18 |
-| surface · containers (lowest → highest) | N3 · N1/6/8/12/17 (깊은 표면) | N98 · N100/96/94/92/90 |
-| onSurface / onSurfaceVariant | N92 / NV80 | N10 / NV30 |
-| outline / outlineVariant | NV60 / NV26 | NV48 / NV80 |
+| primaryContainer / on | P25 / P92 | P80 / P15 |
+| secondary / on, container / on | S76 / S15, S24 / S92 | S40 / S100, S82 / S15 |
+| tertiary / on, container / on | T80 / T15, T24 / T92 | T38 / T100, T86 / T15 |
+| error / on, container / on | E80 / E20, E25 / E92 | E40 / E100, E88 / E18 |
+| surface · containers (lowest → highest) | N2 · N1/4/6/9/13 (거의 검은 표면) | N98 · N100/96/94/92/90 |
+| onSurface / onSurfaceVariant | N92 / NV78 | N10 / NV30 |
+| outline / outlineVariant | NV56 / NV20 | NV48 / NV80 |
 
 측정값(TermPaletteTest): 다크 primary 채도 46.8(관례 톤 80이면 35.8), 라이트 primaryContainer 35.1(관례 톤 90이면 약 20),
 secondaryContainer 38/35. 대비는 텍스트 최소 5.3:1(라이트 primary on surfaceContainerHigh), on-color 최소 6.4:1.
@@ -118,10 +118,10 @@ secondaryContainer 38/35. 대비는 텍스트 최소 5.3:1(라이트 primary on 
 | 그레인 | 128 px 타일 노이즈, 다크 3.5 % / 라이트 2.5 %. 밴딩 제거 |
 
 **모든 색은 하나의 메인 키(hue, chroma)에서 파생된다.** 헤일로는 키의 톤 62(다크)/80(라이트), 프린지는 색조 −22°,
-짝을 이루는 림 라이트는 색조 −35°·채도 85 %·세기 55 %다. 고정 프린지 색이 없으므로 메인 색이 바뀌면 함께 바뀌고
+고정 프린지 색이 없으므로 메인 색이 바뀌면 함께 바뀌고
 언제나 같은 계열로 어우러진다. 정의된 키는 브랜드(Primary 268, chroma 64, 34 %)와 완료(Secondary 248, chroma 52, 32 %).
 
-광원은 키 라이트(시작 위 모서리, 반경 0.58 × 긴 변)와 림 라이트(끝 아래 모서리, 0.4 ×) 둘이며 135°로 1.45배 늘인다. 화면 전체를 덮지 않고 모서리 가까이에만 머문다.
+광원은 시작 위 모서리의 키 라이트 하나(반경 0.58 × 긴 변)이며 135°로 1.45배 늘인다. 화면 전체를 덮지 않고 그 모서리 가까이에만 머물며, 화면 하단에는 빛을 두지 않는다.
 
 **쓰는 때 — 인상을 남겨야 하는 순간에만.** 제품에서는 열린 세션이 없는 화면(생겨나는 애니메이션)과 온보딩 화면. 데모에서는 실행 화면·설치 완료도 예시로 보인다. 일반 화면·카드·빈 화면·
 진행 중·오류에는 쓰지 않는다(상태는 빛으로 표현하지 않는다). 로고에도 빛번짐(블룸)을 쓰지 않는다.
@@ -167,7 +167,7 @@ TERM 표면·카드의 테두리 반경에도 셀 비율(0.2)을 적용할 수 �
 | `CellLoadingIndicator` | 로고와 무관. 아이콘과 같은 0.9c 간격 2×2 자리에서 한 대각선의 두 점이 사각형으로 자라 모서리가 이어지고, 이음을 풀며 사라지는 동시에 다른 대각선이 자라 이어짐. 나가는 쌍은 빠르게, 들어오는 쌍은 한 박자 늦게 출발해 작은 크기에서 교차(네 셀이 뭉치지 않음). 쉬는 점은 그리지 않음 | M3 `LoadingIndicator`(동일 크기) |
 | `LinkIndicator` | 두 셀의 외곽과 색만으로 연결 상태: 끊김 = 떨어진 둥근 셀(회색), 연결 중 = 모서리가 조여 닿기 직전까지 다가오기를 반복(파랑), 연결됨 = 아이콘처럼 이어짐(파랑). 사이에 끼는 요소 없음 | 상태 텍스트·아이콘 |
 | `ReadyIndicator` | 입력 대기 = 밑줄(선), 실행 중 = 두 끝이 만난 셀이 선의 길이를 오감 | 세션 탭 상태 |
-| `glowBackground` | 인상이 필요한 순간의 화면 루트에만: 메인 키에서 파생된 키·림 라이트와 그레인, 한 번 천천히 떠오름 | — |
+| `glowBackground` | 인상이 필요한 순간의 화면 루트에만: 메인 키에서 파생된 시작 위 모서리의 빛 하나와 그레인, 한 번 천천히 떠오름 | — |
 | `ChannelBadge` | 단색 칩, 채널 그라데이션은 채널 아이콘 마크 자체에만 | 채널 표시 |
 | (M3 기본) | `Button`·`LinearProgressIndicator`·`Switch`·`FilterChip`·`NavigationBar`를 그대로 사용, 배경·테두리만 TERM 표면 규칙 | — |
 

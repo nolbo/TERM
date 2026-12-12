@@ -158,9 +158,11 @@ class UiModelsTest {
         val c = TerminalDarkColors
         // Saturation survives the dark theme: blue accents and containers are not pastel or grey.
         assertTrue(hctChroma(c.primary) >= 45.0)
-        assertTrue(hctChroma(c.primaryContainer) >= 45.0)
-        assertTrue(hctChroma(c.secondaryContainer) >= 30.0)
-        assertTrue(hctChroma(c.surfaceContainerHigh) >= 8.0)
+        assertTrue(hctChroma(c.primaryContainer) >= 40.0)
+        assertTrue(hctChroma(c.secondaryContainer) >= 25.0)
+        // Near-black surfaces keep a cool cast rather than turning neutral grey.
+        assertTrue(hctChroma(c.surfaceContainerHigh) >= 3.0)
+        assertTrue(c.background.luminance() < 0.004f)
         listOf(
             c.onSecondary to c.secondary, c.onSecondaryContainer to c.secondaryContainer,
             c.onTertiary to c.tertiary, c.onTertiaryContainer to c.tertiaryContainer,
