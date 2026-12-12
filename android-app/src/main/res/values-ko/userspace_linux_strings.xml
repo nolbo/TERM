@@ -7,8 +7,8 @@
     <string name="userspace_dns_android">Android 네트워크 설정 사용</string>
     <string name="userspace_dns_custom">사용자 지정</string>
     <string name="userspace_dns_servers">DNS 서버</string>
-    <string name="userspace_dns_support">새 Userspace Linux 세션과 설치에 적용되며 비공개 DNS 암호화는 쓰지 않습니다.</string>
-    <string name="userspace_dns_input_help">IPv4 또는 IPv6 주소를 한 개씩, 최대 3개 추가할 수 있습니다.</string>
+    <string name="userspace_dns_support">새 Userspace Linux 세션·설치에 적용되며 비공개 DNS는 쓰지 않습니다.</string>
+    <string name="userspace_dns_input_help">IPv4·IPv6 주소를 최대 3개 추가합니다.</string>
     <string name="userspace_dns_add_server">DNS 서버 추가</string>
     <string name="userspace_dns_add">추가</string>
     <string name="userspace_dns_address">DNS 서버 주소</string>
@@ -35,5 +35,5 @@
     <string name="userspace_storage_links">저장소 링크 방식</string>
     <string name="userspace_engine_v2">ue2</string>
     <string name="userspace_engine_v2_digest">확인값 %1$s</string>
-    <string name="userspace_limitations_note">Userspace Linux는 실제 root 권한, Linux 네임스페이스, cgroup, 커널 마운트, 완전한 systemd 부팅을 지원하지 않습니다. 시스템 호출과 파일 변환에 성능 비용이 있으며 실제 Linux 커널이 필요한 기능에는 AVF가 필요할 수 있습니다.</string>
+    <string name="userspace_limitations_note">실제 root·네임스페이스·cgroup·커널 마운트·완전한 systemd는 지원하지 않습니다. 실제 커널이 필요하면 AVF를 사용하세요.</string>
 </resources>

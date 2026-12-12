@@ -104,7 +104,7 @@ Hotkeys의 Shift·Alt·Ctrl 선택 상태와 조합은 터치 및 마우스·트
 | --- | --- |
 | 화면 배경 | `MaterialTheme.colorScheme.background`를 사용한다. 설정 그룹의 표면은 `surfaceContainerLow`다. |
 | 텍스트 | 일반 UI는 Google Sans와 번들 Pretendard 대체 글꼴을 사용하며 Material type scale을 유지한다. 터미널·명령 본문·전달 포트의 주소·크래시 원문은 Google Sans Code를 사용하고 터미널의 사용자 글꼴 설정을 존중한다. 전달 포트의 제목·설명·상태·포트 번호는 일반 UI 글꼴을 사용한다. |
-| 텍스트 계층 | 화면 상단 설명은 `bodyMedium`과 `onSurfaceVariant`이며 한 문장(필요하면 짧은 두 문장)으로 요약하고 세부 동작은 각 행에 둔다, 섹션 제목은 `SettingsSectionTitle`(`labelLarge`·`primary`)이다. 섹션 제목과 큰 페이지 제목은 접근성 heading으로 노출한다. 설정 행은 Material `ListItem`의 제목·설명 계층을 사용하고 현재 값은 주로 `labelLarge`로 표시한다. |
+| 텍스트 계층 | 화면 상단 설명은 `bodyMedium`과 `onSurfaceVariant`이며 한 문장(필요하면 짧은 두 문장)으로 요약하고 세부 동작은 각 행에 둔다, 섹션 제목은 `SettingsSectionTitle`(`labelLarge`·`primary`)이다. 섹션 제목과 큰 페이지 제목은 접근성 heading으로 노출한다. 설정 행은 Material `ListItem`의 제목·설명 계층을 사용하고 현재 값은 주로 `labelLarge`로 표시한다. 행 설명·입력 힌트·도움말·하단 안내는 제목을 반복하지 않고 핵심 효과와 데이터 손실·적용 시점 같은 꼭 필요한 주의만 짧은 한두 문장으로 쓴다. |
 | 줄바꿈 | `DroidTheme`의 모든 type style이 구문 단위 한국어 줄바꿈(제목 Heading, 본문 Paragraph, 라벨 Simple, 모두 `WordBreak.Phrase`)을 사용하며 API 33 이상에서 적용된다. 화면별로 `lineBreak`를 재정의하지 않고, View 기반 `TextView`는 API 33 이상에서 `LINE_BREAK_WORD_STYLE_PHRASE`를 설정한다. |
 | 색상 역할 | TERM 색상표(파란색 primary, 푸른 중립 표면)의 테마 역할을 사용한다. 활성·가용·준비·진행 상태의 파란색 semantic token은 primary 톤과 같고, 오류·삭제 경고는 `error` 계열을 사용한다. 상태는 텍스트로도 설명한다. 민트 계열 장식색을 추가하지 않는다. |
 | 그라데이션 | TERM 빛번짐만 사용하며 열린 세션이 없는 화면과 온보딩 화면의 배경에만 둔다. 일반 화면·카드·컴포넌트에는 그라데이션을 추가하지 않는다. |

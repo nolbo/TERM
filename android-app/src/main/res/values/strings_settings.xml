@@ -7,7 +7,7 @@
     <string name="settings_language_system">System default</string>
     <string name="settings_value_auto_or_range">Enter 0 (automatic) or a value from %1$d to %2$d.</string>
     <string name="settings_wake_policy_pending">Saved, but not applied yet. It applies when the terminal service reconnects.</string>
-    <string name="settings_battery_optimization_summary">Exclude the app from battery optimization so connections and work continue with the screen off.</string>
+    <string name="settings_battery_optimization_summary">Keep connections and work running with the screen off.</string>
     <string name="settings_font_importing">Adding font…</string>
     <string name="settings_font_import_unreadable">Could not read the font file. Check that the file is accessible.</string>
     <string name="settings_font_import_invalid">This font file is not supported. Choose a TTF or OTF file.</string>

@@ -8,8 +8,8 @@
     <string name="local_services_loading">Refreshing services</string>
     <string name="local_services_unavailable">Service information is unavailable. Refresh after the runtime reconnects.</string>
     <string name="local_services_empty">No services</string>
-    <string name="local_services_empty_hint">Port agents in running AVF Linux environments report services.</string>
-    <string name="local_services_limitations">Discovery does not prove connectivity; active forwarding means the Android loopback proxy is bound. Viewing/refreshing never starts or stops environments/sessions.</string>
+    <string name="local_services_empty_hint">Running AVF Linux environments report services here.</string>
+    <string name="local_services_limitations">Discovered services may not be reachable. Viewing never starts or stops environments.</string>
     <string name="local_services_environment">Environment</string>
     <string name="local_services_environment_id">Environment ID</string>
     <string name="local_services_environment_unavailable">Environment unavailable</string>
@@ -27,7 +27,7 @@
     <string name="local_services_attempted_port">Attempted Android port</string>
     <string name="local_services_identity">Service ID</string>
     <string name="local_services_session">Owning session</string>
-    <string name="local_services_forward_hint">Forward to 127.0.0.1 only; guest responses are not guaranteed. Failed changes keep existing forwarding.</string>
+    <string name="local_services_forward_hint">Forwards to 127.0.0.1 only. Failed changes keep the current forwarding.</string>
     <string name="local_services_copy_address">Copy Android access address</string>
     <string name="local_services_copy_port">Copy Android port</string>
     <string name="local_services_open_browser">Open in browser</string>

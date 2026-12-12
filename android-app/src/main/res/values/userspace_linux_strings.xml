@@ -7,8 +7,8 @@
     <string name="userspace_dns_android">Use Android network settings</string>
     <string name="userspace_dns_custom">Custom</string>
     <string name="userspace_dns_servers">DNS servers</string>
-    <string name="userspace_dns_support">Applies to new Userspace Linux sessions and installs. Private DNS encryption does not apply.</string>
-    <string name="userspace_dns_input_help">Add IPv4 or IPv6 addresses one at a time, up to 3 servers.</string>
+    <string name="userspace_dns_support">For new Userspace Linux sessions and installs. Private DNS isn\'t used.</string>
+    <string name="userspace_dns_input_help">Up to 3 IPv4 or IPv6 addresses.</string>
     <string name="userspace_dns_add_server">Add DNS server</string>
     <string name="userspace_dns_add">Add</string>
     <string name="userspace_dns_address">DNS server address</string>
@@ -35,5 +35,5 @@
     <string name="userspace_storage_links">Storage link method</string>
     <string name="userspace_engine_v2">ue2</string>
     <string name="userspace_engine_v2_digest">Checksum %1$s</string>
-    <string name="userspace_limitations_note">Userspace Linux lacks real root, Linux namespaces, cgroups, kernel mounts and full systemd boot. System call and file translation adds overhead; features that need a real Linux kernel may need AVF.</string>
+    <string name="userspace_limitations_note">No real root, namespaces, cgroups, kernel mounts or full systemd. Use AVF for features that need a real kernel.</string>
 </resources>

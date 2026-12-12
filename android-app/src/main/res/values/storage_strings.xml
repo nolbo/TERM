@@ -17,8 +17,8 @@
         <item quantity="one">%1$d</item>
         <item quantity="other">%1$d</item>
     </plurals>
-    <string name="storage_name_hint">Renaming preserves profile, session, and data identities.</string>
-    <string name="storage_summary">Files, packages and runtime state, shared by profiles.</string>
+    <string name="storage_name_hint">Renaming keeps profiles, sessions and data.</string>
+    <string name="storage_summary">Files, packages and runtime state shared by profiles.</string>
     <string name="environments_edit_summary">Drag handles to reorder. Saved immediately.</string>
     <string name="storage_loading">Loading execution environments…</string>
     <string name="storage_used">Execution Environments in use</string>

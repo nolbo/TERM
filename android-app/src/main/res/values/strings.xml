@@ -15,20 +15,20 @@
     <string name="profile_installation_title">Install and run</string>
     <string name="profile_installation_question">%2$s is not installed in %1$s. Install it and start the session?</string>
     <string name="follow_tui_background">Follow fullscreen TUI background</string>
-    <string name="follow_tui_background_support">Match toolbar and system icon colors to fullscreen terminal apps; restore on exit.</string>
+    <string name="follow_tui_background_support">Match toolbar and system icon colors to fullscreen terminal apps.</string>
     <string name="terminal_open_links">Open terminal links</string>
-    <string name="terminal_open_links_support">Tap links or addresses to open them in a browser. http/https only.</string>
+    <string name="terminal_open_links_support">Tap links to open them in a browser (http/https only).</string>
     <string name="terminal_link_no_browser">No app is available to open this web link.</string>
     <string name="section_terminal_layout">Layout</string>
     <string name="section_haptics">Haptic feedback</string>
     <string name="smooth_scrolling">Smooth scrolling</string>
-    <string name="smooth_scrolling_support">Smooth pixel-based scrolling with inertia. Off by default; applies on return to the terminal.</string>
+    <string name="smooth_scrolling_support">Pixel-based scrolling with inertia. Off by default.</string>
     <string name="haptic_feedback">Use haptic feedback</string>
-    <string name="haptic_feedback_support">Turn tactile feedback for hotkeys, tabs, continuous adjustments, and completed actions on or off.</string>
+    <string name="haptic_feedback_support">Vibration for hotkeys, tabs, adjustments and completed actions.</string>
     <string name="haptic_scroll">Scroll haptics</string>
-    <string name="haptic_scroll_support">Provide tactile feedback for each row while scrolling through history.</string>
+    <string name="haptic_scroll_support">Vibrate for each row while scrolling history.</string>
     <string name="terminal_padding">Terminal padding</string>
-    <string name="terminal_padding_support">Space around the terminal text. Applies when you return to the terminal.</string>
+    <string name="terminal_padding_support">Space around terminal text. Applies on return to the terminal.</string>
     <string name="unit_dp" translatable="false">dp</string>
     <string name="app_name" translatable="false">TERM</string>
     <string name="avf_session_loading">Preparing your AVF session</string>
@@ -55,16 +55,16 @@
     <string name="settings_appearance_title">Terminal appearance</string><string name="settings_appearance_summary">Font, palette, and background</string><string name="settings_rootless_summary">Global Userspace Linux DNS policy</string><string name="settings_avf_title">AVF Linux</string><string name="settings_avf_summary">Memory, CPU, and policies</string><string name="settings_terminal_title">Terminal settings</string><string name="settings_terminal_summary">Appearance and controls</string><string name="settings_terminal_description">Shared settings for all environments.</string><string name="settings_appearance_description">Applied when you return to the terminal.</string><string name="settings_avf_description">Global AVF policy. Resources apply at the next start.</string><string name="settings_rootless_description">DNS for new Userspace Linux sessions.</string>
     <string name="section_text">Text</string><string name="section_palette">Palette</string><string name="section_resources">Resources</string><string name="section_execution">Execution</string><string name="section_shell">Shell</string><string name="section_history">Terminal history</string><string name="rootless_installed_distributions">Installed distributions</string>
     <string name="rootless_uninstalled_distributions">Not installed distributions</string>
-    <string name="font_size">Font size</string><string name="font_size_support">Terminal text size. Applies when you return to the terminal.</string><string name="section_custom_fonts">Custom fonts</string><string name="add_custom_font">Add font file</string><string name="add_custom_font_support">Add TTF or OTF fonts. Fonts higher in the list take priority.</string><string name="add_italic_font">Add italic font file</string><string name="add_italic_font_support">Add TTF or OTF fonts for italic terminal text.</string><string name="no_custom_fonts">No custom fonts</string><string name="no_custom_fonts_support">Added fonts apply to the terminal in list order.</string><string name="custom_font_priority">%1$s priority %2$d</string><string name="custom_font_style_regular">Regular</string><string name="custom_font_style_italic">Italic</string><string name="remove_custom_font">Delete %1$s font</string>
+    <string name="font_size">Font size</string><string name="font_size_support">Applies when you return to the terminal.</string><string name="section_custom_fonts">Custom fonts</string><string name="add_custom_font">Add font file</string><string name="add_custom_font_support">Add TTF or OTF fonts; higher ones take priority.</string><string name="add_italic_font">Add italic font file</string><string name="add_italic_font_support">Add TTF or OTF fonts for italic text.</string><string name="no_custom_fonts">No custom fonts</string><string name="no_custom_fonts_support">Added fonts apply in list order.</string><string name="custom_font_priority">%1$s priority %2$d</string><string name="custom_font_style_regular">Regular</string><string name="custom_font_style_italic">Italic</string><string name="remove_custom_font">Delete %1$s font</string>
     <string name="custom_font_list">Priority order</string>
     <string name="custom_fonts_edit_summary">Drag handles to reorder. Applies immediately.</string>
-    <string name="color_palette">Color palette</string><string name="color_palette_support">Change foreground, background, cursor, and 16 ANSI colors together.</string>
+    <string name="color_palette">Color palette</string><string name="color_palette_support">Foreground, background, cursor and 16 ANSI colors.</string>
     <string name="palette_neutral_dark" translatable="false">Neutral Dark</string>
     <string name="palette_solarized_dark" translatable="false">Solarized Dark</string>
     <string name="palette_amoled" translatable="false">AMOLED Black</string>
-    <string name="palette_custom">Custom</string><string name="customize_palette">Edit palette colors</string><string name="customize_palette_support">Preview foreground, background, cursor and 16 ANSI colors; edit with color controls or HEX/RGB.</string><string name="palette_foreground">Foreground</string><string name="palette_background">Background</string><string name="palette_cursor">Cursor</string><string name="palette_hex_support">Example: #F1F3F5</string>
-    <string name="memory">Memory</string><string name="virtual_cpu">Virtual CPU</string><string name="virtual_cpu_support">Applies at the next AVF start. All host CPUs may increase parallel performance and resource use.</string><string name="protected_vm">Protected VM</string><string name="protected_vm_support">Request protected memory isolation on the next AVF start.</string><string name="guest_network">Guest network</string><string name="guest_network_support">Enable a virtio network device on the next AVF start.</string><string name="wake_policy">Power policy</string><string name="wake_policy_support">Always awake by default. Keeps SSH and work running with the screen off; may use more battery.</string><string name="wake_battery_optimized">Battery optimized</string><string name="wake_keep_work">Keep awake while working</string><string name="wake_always">Keep awake while runtime runs</string>
-<string name="diagnostics_title">Diagnostics</string><string name="terminal_type">Terminal type</string><string name="terminal_type_support">TERM value sent to new Native, Userspace Linux, and AVF sessions.</string><string name="login_shell">Login shell</string><string name="login_shell_support">Run new Native and Userspace Linux shells with -l. Does not apply to AVF.</string><string name="kitty_graphics_compatibility">kitty graphics compatibility</string><string name="kitty_graphics_compatibility_support">Let programs in new sessions detect kitty graphics support.</string><string name="scrollback">Scrollback</string><string name="scrollback_support">Maximum history rows for new terminal screens in all environments.</string><string name="android_permissions">Android permissions</string><string name="android_permissions_support">Review notification, file selection and other system permissions.</string>
+    <string name="palette_custom">Custom</string><string name="customize_palette">Edit palette colors</string><string name="customize_palette_support">Edit each color with color controls or HEX/RGB.</string><string name="palette_foreground">Foreground</string><string name="palette_background">Background</string><string name="palette_cursor">Cursor</string><string name="palette_hex_support">Example: #F1F3F5</string>
+    <string name="memory">Memory</string><string name="virtual_cpu">Virtual CPU</string><string name="virtual_cpu_support">Applies at the next AVF start. More CPUs use more resources.</string><string name="protected_vm">Protected VM</string><string name="protected_vm_support">Request protected memory isolation from the next AVF start.</string><string name="guest_network">Guest network</string><string name="guest_network_support">Enable a virtio network device from the next AVF start.</string><string name="wake_policy">Power policy</string><string name="wake_policy_support">Keeps SSH and work running with the screen off; uses more battery.</string><string name="wake_battery_optimized">Battery optimized</string><string name="wake_keep_work">Keep awake while working</string><string name="wake_always">Keep awake while runtime runs</string>
+<string name="diagnostics_title">Diagnostics</string><string name="terminal_type">Terminal type</string><string name="terminal_type_support">TERM value for new sessions.</string><string name="login_shell">Login shell</string><string name="login_shell_support">Start new Native and Userspace Linux shells with -l.</string><string name="kitty_graphics_compatibility">kitty graphics compatibility</string><string name="kitty_graphics_compatibility_support">Let programs detect kitty graphics support.</string><string name="scrollback">Scrollback</string><string name="scrollback_support">Maximum history rows for new terminals.</string><string name="android_permissions">Android permissions</string><string name="android_permissions_support">Review notification, file selection and other system permissions.</string>
 <string name="rootless_checking">Checking</string><string name="rootless_ready">Ready</string><string name="rootless_setup_required">Installation required</string><string name="rootless_limitations">Limitations</string>
     <string name="unit_sp" translatable="false">sp</string>
     <string name="unit_mib" translatable="false">MiB</string>
@@ -75,9 +75,9 @@
 <string name="range_support">Enter a value from %1$d to %2$d.</string><string name="refresh">Refresh</string>
 <string name="crash_report_title">Crash report</string><string name="crash_report_intro">The app stopped unexpectedly. Copy the report to diagnose it.</string><string name="crash_report_empty">No saved crash reports.</string><string name="copy_error">Copy error</string><string name="shell_default_title">Shell</string><string name="session_state_created">Created</string><string name="session_state_running">Running</string><string name="session_state_exited">Exited</string><string name="session_state_unknown">Checking status</string>
 <string name="shared_storage_settings_unavailable">All-files access settings are not available on this device.</string>
-    <string name="settings_hotkeys_title">Terminal hotkeys</string><string name="settings_hotkeys_summary">Grid placement, key sizes, and shortcuts</string><string name="settings_hotkeys_description">Arrange and resize hotkeys, then save to apply.</string><string name="hotkey_columns">Canvas columns</string><string name="hotkey_font_size">Key text size</string><string name="hotkey_span">Key width (grid cells)</string><string name="hotkey_preview">Layout preview</string><string name="hotkey_edit_description">Edit key %1$d: %2$s, %3$s</string><string name="hotkey_restore_saved">Revert to last saved state</string><string name="hotkey_add">Add hotkey</string><string name="hotkey_edit">Edit hotkey</string><string name="hotkey_name">Button name</string><string name="hotkey_name_support">Choose a name from 1 to 32 characters.</string><string name="hotkey_shortcut">Key or shortcut</string><string name="hotkey_shortcut_hint">For example: CTRL+C, CTRL+SPACE, ALT+SPACE, SHIFT+SPACE</string><string name="hotkey_supported_keys">Supported keys and input</string><string name="hotkey_shortcut_support">Combine CTRL/ALT/SHIFT with letters, numbers or symbols. Space: SPACE (e.g. CTRL+SPACE); plus: PLUS. Special keys: ESC, TAB, ENTER, BACKSPACE, DELETE, INSERT, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT, F1–F12. A modifier alone clears after input; tap again to cancel. Combinations replace selected modifiers.</string><string name="hotkey_remove">Delete hotkey</string><string name="kitty_remote_control">kitty remote control</string><string name="kitty_remote_control_support">Allow programs in new sessions to control tabs in the same environment. Enable only for trusted programs.</string>
+    <string name="settings_hotkeys_title">Terminal hotkeys</string><string name="settings_hotkeys_summary">Grid placement, key sizes, and shortcuts</string><string name="settings_hotkeys_description">Arrange and resize hotkeys, then save to apply.</string><string name="hotkey_columns">Canvas columns</string><string name="hotkey_font_size">Key text size</string><string name="hotkey_span">Key width (grid cells)</string><string name="hotkey_preview">Layout preview</string><string name="hotkey_edit_description">Edit key %1$d: %2$s, %3$s</string><string name="hotkey_restore_saved">Revert to last saved state</string><string name="hotkey_add">Add hotkey</string><string name="hotkey_edit">Edit hotkey</string><string name="hotkey_name">Button name</string><string name="hotkey_name_support">Choose a name from 1 to 32 characters.</string><string name="hotkey_shortcut">Key or shortcut</string><string name="hotkey_shortcut_hint">For example: CTRL+C, CTRL+SPACE, ALT+SPACE, SHIFT+SPACE</string><string name="hotkey_supported_keys">Supported keys and input</string><string name="hotkey_shortcut_support">Combine CTRL/ALT/SHIFT with a key; use SPACE and PLUS for space and +. Special keys: ESC, TAB, ENTER, BACKSPACE, DELETE, INSERT, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT, F1–F12.</string><string name="hotkey_remove">Delete hotkey</string><string name="kitty_remote_control">kitty remote control</string><string name="kitty_remote_control_support">Let programs in new sessions control tabs. Enable only for trusted programs.</string>
     <string name="rootless_remove">Remove</string><string name="rootless_remove_home">Also delete this distribution’s home data</string><string name="rootless_environment_required">Base execution environment needs completion</string><string name="rootless_complete_environment">Complete execution environment</string><string name="rootless_stage_percent">Current stage %1$d%%</string><string name="rootless_elapsed">Elapsed %1$d min %2$d sec</string><string name="rootless_last_progress">Last progress report: %1$d sec ago</string><string name="rootless_progress_disconnected">Runtime connection was lost; installation progress cannot be checked. Reconnect and retry.</string>
-    <string name="rootless_complete_environment_support">Complete base packages and essential settings, then verify the distribution.</string>
+    <string name="rootless_complete_environment_support">Restore base packages and settings, then verify the distribution.</string>
     <string name="palette_ansi_black">Black</string>
     <string name="palette_editor_hint">Tap a swatch to adjust it.</string>
     <string name="palette_preview">Terminal preview</string>
@@ -113,7 +113,7 @@
     <string name="profile_storage">Execution Environment</string>
     <string name="profile_storage_new">Create new execution environment</string>
     <string name="profile_storage_current">Keep current execution environment</string>
-    <string name="profile_storage_hint">Environments share files and packages. New ones do not copy data; changes affect new sessions only.</string>
+    <string name="profile_storage_hint">Shares files and packages. Changes apply to new sessions.</string>
     <string name="profiles_empty">No profiles yet. Add a profile to start a new session.</string>
     <string name="profile_settings">Profile settings</string>
     <string name="profile_identity">Name and runtime</string>
@@ -129,7 +129,7 @@
     <string name="profile_name">Profile name</string>
     <string name="profile_icon">Profile icon</string>
     <string name="profile_icon_import">Add image</string>
-    <string name="profile_icon_help">Choose an icon. Automatic follows the environment. Existing transparent monochrome images follow tab/menu colors; others keep their colors.</string>
+    <string name="profile_icon_help">Automatic follows the environment.</string>
     <string name="profile_icon_tintable">Custom · adaptive color</string>
     <string name="profile_icon_original">Custom · original color</string>
     <string name="profile_icon_terminal">Shell</string>
@@ -143,19 +143,19 @@
     <string name="profile_runtime">Runtime</string>
     <string name="profile_shell">Shell</string>
     <string name="profile_arguments">Shell arguments</string>
-    <string name="profile_arguments_hint">Separate arguments with spaces and quote an argument that contains spaces, e.g. -l or --rcfile \'my rc\'. Variables are passed literally, not expanded.</string>
+    <string name="profile_arguments_hint">Separate with spaces; quote arguments with spaces, e.g. --rcfile \'my rc\'. Not expanded.</string>
     <string name="profile_directory">Working directory</string>
     <string name="profile_startup">Startup command</string>
     <string name="profile_environment">Environment variables</string>
-    <string name="profile_environment_hint">One KEY=value per line. Run the startup command once in the configured shell, then open the interactive shell.</string>
+    <string name="profile_environment_hint">One KEY=value per line.</string>
     <string name="profile_save">Save</string>
     <string name="profile_ssh">SSH</string>
     <string name="profile_ssh_enabled">Connect to an SSH server</string>
-    <string name="profile_ssh_enabled_support">New sessions connect using the ssh client of the selected environment and end when SSH exits.</string>
+    <string name="profile_ssh_enabled_support">New sessions connect with the environment\'s ssh and end when it exits.</string>
     <string name="profile_ssh_host">Host or IP</string>
     <string name="profile_ssh_host_hint">For example: example.com, 192.168.0.10, ::1</string>
     <string name="profile_ssh_port">Port</string>
-    <string name="profile_ssh_port_hint">1–65535. Leave empty to use the ssh default (22 or ssh config).</string>
+    <string name="profile_ssh_port_hint">1–65535. Empty uses the ssh default.</string>
     <string name="profile_ssh_user">User name</string>
     <string name="profile_ssh_user_hint">Leave empty to use the ssh default.</string>
     <string name="profile_ssh_identity">Key file path in the environment</string>
@@ -165,7 +165,7 @@
     <string name="profile_ssh_key_path">File path in the environment</string>
     <string name="profile_ssh_key_choose">Choose key file</string>
     <string name="profile_ssh_key_change">Change key file</string>
-    <string name="profile_ssh_key_device_hint">Pick a private key with the Android file picker; the app keeps a private copy. Works in every environment and is not included in backups.</string>
+    <string name="profile_ssh_key_device_hint">The app keeps a copy for all environments. Not backed up.</string>
     <string name="profile_ssh_key_imported">Imported key</string>
     <string name="profile_ssh_key_importing">Importing key file…</string>
     <string name="profile_ssh_key_required">Choose an SSH key file from device storage</string>
@@ -175,16 +175,16 @@
         <item quantity="other">The key file must be at most %1$d bytes</item>
     </plurals>
     <string name="profile_ssh_key_invalid">Not an OpenSSH or PEM private key file</string>
-    <string name="profile_ssh_identity_hint">Path of a private key inside the environment; ~/ means the session home. For example: ~/.ssh/id_ed25519. Key contents and passphrases are not stored.</string>
+    <string name="profile_ssh_identity_hint">Key path in the environment, e.g. ~/.ssh/id_ed25519. Key contents aren\'t stored.</string>
     <string name="profile_ssh_options">Additional SSH options</string>
-    <string name="profile_ssh_options_hint">Arguments passed to ssh as-is, using shell syntax. For example: -o ServerAliveInterval=30 -J jump@bastion</string>
+    <string name="profile_ssh_options_hint">Extra ssh arguments, e.g. -o ServerAliveInterval=30 -J jump@bastion</string>
     <string name="profile_ssh_local_command">Command before connecting</string>
-    <string name="profile_ssh_local_command_hint">Runs in the environment shell before connecting; SSH does not start if it fails. For example: eval \"$(ssh-agent -s)\"; ssh-add ~/.ssh/id_ed25519</string>
+    <string name="profile_ssh_local_command_hint">Runs in the environment before connecting; failure cancels SSH. e.g. eval \"$(ssh-agent -s)\"; ssh-add</string>
     <string name="profile_ssh_remote_command">Command on the server</string>
-    <string name="profile_ssh_remote_command_hint">Runs on the server after connecting, then continues in the server login shell. For example: cd /srv/app; tmux new -A -s main</string>
+    <string name="profile_ssh_remote_command_hint">Runs on the server, then opens its login shell. e.g. tmux new -A -s main</string>
     <string name="profile_discard">Discard unsaved changes?</string>
     <string name="session_task_notifications">Session task notifications</string>
-    <string name="session_task_notifications_support">Show program bells and attention requests in the toolbar handle and as Android notifications.</string>
+    <string name="session_task_notifications_support">Show bells and attention requests on the toolbar handle and as notifications.</string>
     <string name="session_task_handle_attention">%1$s · Attention requested</string>
     <string name="session_task_system_settings">Android notification settings</string>
     <string name="session_task_permission_required">Allow Android notifications and the Session task notifications channel.</string>
@@ -208,20 +208,20 @@
     <string name="toolbar_sessions">Sessions</string>
     <string name="toolbar_session_state_count">%1$s %2$d</string>
     <string name="toolbar_enabled">Use toolbar</string>
-    <string name="toolbar_enabled_summary">Shows tools below an open session; swipe sideways to switch them. The session area stays at the top.</string>
+    <string name="toolbar_enabled_summary">Show swipeable tools below an open session.</string>
     <string name="toolbar_tools">Tools</string>
     <string name="toolbar_empty">No tools added. Add tools by editing Toolbar settings.</string>
     <string name="toolbar_edit">Edit</string>
     <string name="toolbar_done">Done</string>
-    <string name="toolbar_edit_summary">Drag to reorder; use buttons to add/remove. Applies immediately.</string>
+    <string name="toolbar_edit_summary">Drag to reorder; add or remove with buttons. Applies immediately.</string>
     <string name="toolbar_handle">Toolbar drag handle</string>
     <string name="session_skip_close_confirmation">Do not ask when closing tabs</string>
-    <string name="session_skip_close_confirmation_summary">The tab close button immediately terminates the session and its running work without confirmation.</string>
+    <string name="session_skip_close_confirmation_summary">Closing a tab ends its session without asking.</string>
     <string name="toolbar_hidden">Hidden</string>
     <string name="session_area">Session area</string>
-    <string name="session_area_summary">Workspace, tabs, new session, tab overview and settings floating at the top of the terminal</string>
+    <string name="session_area_summary">Workspace, tabs, new session, tab overview and settings above the terminal</string>
     <string name="session_area_pinned">Pin session area</string>
-    <string name="session_area_pinned_summary">The session area takes its own space above the terminal instead of floating over it. When off, swipe down on the terminal with two fingers to show it and swipe up with two fingers to hide it.</string>
+    <string name="session_area_pinned_summary">Give the session area its own space. When off, swipe down or up with two fingers to show or hide it.</string>
     <string name="session_tab_switcher_close">Close tab overview</string>
     <string name="tab_overview_empty">No open tabs</string>
     <string name="tab_overview_open">Open</string>
@@ -243,21 +243,21 @@
     <string name="toolbar_page_position">Tool %1$d of %2$d</string>
     <string name="app_info">App info</string>
     <string name="debug_open_setup">View onboarding</string>
-    <string name="debug_open_setup_summary">Preview the welcome screen while keeping setup completion unchanged.</string>
+    <string name="debug_open_setup_summary">Preview the welcome screen without resetting setup.</string>
     <string name="settings_debug_title">Debug</string>
-    <string name="settings_debug_summary">Test screen behavior and inspect build and device information. Available only in debug APKs.</string>
+    <string name="settings_debug_summary">Screen tests and build/device info. Debug APKs only.</string>
     <string name="settings_labs_title">Labs</string>
     <string name="settings_labs_summary">Try features that are still in development.</string>
     <string name="settings_labs_description">Experimental features that may change or be removed.</string>
     <string name="labs_ue2_engine">Use the new Userspace Linux engine (ue2)</string>
-    <string name="labs_ue2_engine_support">When you create an execution environment, you can choose Userspace Linux with the new engine (ue2). Older app versions can\'t restore backups of environments that use it.</string>
+    <string name="labs_ue2_engine_support">Offer Userspace Linux with the new engine (ue2) for new environments. Older app versions can\'t restore their backups.</string>
     <string name="debug_avf_experiments">AVF boot experiments</string>
     <string name="debug_avf_debug_full">VM debug level FULL</string>
-    <string name="debug_avf_debug_full_summary">Boot with the debug level the platform Linux Terminal uses. Applies only to a newly created AVF environment; an existing VM keeps its debug level.</string>
+    <string name="debug_avf_debug_full_summary">Boot with the platform Linux Terminal\'s debug level. New AVF environments only.</string>
     <string name="debug_avf_balloon">Automatic memory balloon</string>
-    <string name="debug_avf_balloon_summary">Turn off to boot without the automatic memory balloon. Applies from the next VM start.</string>
+    <string name="debug_avf_balloon_summary">When off, boots without the memory balloon. Applies at the next VM start.</string>
     <string name="debug_bugreport_extract">Extract AVF lines from a bug report</string>
-    <string name="debug_bugreport_extract_summary">Choose a bug report zip from Developer options. Only crosvm, virtualization service and TAP lines are kept, on this device, for copying.</string>
+    <string name="debug_bugreport_extract_summary">Extract crosvm, virtualization and TAP lines from a bug report zip on this device.</string>
     <string name="debug_bugreport_extracting">Reading the bug report…</string>
     <string name="debug_bugreport_copy">Copy</string>
     <string name="debug_bugreport_not_found">No text or log file was found in this file. Its contents are listed below; share the list so the layout can be supported.</string>
@@ -269,12 +269,12 @@
     <string name="debug_bugreport_failed">Couldn\'t read the bug report: %1$s</string>
     <string name="debug_ui_section">Screen tests</string>
     <string name="debug_recreate_activity">Recreate debug screen</string>
-    <string name="debug_recreate_activity_summary">Recreate this screen to check scroll position restoration.</string>
+    <string name="debug_recreate_activity_summary">Recreate this screen to test scroll restoration.</string>
     <string name="debug_copy_info">Copy build and device information</string>
-    <string name="debug_copy_info_summary">Copy the version, revision, Android version, device, and display details to the clipboard.</string>
+    <string name="debug_copy_info_summary">Copy version, device and display details.</string>
     <string name="debug_info_copied">Build and device information copied.</string>
     <string name="debug_app_settings">Open Android app settings</string>
-    <string name="debug_app_settings_summary">Inspect permissions, notifications, and storage settings for this debug app.</string>
+    <string name="debug_app_settings_summary">Open this app\'s system settings.</string>
     <string name="debug_app_settings_unavailable">Cannot open Android app settings.</string>
     <string name="debug_build_device">Build and device information</string>
     <string name="debug_device">Device</string>
@@ -289,7 +289,7 @@
     <string name="app_build_number">Build number</string>
     <string name="app_build_revision">Build revision</string>
     <string name="open_source_licenses">Open source licenses</string>
-    <string name="open_source_licenses_summary">Licenses and notices for open source components included in the app</string>
+    <string name="open_source_licenses_summary">Open source licenses and notices</string>
     <string name="license_read_error">Unable to load the license document.</string>
     <string name="license_iphone_runtime">iPhone runtime</string>
     <string name="license_iphone_tools">iPhone tools</string>
@@ -299,7 +299,7 @@
     <string name="license_rootless_notices">Userspace Linux runtime notices</string>
     <string name="license_runtime_logos">Distribution logo notices</string>
     <string name="avf_image_settings_description">Installation status is in the AVF environment details.</string>
-    <string name="avf_image_profile_support">Open an AVF execution environment to view image installation status and progress.</string>
+    <string name="avf_image_profile_support">Check image status in the AVF environment.</string>
     <string name="avf_image_installation_status">Image installation status</string>
     <string name="avf_image_installed">Installed</string>
     <string name="avf_image_not_installed">Not installed</string>
@@ -321,24 +321,24 @@
     <string name="avf_install_apt_refresh">Retrieving current package lists</string>
     <string name="avf_install_updating">Updating guest and migrating data</string>
     <string name="avf_check_updates">Check for updates</string>
-    <string name="avf_update_check_help">Compare the installed image with the image provided by this app.</string>
+    <string name="avf_update_check_help">Compare the installed image with this app\'s image.</string>
     <string name="avf_update_checking">Checking for updates…</string>
     <string name="avf_update_check_failed">Could not check for updates. Try again.</string>
     <string name="avf_update_current">The latest image provided by this app is installed.</string>
     <string name="avf_update_available">An update is available.</string>
     <string name="avf_update_unsupported">The image provided by this app does not support updates.</string>
     <string name="avf_update_components">Update guest components</string>
-    <string name="avf_update_components_help">Stop the VM first. Update TERM services while keeping packages and settings. Internet and space for a copy are required. The previous state is retained for recovery.</string>
+    <string name="avf_update_components_help">Stop the VM first. Updates TERM services and keeps packages and settings. Needs internet and extra space.</string>
     <string name="avf_update_image">Update full image</string>
-    <string name="avf_update_image_help">Stop the VM first. Move home and user data folders and reinstall additional packages on a new image. Configuration conflicts or package failures preserve the existing environment. Databases and other /var/lib data stay in the retained old image and need separate migration. Internet and additional storage are required.</string>
+    <string name="avf_update_image_help">Stop the VM first. Moves home, user data and extra packages to a new image; /var/lib data stays in the old one. Needs internet and extra space.</string>
     <string name="avf_update_approval_required">Available after a maintenance image is approved for this app version.</string>
     <string name="avf_recovery_section">Recovery</string>
     <string name="avf_rollback_image">Restore previous image</string>
     <string name="avf_rollback_image_summary">Restore the image and user state to the previous point.</string>
-    <string name="avf_rollback_image_help">Stop the VM first. Restore the image and user state together to the previous point. The current state is also retained; changes since the update are not merged into the old environment.</string>
+    <string name="avf_rollback_image_help">Stop the VM first. The current state is kept; changes since the update aren\'t carried back.</string>
     <string name="avf_discard_history">Delete retained images</string>
     <string name="avf_discard_history_summary">Delete retained images and their user data.</string>
-    <string name="avf_discard_history_help">Permanently delete all retained images and their user data. Keep the current image. Previous states cannot be restored after deletion.</string>
+    <string name="avf_discard_history_help">Permanently deletes retained images and their data. The current image is kept. Can\'t be undone.</string>
     <string name="avf_apt_status">Package list initialization</string>
     <string name="avf_apt_pending">Refresh needed · Connect to the Internet and retry.</string>
     <string name="avf_apt_updated_at">Initial refresh completed · %1$s</string>
@@ -371,7 +371,7 @@
     <string name="battery_optimization_allowed">Allowed · connections and work can continue with the screen off.</string>
     <string name="battery_optimization_required">Permission needed · tap to reduce SSH disconnects from power saving.</string>
     <string name="battery_optimization_settings_unavailable">Battery optimization settings are unavailable on this device.</string>
-    <string name="hotkey_canvas_support">Cannot shrink past placed keys. Scroll sideways on narrow screens; place keys below to extend the canvas.</string>
+    <string name="hotkey_canvas_support">Can\'t shrink past placed keys. Place keys below to extend.</string>
     <string name="hotkey_resize_handle">Resize %1$s, %2$s</string>
     <string name="hotkey_top_left">top start corner</string>
     <string name="hotkey_top_right">top end corner</string>
@@ -386,7 +386,7 @@
     <string name="hotkey_taller">Increase key height by one cell</string>
     <string name="hotkey_shorter">Decrease key height by one cell</string>
     <string name="toolbar_history">Command history</string>
-    <string name="toolbar_history_description">Search commands and output and jump between results. Commands need shell integration.</string>
+    <string name="toolbar_history_description">Search commands and output. Commands need shell integration.</string>
     <string name="history_scope_commands">Commands</string>
     <string name="history_scope_output">Output</string>
     <string name="history_scope_all">Both</string>
@@ -419,17 +419,17 @@
     <string name="environment_permissions">Permissions</string>
     <string name="environment_storage_access">Internal storage access</string>
     <string name="environment_storage_android_permission">Android all-files access</string>
-    <string name="environment_storage_rootless_support">Connect /sdcard in new sessions; Android all-files access required. Existing sessions keep mounts; file access is not isolated.</string>
-    <string name="environment_storage_native_enabled">Enabled · tap to change the shared Android permission. No per-environment Native blocking; revocation may stop sharing VMs and sessions.</string>
-    <string name="environment_storage_native_disabled">Disabled · tap to allow the shared app Android permission. No per-environment Native blocking.</string>
-    <string name="environment_storage_os_enabled">Allowed · tap to change the shared app permission. Revocation may stop storage-sharing VMs and sessions.</string>
-    <string name="environment_storage_os_disabled">Not allowed · a common app permission. Tap to allow all-files access in Android Settings.</string>
+    <string name="environment_storage_rootless_support">Mount /sdcard in new sessions. Needs all-files access; not isolated.</string>
+    <string name="environment_storage_native_enabled">Enabled · tap to change the shared app permission. Revoking may stop sharing VMs and sessions.</string>
+    <string name="environment_storage_native_disabled">Disabled · tap to allow the shared app permission.</string>
+    <string name="environment_storage_os_enabled">Allowed · tap to change. Revoking may stop sharing VMs and sessions.</string>
+    <string name="environment_storage_os_disabled">Not allowed · tap to allow all-files access.</string>
     <string name="avf_image_section">Distribution image</string>
     <string name="avf_image_name">%1$s image</string>
     <string name="avf_cpu_single">Single CPU</string>
     <string name="avf_cpu_host">All host CPUs</string>
     <string name="avf_memory_auto">Automatic</string>
-    <string name="avf_memory_support">0 selects 1–4GiB, capped at one third of total RAM and half of available RAM; automatic start requires enough free memory. Manual values are 512–32768MiB and apply at the next start.</string>
+    <string name="avf_memory_support">0 picks 1–4GiB from available RAM. Manual values: 512–32768MiB. Applies at the next start.</string>
     <string name="memory_avf_guest">AVF guest memory</string>
     <string name="memory_avf_swap">Swap used</string>
     <string name="memory_avf_unavailable">Measuring, or guest components need an update.</string>
@@ -438,7 +438,7 @@
         <item quantity="other">%1$d available CPUs · load average %2$.2f</item>
     </plurals>
     <string name="memory_avf_pressure">Memory stalls (last 10 seconds): %1$.2f%%</string>
-    <string name="memory_avf_basis">Measured inside the guest, separately from app PSS. Host VM process memory can differ.</string>
+    <string name="memory_avf_basis">Measured in the guest; not added to app PSS.</string>
     <string name="memory_percentage_of_guest">Percentage of guest memory</string>
     <string name="share_import_missing">No shared file was provided</string>
     <string name="share_import_unsupported">Unsupported share type</string>

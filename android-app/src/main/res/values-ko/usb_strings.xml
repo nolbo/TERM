@@ -1,7 +1,7 @@
 <resources>
     <string name="usb_title">USB 디바이스</string>
     <string name="usb_summary">Native iPhone·Userspace Linux USB 접근 요청과 승인 관리</string>
-    <string name="usb_help">Native·Userspace Linux: terminal-usb list, iphone, tooling. Userspace Linux는 serial·adb·mtp·raw도 지원합니다(Python 3 필요). 여기서 승인 후 명령을 다시 실행하세요. 저장장치 폴더는 이동식 저장장치에서 선택하세요.</string>
+    <string name="usb_help">Native·Userspace Linux에서 terminal-usb를 실행하고 여기서 승인 후 다시 실행하세요. serial·adb·mtp·raw는 Userspace Linux와 Python 3이 필요합니다.</string>
     <string name="usb_connecting">USB 서비스에 연결 중…</string>
     <string name="usb_unsupported">이 Android 기기는 USB Host를 지원하지 않습니다.</string>
     <string name="usb_no_devices">연결된 USB 디바이스가 없습니다.</string>
@@ -25,7 +25,7 @@
     <string name="usb_storage_read_grant">선택한 폴더의 파일 읽기</string>
     <string name="usb_storage_write_grant">선택한 폴더의 파일 읽기 및 새 파일 업로드</string>
     <string name="usb_configuration_grant">기기 전체 USB 구성 변경</string>
-    <string name="usb_storage_help">Android가 마운트한 USB·SD 폴더를 선택하고 Linux 세션에서 별도 승인받으세요. 마운트·포맷·삭제·덮어쓰기는 미지원입니다.</string>
+    <string name="usb_storage_help">Android가 마운트한 USB·SD 폴더를 고르고 세션별로 승인하세요. 포맷·삭제·덮어쓰기는 지원하지 않습니다.</string>
     <string name="usb_storage_unavailable">사용 불가 — 재연결 후 세션을 다시 승인하세요</string>
     <string name="usb_storage_writable">사용 가능 · 읽기 및 새 파일 업로드</string>
     <string name="usb_storage_readonly">사용 가능 · 읽기 전용</string>

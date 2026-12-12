@@ -1,7 +1,7 @@
 <resources>
     <string name="usb_title">USB devices</string>
     <string name="usb_summary">Manage Native iPhone and Userspace Linux USB access</string>
-    <string name="usb_help">Native/Userspace Linux: terminal-usb list, iphone, tooling. Userspace Linux also supports serial/adb/mtp/raw (Python 3 required). Approve here and rerun. Choose folders under Removable storage.</string>
+    <string name="usb_help">Run terminal-usb in Native or Userspace Linux, approve here, then rerun. serial/adb/mtp/raw need Userspace Linux with Python 3.</string>
     <string name="usb_connecting">Connecting to USB service…</string>
     <string name="usb_unsupported">This Android device does not support USB Host.</string>
     <string name="usb_no_devices">No USB devices are connected.</string>
@@ -25,7 +25,7 @@
     <string name="usb_storage_read_grant">Read files in the selected folder</string>
     <string name="usb_storage_write_grant">Read and upload new files in the selected folder</string>
     <string name="usb_configuration_grant">Change device-wide USB configuration</string>
-    <string name="usb_storage_help">Choose an Android-mounted USB/SD folder; approve Linux sessions separately. No mounting, formatting, deletion or overwrites.</string>
+    <string name="usb_storage_help">Choose an Android-mounted USB/SD folder and approve sessions separately. No formatting, deletion or overwrites.</string>
     <string name="usb_storage_unavailable">Unavailable — reconnect and approve the session again</string>
     <string name="usb_storage_writable">Available · read and new-file upload</string>
     <string name="usb_storage_readonly">Available · read only</string>

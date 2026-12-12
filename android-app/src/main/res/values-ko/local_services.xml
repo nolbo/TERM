@@ -8,8 +8,8 @@
     <string name="local_services_loading">서비스 정보 갱신 중</string>
     <string name="local_services_unavailable">서비스 정보를 조회할 수 없습니다. 런타임 연결 후 새로고침하세요.</string>
     <string name="local_services_empty">서비스 없음</string>
-    <string name="local_services_empty_hint">실행 중인 AVF Linux의 포트 에이전트가 서비스를 보고합니다.</string>
-    <string name="local_services_limitations">발견은 접속 성공을 보장하지 않으며 전달 활성은 Android 로컬 프록시가 열렸다는 뜻입니다. 조회·새로고침은 환경·세션을 시작·중지하지 않습니다.</string>
+    <string name="local_services_empty_hint">실행 중인 AVF Linux가 서비스를 보고합니다.</string>
+    <string name="local_services_limitations">발견된 서비스에 접속된다는 보장은 없습니다. 조회는 환경을 시작·중지하지 않습니다.</string>
     <string name="local_services_environment">실행환경</string>
     <string name="local_services_environment_id">실행환경 ID</string>
     <string name="local_services_environment_unavailable">실행환경을 확인할 수 없음</string>
@@ -27,7 +27,7 @@
     <string name="local_services_attempted_port">변경을 시도한 Android 포트</string>
     <string name="local_services_identity">서비스 ID</string>
     <string name="local_services_session">소유 세션</string>
-    <string name="local_services_forward_hint">127.0.0.1로만 전달하며 게스트 응답은 보장하지 않습니다. 변경 실패 시 기존 전달을 유지합니다.</string>
+    <string name="local_services_forward_hint">127.0.0.1로만 전달합니다. 변경 실패 시 기존 전달을 유지합니다.</string>
     <string name="local_services_copy_address">Android 접속 주소 복사</string>
     <string name="local_services_copy_port">Android 포트 복사</string>
     <string name="local_services_open_browser">브라우저 열기</string>

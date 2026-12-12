@@ -2,9 +2,9 @@
 <resources>
     <string name="avf_logs_title">AVF diagnostic logs</string>
     <string name="avf_logs_summary">Manage AVF event logs and investigate errors.</string>
-    <string name="avf_logs_description">Timestamped VM, session and runtime events. Select or copy the text.</string>
+    <string name="avf_logs_description">VM, session and runtime events in time order.</string>
     <string name="avf_logs_recording">Record diagnostic logs</string>
-    <string name="avf_logs_recording_support">On by default. Changes apply immediately; turning it off keeps existing logs.</string>
+    <string name="avf_logs_recording_support">On by default. Turning off keeps saved logs.</string>
     <plurals name="avf_logs_retention">
         <item quantity="one">Keeps up to %1$d record and %2$d KiB on this device. Terminal input/output, file paths, and tokens are excluded.</item>
         <item quantity="other">Keeps up to %1$d records and %2$d KiB on this device. Terminal input/output, file paths, and tokens are excluded.</item>
@@ -44,7 +44,7 @@
     <string name="diagnostics_unknown">Unknown</string>
     <string name="diagnostics_compatibility">Compatibility and configuration</string>
     <string name="diagnostics_engine_details">Engine details</string>
-    <string name="native_diagnostics_description">Runs in a temporary HOME; your files and sessions stay unchanged.</string>
+    <string name="native_diagnostics_description">Runs in a temporary HOME without changing files or sessions.</string>
     <string name="native_tools_checks">Bundled tools and environment checks</string>
     <string name="native_backend_available">Native backend availability</string>
     <string name="native_shell_executable">System shell execution</string>
@@ -74,7 +74,7 @@
     <string name="avf_reason_failed">An inspection error prevented checking this condition. Review the error below and check again.</string>
     <string name="avf_reason_manager">No VirtualMachineManager service was returned. Check device AVF services and product configuration.</string>
     <string name="avf_reason_driver">The TERM AVF platform driver was not found in this app. Use a TERM build that includes it.</string>
-    <string name="avf_diagnostics_caveat">Satisfied describes inspected prerequisites and API signatures, and does not certify a successful VM boot. This inspection does not create or run a VM, install an image, or change an existing VM.</string>
+    <string name="avf_diagnostics_caveat">Passing checks don\'t guarantee a VM boot. No VM or image is created or changed.</string>
     <string name="memory_diagnostics_title">Memory</string>
     <string name="memory_diagnostics_description">Refreshes every 5 seconds.</string>
     <string name="memory_app_title">App memory</string>
@@ -106,10 +106,10 @@
     <string name="memory_graphics">Graphics</string>
     <string name="memory_private_other">Private Other</string>
     <string name="memory_system">System</string>
-    <string name="memory_pss_caveat">App totals sum only Android UI and :vmhost PSS. If either process cannot be measured, the total is unknown. Areas follow Android summary categories and are not added to calculate PSS. Process sample times may differ. Shell and guest memory are excluded from app totals.</string>
+    <string name="memory_pss_caveat">App totals add only UI and :vmhost PSS and are unknown if either can\'t be measured. Breakdowns aren\'t summed; shell and guest memory are excluded.</string>
     <string name="session_info_title">Session information</string>
     <string name="session_info_name">Session name</string>
     <string name="session_memory_rss">Session memory (RSS)</string>
     <string name="session_memory_description">Memory used by the selected session\'s processes.</string>
-    <string name="session_memory_caveat">RSS is an estimate that may count shared pages twice or omit detached daemons. AVF sessions, exited sessions and restricted environments show unknown. RSS is not added to app PSS.</string>
+    <string name="session_memory_caveat">RSS is an estimate. AVF, exited and restricted sessions show unknown. Not added to app PSS.</string>
 </resources>

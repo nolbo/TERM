@@ -1,4 +1,4 @@
 <resources>
     <string name="native_clipboard_write">Allow Native clipboard writes</string>
-    <string name="native_clipboard_write_support">Only the active Native terminal can write to the clipboard. Reading stays blocked.</string>
+    <string name="native_clipboard_write_support">Only the active Native terminal can write. Reading is blocked.</string>
 </resources>

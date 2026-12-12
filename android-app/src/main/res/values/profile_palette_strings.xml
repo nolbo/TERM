@@ -3,9 +3,9 @@
     <string name="profile_palette_global">Follow global palette</string>
     <string name="profile_palette_custom">Independent profile palette</string>
     <string name="profile_palette_copy_global">Copy global palette</string>
-    <string name="profile_palette_copy_hint">Copy current colors without following future global changes.</string>
+    <string name="profile_palette_copy_hint">Copies current colors only; future global changes don\'t apply.</string>
     <string name="profile_palette_import">Import from another profile</string>
-    <string name="profile_palette_import_hint">Make an independent copy of the selected profile’s current colors.</string>
+    <string name="profile_palette_import_hint">Copy the selected profile’s current colors.</string>
     <string name="profile_palette_reset">Reset palette</string>
-    <string name="profile_palette_reset_hint">Follow the global palette, including future changes.</string>
+    <string name="profile_palette_reset_hint">Follow the global palette and its changes.</string>
 </resources>
