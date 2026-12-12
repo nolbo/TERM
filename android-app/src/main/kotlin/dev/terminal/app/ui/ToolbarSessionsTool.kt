@@ -58,6 +58,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.LayoutModifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
@@ -304,6 +314,9 @@ internal fun ToolbarSessionsTool(
  */
 @Composable
 internal fun FloatingSessionBar(
+    // Tabs show only their icon and buttons; double tapping the active tab toggles it.
+    tabsCollapsed: Boolean = false,
+    onToggleTabsCollapsed: () -> Unit = {},
     sessions: List<SessionUi>,
     activeSessionId: String?,
     active: Boolean,
@@ -335,6 +348,12 @@ internal fun FloatingSessionBar(
     onLaunchWorkspace: (dev.terminal.runtime.workspace.WorkspaceLaunch) -> Unit = {},
 ) {
     val haptics = LocalTerminalHaptics.current
+    // One spatial motion narrows tab slots, padding and titles together, in both directions.
+    val collapseMotion by animateFloatAsState(if (tabsCollapsed) 1f else 0f,
+        MaterialTheme.motionScheme.defaultSpatialSpec(), label = "Floating tab titles")
+    // The spatial spring may overshoot; widths, padding and alpha stay within their two states.
+    val collapse = collapseMotion.coerceIn(0f, 1f)
+    val collapseLabel = stringResource(if (tabsCollapsed) R.string.session_tabs_expand else R.string.session_tabs_collapse)
     var newSessionMenu by remember { mutableStateOf(false) }
     // Screen y of the new-session button's bottom edge, the new-session menu's top.
     var newSessionButtonBottom by remember { mutableFloatStateOf(0f) }
@@ -396,7 +415,7 @@ internal fun FloatingSessionBar(
                     }) {
                     CompactSessionTabs(displayed, activeSessionId, presentation.pair, tabScroll, colors,
                         Modifier.fillMaxSize(), tabExits, tabHeight, floating = true,
-                        shadowRoom = FloatingTabShadowRoom) { session, segment, expansion ->
+                        shadowRoom = FloatingTabShadowRoom, collapse = collapse) { session, segment, expansion ->
                         SessionToolTab(session, session.id == activeSessionId,
                             active && session.id !in presentation.exitingIds,
                             terminatingSessionIds, onSelect, onRename, onMove, onTerminate, colors,
@@ -405,7 +424,9 @@ internal fun FloatingSessionBar(
                             paneState = paneState, canSplit = canSplit(session), onSplit = onSplit,
                             onUnsplit = onUnsplit, onSplitDirection = onSplitDirection, groupedPosition = segment,
                             compactExpansion = expansion, inactiveSplitGroup = !paneState.split && segment != null,
-                            floating = true)
+                            floating = true, titleCollapse = collapse,
+                            onDoubleClick = if (session.id == activeSessionId) onToggleTabsCollapsed else null,
+                            doubleClickLabel = collapseLabel)
                     }
                 }
             } }
@@ -586,6 +607,21 @@ internal fun SessionProfilePicker(
     }
 }
 
+/**
+ * Scales a title's intrinsic width so a tab sized to its contents narrows as titles collapse; the
+ * title itself still measures in the width its row gives it and fades out separately.
+ */
+private class TitleWidthFraction(private val fraction: () -> Float) : LayoutModifier {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        (measurable.maxIntrinsicWidth(height) * fraction().coerceIn(0f, 1f)).roundToInt()
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        (measurable.minIntrinsicWidth(height) * fraction().coerceIn(0f, 1f)).roundToInt()
+}
+
 private val SessionTabMinWidth = 96.dp
 /** Width over which floating tabs fade into the terminal at a scrollable edge. */
 private val SessionTabEdgeFade = 24.dp
@@ -612,6 +648,8 @@ private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: Strin
     floating: Boolean = false,
     // Vertical room inside each clipped tab slot for floating tab shadows.
     shadowRoom: Dp = 0.dp,
+    // 0 shows titles; 1 narrows every tab to its icon (and the active tab's close button).
+    collapse: Float = 0f,
     content: @Composable (SessionUi, Int?, Float?) -> Unit) {
     val rows = sessionTabRows(sessions.map { it.id }, pair)
     val byId = sessions.associateBy { it.id }
@@ -659,7 +697,9 @@ private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: Strin
     }
     BoxWithConstraints(modifier) {
         // Resolve the width in this measurement, before ScrollState can clamp to a stale minimum.
-        val pairWidth = if (activeSessionId in pair) maxWidth.coerceIn(220.dp, 278.dp) else 106.dp
+        // A collapsed focused pair keeps its partner's icon and the focused icon with its close button.
+        val pairWidth = if (activeSessionId in pair) lerp(maxWidth.coerceIn(220.dp, 278.dp), 154.dp, collapse)
+            else 106.dp
         // Finish scrolling the list before handing a fresh edge gesture to the tool pager.
         Row(Modifier.fillMaxSize().pointerInput(listGesture) {
             awaitEachGesture {
@@ -699,7 +739,8 @@ private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: Strin
                     } else {
                         val id = row.single()
                         // Size each tab to its title: wide titles stop at 220dp and ellipsize.
-                        Box(Modifier.widthIn(min = SessionTabMinWidth, max = 220.dp).width(IntrinsicSize.Max)
+                        Box(Modifier.widthIn(min = lerp(SessionTabMinWidth, 48.dp, collapse), max = 220.dp)
+                            .width(IntrinsicSize.Max)
                             .height(tabHeight)) {
                             content(byId.getValue(id), null, null)
                         }
@@ -740,6 +781,11 @@ private fun SessionToolTab(
     inactiveSplitGroup: Boolean = false,
     // A floating tab is a fully rounded pill on its own surface over the terminal.
     floating: Boolean = false,
+    // 0 shows the title and supporting line; 1 leaves only the icon and buttons.
+    titleCollapse: Float = 0f,
+    // Double tapping the body toggles collapsed titles; the label names it for accessibility.
+    onDoubleClick: (() -> Unit)? = null,
+    doubleClickLabel: String? = null,
 ) {
     val haptics = LocalTerminalHaptics.current
     val tabInteractionSource = remember(session.id) { MutableInteractionSource() }
@@ -786,6 +832,10 @@ private fun SessionToolTab(
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             menuExpanded = true
         }),
+        onDoubleClick = onDoubleClick?.let { toggle -> {
+            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+            toggle()
+        } },
         onClick = selectSession,
     // The Tab node below is the single accessibility node: its label, state and actions
     // replace this inner touch target, so the title is not announced twice.
@@ -833,6 +883,8 @@ private fun SessionToolTab(
                 contentDescription = listOfNotNull(sessionTitle, announcedSubtitle).joinToString(", ")
                 stateDescription = if (shownInOtherPane) "$stateLabel, $splitStateLabel" else stateLabel
                 if (menuEnabled) onLongClick(menuLabel) { menuExpanded = true; true }
+                if (onDoubleClick != null && doubleClickLabel != null) customActions = listOf(
+                    CustomAccessibilityAction(doubleClickLabel) { onDoubleClick(); true })
             },
         selectedContentColor = colors.selectedTabContent,
         unselectedContentColor = unfocusedContent,
@@ -842,16 +894,19 @@ private fun SessionToolTab(
             Box(Modifier.weight(1f)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = if (horizontal) 48.dp else 40.dp)
                     .then(bodyGestures).padding(
-                        start = if (compactExpansion != null) 14.dp - 2.dp * expansion else 12.dp,
-                        end = if (compactExpansion != null) 14.dp * (1f - expansion) else if (horizontal && !selected) 12.dp else 0.dp),
+                        // Collapsed titles center the icon in a 48dp slot.
+                        start = if (compactExpansion != null) 14.dp - 2.dp * expansion * (1f - titleCollapse)
+                            else 12.dp + 2.dp * titleCollapse,
+                        end = if (compactExpansion != null) 14.dp * (1f - expansion)
+                            else if (horizontal && !selected) 12.dp + 2.dp * titleCollapse else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Start) {
                     ProfileIcon(session.launchSpec?.icon ?: "auto", session.runtime,
                         contentDescription = null, size = 20.dp, tint = animatedForeground)
                     if (!iconOnly || expansion > 0f || contentsAlpha > 0f) {
-                        Spacer(Modifier.width(8.dp * expansion))
-                        Column(Modifier.weight(1f).clipToBounds().graphicsLayer {
-                            alpha = if (compactExpansion != null) contentsAlpha else 1f
+                        Spacer(Modifier.width(8.dp * expansion * (1f - titleCollapse)))
+                        Column(Modifier.weight(1f).then(TitleWidthFraction { 1f - titleCollapse }).clipToBounds().graphicsLayer {
+                            alpha = (if (compactExpansion != null) contentsAlpha else 1f) * (1f - titleCollapse)
                         }.then(if (iconOnly) Modifier.clearAndSetSemantics { } else Modifier)) {
                             Text(sessionTitle, color = animatedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium)

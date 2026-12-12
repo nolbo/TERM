@@ -421,6 +421,8 @@
     <string name="session_area_pinned">세션 영역 고정</string>
     <string name="session_area_pinned_summary">세션 영역이 별도 공간을 차지합니다. 끄면 두 손가락으로 쓸어내려 표시하고 쓸어올려 숨깁니다.</string>
     <string name="session_tab_switcher_close">탭 화면 닫기</string>
+    <string name="session_tabs_collapse">탭 이름 숨기기</string>
+    <string name="session_tabs_expand">탭 이름 표시</string>
     <string name="tab_overview_empty">열린 탭이 없습니다</string>
     <string name="tab_overview_open">열기</string>
     <plurals name="session_tab_switcher_open">

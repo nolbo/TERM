@@ -223,6 +223,8 @@
     <string name="session_area_pinned">Pin session area</string>
     <string name="session_area_pinned_summary">Give the session area its own space. When off, swipe down or up with two fingers to show or hide it.</string>
     <string name="session_tab_switcher_close">Close tab overview</string>
+    <string name="session_tabs_collapse">Hide tab names</string>
+    <string name="session_tabs_expand">Show tab names</string>
     <string name="tab_overview_empty">No open tabs</string>
     <string name="tab_overview_open">Open</string>
     <plurals name="session_tab_switcher_open">

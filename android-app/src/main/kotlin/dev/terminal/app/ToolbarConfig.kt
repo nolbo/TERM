@@ -8,6 +8,8 @@ internal const val KEY_TOOLBAR = "terminal-toolbar-v1"
 internal const val KEY_SKIP_SESSION_CLOSE_CONFIRMATION = "session-skip-close-confirmation"
 /** The top session area reserves its own space instead of floating over the terminal. */
 internal const val KEY_SESSION_AREA_PINNED = "session-area-pinned"
+/** The session area's tabs show only their icons and buttons (toggled by double tapping the active tab). */
+internal const val KEY_SESSION_TABS_COLLAPSED = "session-tabs-collapsed"
 internal const val SESSIONS_TOOL = "sessions"
 internal const val HOTKEY_TOOL = "hotkeys"
 internal const val HISTORY_TOOL = "history"

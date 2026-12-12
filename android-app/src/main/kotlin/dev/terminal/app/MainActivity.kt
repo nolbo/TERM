@@ -462,6 +462,8 @@ class MainActivity : TerminalActivity() {
     private var toolbarSheetMode by mutableStateOf(ToolbarSheetMode.Default)
     /** Floating session controls; hidden only by a two-finger swipe over an open session. */
     private var sessionBarVisible by mutableStateOf(true)
+    /** Floating tabs show only icons and buttons; double tapping the active tab toggles it. */
+    private var sessionTabsCollapsed by mutableStateOf(false)
     /** Full-screen tab overview opened from the tab switcher button. */
     private var tabSwitcherVisible by mutableStateOf(false)
     /**
@@ -934,6 +936,7 @@ class MainActivity : TerminalActivity() {
         hotkeyLayout = readHotkeyLayout(preferences)
         toolbarConfig = readToolbarConfig(preferences)
         sessionAreaPinned = preferences.getBoolean(KEY_SESSION_AREA_PINNED, false)
+        sessionTabsCollapsed = preferences.getBoolean(KEY_SESSION_TABS_COLLAPSED, false)
         // Profiles (palettes) and workspaces load off the main thread and are applied on arrival.
         refreshProfiles { applyProfilePalettes() }
         refreshWorkspacesAsync { selectVisibleWorkspaceSession() }
@@ -1354,6 +1357,11 @@ class MainActivity : TerminalActivity() {
                 onTaskCompletionClick = openTaskCompletion,
             ) {
                 FloatingSessionBar(
+                    tabsCollapsed = sessionTabsCollapsed,
+                    onToggleTabsCollapsed = {
+                        sessionTabsCollapsed = !sessionTabsCollapsed
+                        terminalPreferences().edit().putBoolean(KEY_SESSION_TABS_COLLAPSED, sessionTabsCollapsed).apply()
+                    },
                     sessions = visibleSessions, activeSessionId = activeSessionId,
                     active = toolbarInputActive && !tabSwitcherVisible,
                     terminatingSessionIds = terminatingSessionIds,
