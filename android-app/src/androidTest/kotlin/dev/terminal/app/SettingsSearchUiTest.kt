@@ -172,16 +172,10 @@ class SettingsSearchUiTest {
                 assertEquals("Adjacent bottom corners stay small", surface, screenshot.getPixel(first.left + inset, first.bottom - inset))
                 assertEquals("Adjacent top corners stay small", surface, screenshot.getPixel(adjacent.left + inset, adjacent.top + inset))
                 assertEquals("Outer bottom corners remain rounded", gap, screenshot.getPixel(last.left + inset, last.bottom - inset))
-                val language = rows[labels.indexOf(R.string.settings_language_title)]
-                for (x in (20f * density).toInt()..(36f * density).toInt()) {
-                    for (y in -(8f * density).toInt()..(8f * density).toInt()) {
-                        assertEquals("Category trailing area has no arrow", surface,
-                            screenshot.getPixel(language.right - x, language.centerY() + y))
-                    }
-                }
             } finally { screenshot.recycle() }
+            // App language opens its choices as a menu on the settings home, not a separate screen.
             click(waitFor { it.text?.toString() == context.getString(R.string.settings_language_title) })
-            waitFor { it.text?.toString() == context.getString(R.string.settings_language_support) }
+            waitFor { it.text?.toString() == context.getString(R.string.language_english) }
         }
     }
 

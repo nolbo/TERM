@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -603,8 +604,13 @@ private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (Se
     // keeps its current choice as a trailing value.
     val isCategory = destination.entry.path.isEmpty()
     val value = destination.summary.takeIf { isCategory && destination.entry.target.screen == "language" && it.isNotEmpty() }
+    // App language opens its choices in place instead of a separate screen.
+    val languageMenu = destination.entry.target.screen == "language"
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    Box {
     ListItem(
-        onClick = { onOpen(destination.entry.target) },
+        onClick = { if (languageMenu) menuOpen = true else onOpen(destination.entry.target) },
         supportingContent = destination.path.takeIf { it.isNotEmpty() }?.let { path -> { Text(path) } },
         leadingContent = { Icon(painterResource(destination.entry.icon), contentDescription = null, modifier = Modifier.size(24.dp)) },
         trailingContent = when {
@@ -617,6 +623,26 @@ private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (Se
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
     ) { Text(destination.title) }
+    if (languageMenu) Box(Modifier.align(Alignment.BottomEnd)) {
+        val selected = dev.terminal.app.AppLanguage.selected()
+        val choices = dev.terminal.app.AppLanguage.entries
+        DropdownMenuPopup(expanded = menuOpen, onDismissRequest = { menuOpen = false }) { PrimarySelectionColors {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                choices.forEachIndexed { index, language ->
+                    SelectableDropdownMenuItem(selected = language == selected,
+                        shapes = MenuDefaults.itemShape(index, choices.size),
+                        text = { Text(stringResource(language.label)) },
+                        onClick = {
+                            menuOpen = false
+                            if (language != selected) language.apply(context)
+                        },
+                        trailingContent = { if (language == selected) Icon(painterResource(R.drawable.ic_term_check), null,
+                            modifier = Modifier.size(MenuDefaults.TrailingIconSize)) })
+                }
+            }
+        } }
+    }
+    }
 }
 
 @Composable
