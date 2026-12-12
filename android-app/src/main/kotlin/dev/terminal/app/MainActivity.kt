@@ -241,6 +241,8 @@ class MainActivity : TerminalActivity() {
             val state = WorkspaceRegistry.State.parse(service.workspacesJson)
             if (state.workspaces.none { it.id == state.selected && !it.temporary } ||
                 sessions.any { workspaceIncludes(it, state) }) return@safeRuntimeCall
+            // Default sessions start only in an empty Workspace; like a new tab, they get the screen.
+            hideSessionBarAfterNewTab = true
             queueWorkspaceStartups(state)
         }
     }
@@ -462,7 +464,10 @@ class MainActivity : TerminalActivity() {
     private var sessionBarVisible by mutableStateOf(true)
     /** Full-screen tab overview opened from the tab switcher button. */
     private var tabSwitcherVisible by mutableStateOf(false)
-    /** A tab created from the overview hides the floating controls once its terminal shows. */
+    /**
+     * A tab created from the overview, or the first sessions of an empty filter (its new-session
+     * menu or default sessions), hide the floating controls once their terminal shows.
+     */
     private var hideSessionBarAfterNewTab by mutableStateOf(false)
     private var sessionAreaPinned by mutableStateOf(false)
 
@@ -1377,8 +1382,15 @@ class MainActivity : TerminalActivity() {
                     profileInstallationStatuses = profileInstallationStatuses,
                     // The session area's + menu adds a session in place, without the new-session page.
                     onPrepareNewSessionMenu = ::refreshRuntimeChoicesForNewSession,
-                    onSelectProfile = ::selectProfile,
-                    onLaunchWorkspace = ::selectWorkspaceLaunch,
+                    // The first session of an empty filter gets the screen, as a tab from the overview does.
+                    onSelectProfile = { profile ->
+                        if (visibleSessions.isEmpty()) hideSessionBarAfterNewTab = true
+                        selectProfile(profile)
+                    },
+                    onLaunchWorkspace = { launch ->
+                        if (visibleSessions.isEmpty()) hideSessionBarAfterNewTab = true
+                        selectWorkspaceLaunch(launch)
+                    },
                 )
             }
             TabSwitcherScreen(
