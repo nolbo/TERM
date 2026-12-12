@@ -54,19 +54,12 @@ internal fun AvfImageInstallProgress(snapshot: AvfImageInstallSnapshot, modifier
     val progress = if (started != null && updated != null) RootlessProgressUi(snapshot.phase.name, "AVF", "",
         snapshot.fraction, snapshot.downloadedBytes.takeIf { downloading }, snapshot.totalBytes.takeIf { downloading },
         started, updated, if (snapshot.active) null else updated) else null
-    val phases = AvfImageInstallPhase.entries.filter {
-        if (snapshot.operation == "install") it != AvfImageInstallPhase.UPDATE else it != AvfImageInstallPhase.APT_REFRESH
-    }
     InstallationProgress(
         title = stringResource(R.string.avf_install_title),
         status = stringResource(if (snapshot.active && cancelling) R.string.install_cancelling else stateTitle),
         detail = artifact,
         active = snapshot.active,
         progress = progress,
-        steps = installationSteps(phases.map(::phaseTitle), phases.indexOf(snapshot.phase).coerceAtLeast(0),
-            active = snapshot.state == AvfImageInstallState.RUNNING,
-            succeeded = snapshot.state == AvfImageInstallState.SUCCEEDED,
-            failed = snapshot.state == AvfImageInstallState.FAILED),
         note = stringResource(if (snapshot.active) R.string.install_background_note
             else if (snapshot.packageRefreshDeferred) R.string.avf_install_refresh_deferred_note
             else if (snapshot.state == AvfImageInstallState.SUCCEEDED) R.string.avf_install_complete_note

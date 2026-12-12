@@ -82,7 +82,6 @@ class AvfImageInstallUiTest {
         assertNull(find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.avf_install_download_note)))
         for (number in 1..9) assertNull("Numbered installation step remains: $number",
             find(instrumentation.uiAutomation.rootInActiveWindow, number.toString()))
-        assertNull(find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.install_step_pending)))
         footerButton(label(R.string.install_cancel))
         footerButton(label(R.string.close))
     }
@@ -131,7 +130,7 @@ class AvfImageInstallUiTest {
 
     @Test fun userspaceDialogKeepsCompactProgressAndFooterAcrossRecreationAndCompletion() {
         val now = SystemClock.elapsedRealtime()
-        val recording = RootlessProgressUi("DOWNLOAD", label(R.string.install_stage_distribution_download),
+        val recording = RootlessProgressUi("DOWNLOAD", "Downloading distribution image",
             "Debian ARM64", .4f, 40L * 1024 * 1024, 100L * 1024 * 1024, now - 5000, now, null)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             fun render(progress: RootlessProgressUi = recording, running: Boolean = true) = scenario.onActivity { activity -> activity.setContent {
@@ -141,7 +140,6 @@ class AvfImageInstallUiTest {
             render()
             waitFor(context.getString(R.string.rootless_stage_percent, 40), contains = true)
             assertCompactDialog()
-            assertNull(find(instrumentation.uiAutomation.rootInActiveWindow, label(R.string.install_stage_packages)))
             scenario.recreate()
             render()
             waitFor(context.getString(R.string.rootless_stage_percent, 40), contains = true)

@@ -5,27 +5,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import dev.terminal.app.R
 
-private val rootlessInstallationPhases = listOf(
-    R.string.install_stage_prepare to setOf("WAITING", "EXECUTABLE", "STORAGE", "MIGRATE"),
-    R.string.install_stage_distribution_download to setOf("DOWNLOAD"),
-    R.string.install_stage_distribution_verify to setOf("CHECKSUM"),
-    R.string.install_stage_distribution_activate to setOf("EXTRACT", "ACTIVATE"),
-    R.string.install_stage_packages to setOf("PACKAGES", "PACKAGE_INDEX", "PACKAGE_RECOVERY", "PACKAGE_PLAN",
-        "PACKAGE_DOWNLOAD", "PACKAGE_INSTALL", "PACKAGE_UPGRADE", "PACKAGE_CHECK", "PACKAGE_HOOKS"),
-    R.string.install_stage_configure to setOf("CONFIGURE", "LOCALE", "TIMEZONE", "HOME"),
-    R.string.install_stage_environment_verify to setOf("VERIFY", "VERIFY_PACKAGES", "VERIFY_COMMANDS", "VERIFY_LOCALE"),
-    R.string.install_stage_distribution_complete to setOf("READY"),
-)
-
-internal fun rootlessInstallationSteps(phase: String?, active: Boolean,
-    failed: Boolean = false, cancelled: Boolean = false): List<InstallationStepUi> {
-    // Cancellation does not retain the interrupted phase; never guess where it stopped.
-    if (cancelled || phase == "CANCELLED") return emptyList()
-    val index = rootlessInstallationPhases.indexOfFirst { phase in it.second }.takeIf { it >= 0 }
-    return installationSteps(rootlessInstallationPhases.map { it.first }, index, active,
-        succeeded = phase == "READY" && !active && !failed, failed = failed)
-}
-
 @Composable
 internal fun RootlessInstallProgress(
     title: String?,
@@ -55,7 +34,6 @@ internal fun RootlessInstallProgress(
         detail = detail,
         active = active,
         progress = progress,
-        steps = rootlessInstallationSteps(progress?.phase, active, failed = error != null, cancelled = wasCancelled),
         note = when {
             active && onDismiss != null -> stringResource(R.string.install_background_note)
             active -> stringResource(R.string.rootless_setup_description) + "\n\n" + stringResource(R.string.rootless_install_note)
