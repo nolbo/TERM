@@ -78,7 +78,7 @@ class TerminalEmptyScreenUiTest {
     }
 
     private fun assertEmptyNavigation() {
-        node { it.text?.toString() == label(R.string.empty_terminal_title) }
+        node { it.contentDescription?.toString() == label(R.string.empty_terminal_title) }
         var handle: AccessibilityNodeInfo? = description(R.string.toolbar_handle)
         var performed = false
         while (handle != null && !performed) {
