@@ -107,9 +107,11 @@ internal data class TermGlowLight(val hue: Double, val chroma: Double, val inten
 }
 
 /**
- * One continuous light sampled densely from smooth functions, so no ring is visible:
- * opacity exp(-3x²); colour lifted towards a brighter same-hue tone near the centre and drifting
- * to the neighbouring fringe hue towards the rim.
+ * One continuous light sampled densely from smooth functions, so no ring is visible: opacity
+ * (1-x²)²·exp(-1.5x²), which reaches zero at the rim with zero slope (a plain gaussian still has a
+ * little opacity there, and cutting it to zero at the last stop drew a visible edge); colour lifted
+ * towards a brighter same-hue tone near the centre and drifting to the neighbouring fringe hue
+ * towards the rim.
  */
 private fun glowStops(light: TermGlowLight, scale: Float): Array<Pair<Float, Color>> {
     val n = 40
@@ -119,7 +121,8 @@ private fun glowStops(light: TermGlowLight, scale: Float): Array<Pair<Float, Col
         val inner = exp(-x * x / 0.09f)
         val drift = smooth(0.2f, 1f, x)
         val color = lerp(lerp(halo, lift, inner * 0.7f), fringe, drift)
-        val alpha = light.intensity * scale * exp(-3f * x * x) * (1f + 0.25f * inner)
+        val falloff = (1f - x * x) * (1f - x * x) * exp(-1.5f * x * x)
+        val alpha = light.intensity * scale * falloff * (1f + 0.25f * inner)
         x to color.copy(alpha = if (i == n) 0f else alpha.coerceIn(0f, 1f))
     }
 }
@@ -158,7 +161,7 @@ internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, 
     val d = max(size.width, size.height)
     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
     // One light at the top-start corner only; the bottom of the screen stays plain.
-    drawLight(Offset(if (rtl) size.width * 0.96f else size.width * 0.04f, 0f), d * 0.58f * (0.45f + 0.55f * key), light, key)
+    drawLight(Offset(if (rtl) size.width * 0.96f else size.width * 0.04f, 0f), d * 0.7f * (0.45f + 0.55f * key), light, key)
     val grain = 0.035f * key.coerceAtMost(1f)
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }

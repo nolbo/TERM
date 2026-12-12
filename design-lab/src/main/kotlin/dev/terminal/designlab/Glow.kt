@@ -30,7 +30,8 @@ import kotlin.math.max
  * A TERM gradient is light, not a two-colour blend: one continuous field with no visible rings.
  * It is described as four qualities, but they are blended functions, never separate zones:
  *  - inner lift: the centre is the same hue a few tones brighter, fading on a wide gaussian;
- *  - halo: the body of the light, opacity exp(-3x²) so it has no edge;
+ *  - halo: the body of the light, opacity (1-x²)²·exp(-1.5x²): it reaches zero at the rim with
+ *    zero slope, so there is no edge where the gradient ends;
  *  - fringe: towards the rim the hue drifts to a neighbour of the main hue (about -22°),
  *    derived from the main colour so it always belongs to it;
  *  - grain: ~3 % film grain against banding.
@@ -61,7 +62,7 @@ data class GlowLayers(val lift: Boolean = true, val halo: Boolean = true, val fr
 
 /**
  * Radial stops sampled densely from continuous functions, so no boundary is ever visible:
- * opacity exp(-3x²); colour = halo, lifted towards a brighter same-hue tone by exp(-x²/0.09) at the
+ * opacity (1-x²)²·exp(-1.5x²); colour = halo, lifted towards a brighter same-hue tone by exp(-x²/0.09) at the
  * centre, and drifting to the fringe hue by smoothstep(0.2, 1, x) towards the rim.
  */
 fun glowStops(light: GlowLight, dark: Boolean, layers: GlowLayers = GlowLayers(), scale: Float = 1f): Array<Pair<Float, Color>> {
@@ -72,7 +73,7 @@ fun glowStops(light: GlowLight, dark: Boolean, layers: GlowLayers = GlowLayers()
         val inner = if (layers.lift) exp(-x * x / 0.09f) else 0f
         val drift = if (layers.fringe) smoothstep(0.2f, 1f, x) else 0f
         val color = lerp(lerp(halo, lift, inner * 0.7f), fringe, drift)
-        val body = if (layers.halo) exp(-3f * x * x) else exp(-x * x / 0.05f)
+        val body = if (layers.halo) (1f - x * x) * (1f - x * x) * exp(-1.5f * x * x) else exp(-x * x / 0.05f) * (1f - x * x)
         val alpha = light.intensity * scale * body * (1f + 0.25f * inner)
         x to color.copy(alpha = if (i == n) 0f else alpha.coerceIn(0f, 1f))
     }
@@ -108,7 +109,7 @@ fun DrawScope.drawGrain(alpha: Float) {
 fun DrawScope.drawGlowField(key: GlowLight, dark: Boolean, layers: GlowLayers = GlowLayers(), strength: Float = 1f) {
     if (strength <= 0.001f) return
     val d = max(size.width, size.height)
-    drawLight(Offset(size.width * 0.04f, 0f), d * 0.58f, key, dark, layers, scale = strength)
+    drawLight(Offset(size.width * 0.04f, 0f), d * 0.7f, key, dark, layers, scale = strength)
     if (layers.grain) drawGrain((if (dark) 0.035f else 0.025f) * strength.coerceAtMost(1f))
 }
 
