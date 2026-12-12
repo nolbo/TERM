@@ -34,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.SettingsGroup
+import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.terminalListItemShapes
@@ -210,7 +211,9 @@ class DebugSettingsActivity : TerminalActivity() {
     @Composable
     private fun ActionRow(title: Int, summary: Int, icon: Int, onClick: () -> Unit) {
         ListItem(onClick = onClick, supportingContent = { Text(stringResource(summary)) },
-            trailingContent = { Icon(painterResource(icon), null) }, verticalAlignment = Alignment.CenterVertically,
+            // Navigation rows use the settings-wide small chevron; action icons keep the row icon size.
+            trailingContent = { if (icon == R.drawable.ic_term_chevron_right) SettingsChevron() else Icon(painterResource(icon), null) },
+            verticalAlignment = Alignment.CenterVertically,
             shapes = terminalListItemShapes(), colors = terminalSettingsListItemColors(),
             modifier = Modifier.fillMaxWidth()) { Text(stringResource(title)) }
     }

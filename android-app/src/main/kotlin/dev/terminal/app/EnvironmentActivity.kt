@@ -771,7 +771,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             if (canStart || starting) FloatingToolbarAction(
                 stringResource(if (starting) R.string.environment_starting else R.string.environment_start),
                 R.drawable.ic_term_play_arrow,
-                enabled = enabled && !starting, onClick = onStart, iconSize = 32.dp, loading = starting)
+                enabled = enabled && !starting, onClick = onStart, loading = starting)
             if (canStop && !starting) FloatingToolbarAction(stringResource(R.string.environment_stop), R.drawable.ic_term_stop,
                 enabled = enabled, onClick = onStop)
             // Only separates Delete from run actions; it never leads the toolbar.
