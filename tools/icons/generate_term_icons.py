@@ -4,9 +4,10 @@
 TERM icons are drawn, not picked from a font: a 24-unit grid, a 1.5-unit stroke (thinner than
 Material Symbols' ~2), round caps and joins, and corners rounded further than Material. Every
 rounded corner uses one of three radii (R_LG 3 for bodies, R_MD 2 for bends, R_SM 1.25 for small
-parts). Icons are reduced to the fewest strokes that still read; where two strokes would merely
-touch, they are separated by a gap instead of joined, and arrow shafts meet the rounded point of
-their arrowhead exactly so nothing pokes out. Dots are small filled circles.
+parts), measured as true radii whatever the bend angle. Icons are reduced to the fewest strokes
+that still read; strokes that would merely touch are separated by a gap, strokes that are one
+structure are joined, and arrow shafts meet the rounded point of their arrowhead exactly so nothing
+pokes out. Dots are small filled circles.
 
 Each icon is defined below from a handful of primitives, so the whole set stays consistent and
 can be regenerated:
