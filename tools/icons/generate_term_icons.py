@@ -179,6 +179,8 @@ def _deployed_code():
 _LAYER = [(12, 4.5), (20.25, 9), (12, 13.5), (3.75, 9)]
 _LAYER_TIP_L = rounded_tip(_LAYER[3], _LAYER[2], _LAYER[0], R_MD)
 _LAYER_TIP_R = rounded_tip(_LAYER[1], _LAYER[0], _LAYER[2], R_MD)
+# Same slope as the upper layer's edges, so the two layers stay parallel.
+_LAYER_LOW_END = 18.75 - (_LAYER[2][1] - _LAYER[3][1]) / (_LAYER[2][0] - _LAYER[3][0]) * (12 - _LAYER_TIP_L[0])
 
 EYE = "M2.75,12C5.5,7 8.5,5.25 12,5.25C15.5,5.25 18.5,7 21.25,12C18.5,17 15.5,18.75 12,18.75C8.5,18.75 5.5,17 2.75,12Z"
 PENCIL = poly([(4.5, 19.5), (5, 15.75), (15.25, 5.5), (18.5, 8.75), (8.25, 19)], R_MD, closed=True)
@@ -212,7 +214,7 @@ ICONS = {
     "settings": ([gear(12, 12, 8.5, 6.5, 6, R_SM), circle(12, 12, 2.75)], [], False),
     # The lower layer's ends line up with the upper layer's rounded side tips, so both read equally wide.
     "layers": ([poly(_LAYER, R_MD, closed=True),
-                poly([(_LAYER_TIP_L[0], 14.25), (12, 18.75), (_LAYER_TIP_R[0], 14.25)], R_MD)], [], False),
+                poly([(_LAYER_TIP_L[0], _LAYER_LOW_END), (12, 18.75), (_LAYER_TIP_R[0], _LAYER_LOW_END)], R_MD)], [], False),
     # Tiles keep ~1.5 clear between stroke edges, like every other multi-part icon.
     "team_dashboard": ([rrect(4.25, 4.25, 6.25, 8.25, R_MD), rrect(13.5, 4.25, 6.25, 4.25, R_MD),
                         rrect(13.5, 11.5, 6.25, 8.25, R_MD), rrect(4.25, 15.5, 6.25, 4.25, R_MD)], [], False),
@@ -224,9 +226,9 @@ ICONS = {
                        (14, 9.75), (14, 4.25)], R_MD), line(8.5, 4.25, 15.5, 4.25),
                  line(10 - 4.75 * (5.5 / 8.5), 15.25, 14 + 4.75 * (5.5 / 8.5), 15.25)], [], False),
     # Pins grow straight out of the die's edges.
-    "memory": ([rrect(6.75, 6.75, 10.5, 10.5, R_LG)]
-               + [line(x, 3.75, x, 6.75) for x in (10, 14)] + [line(x, 17.25, x, 20.25) for x in (10, 14)]
-               + [line(3.75, y, 6.75, y) for y in (10, 14)] + [line(17.25, y, 20.25, y) for y in (10, 14)],
+    "memory": ([rrect(5.75, 5.75, 12.5, 12.5, R_LG)]
+               + [line(x, 3.75, x, 5.75) for x in (9.75, 14.25)] + [line(x, 18.25, x, 20.25) for x in (9.75, 14.25)]
+               + [line(3.75, y, 5.75, y) for y in (9.75, 14.25)] + [line(18.25, y, 20.25, y) for y in (9.75, 14.25)],
                [], False),
     "lan": ([rrect(9.5, 3.75, 5, 4.5, R_SM), rrect(3.75, 15.75, 5, 4.5, R_SM), rrect(15.25, 15.75, 5, 4.5, R_SM),
              line(12, 8.25, 12, 12), poly([(6.25, 15.75), (6.25, 12), (17.75, 12), (17.75, 15.75)], R_MD)], [], False),
@@ -283,11 +285,40 @@ def vector(strokes, dots, mirrored):
     return "\n".join(lines) + "\n"
 
 
+# Optical size: every icon is scaled about its centre so the convex hull of its ink has the same
+# area (sqrt(area) = OPTICAL_TARGET), within OPTICAL_RANGE so curvature tokens stay recognisable and
+# never beyond MAX_EXTENT. Lines and dot columns (aspect < 0.35) keep their drawn length. The stroke
+# width is not scaled, so every icon keeps the same 1.5 line.
+OPTICAL_TARGET = 16.0
+OPTICAL_RANGE = (0.9, 1.12)
+MAX_EXTENT = 19.5
+
+
+def normalize(strokes, dots):
+    from term_icon_library import affine, optical_metrics
+    x0, y0, x1, y1, area = optical_metrics(strokes, dots)
+    w, h = x1 - x0, y1 - y0
+    if min(w, h) / max(w, h) < 0.35:
+        return strokes, dots
+    k = min(max(OPTICAL_TARGET / math.sqrt(area), OPTICAL_RANGE[0]), OPTICAL_RANGE[1], MAX_EXTENT / max(w, h))
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return [affine(p, k, cx, cy) for p in strokes], [affine(p, k, cx, cy) for p in dots]
+
+
 def all_icons():
-    """The UI set plus the selectable library; a UI icon wins if a library name repeats it."""
+    """The UI set plus the selectable library, optically normalised; a UI icon wins over a library name."""
     import term_icon_library
     library = term_icon_library.build(sys.modules[__name__])
-    return {**library, **ICONS}
+    out = {}
+    for name, (strokes, dots, mirrored) in {**library, **ICONS}.items():
+        out[name] = (*normalize(strokes, dots), mirrored)
+    return out
+
+
+def runtime_icons():
+    """Runtime and distribution marks traced from their original artwork, normalised the same way."""
+    import runtime_marks
+    return {name: normalize(strokes, dots) for name, (strokes, dots) in runtime_marks.build(sys.modules[__name__]).items()}
 
 
 def main(dirs):
@@ -299,6 +330,10 @@ def main(dirs):
         out.mkdir(parents=True, exist_ok=True)
         for name, (strokes, dots, mirrored) in icons.items():
             (out / f"ic_term_{name}.xml").write_text(vector(strokes, dots, mirrored))
+        for name, (strokes, dots) in runtime_icons().items():
+            (out / f"ic_runtime_{name}.xml").write_text(vector(strokes, dots, False).replace(
+                "edit the generator, not this file. -->",
+                "traced from runtime_sources/ic_runtime_" + name + ".xml; see runtime-logos-NOTICE.txt. -->"))
         # ic_term_* files are generator output only: drop any left over from a renamed or removed icon.
         for stale in out.glob("ic_term_*.xml"):
             if stale.stem[len("ic_term_"):] not in icons:

@@ -134,6 +134,58 @@ def bounds(strokes, dots, half_stroke=0.75):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def affine(path, k, cx, cy):
+    """Scale an absolute path by k about (cx, cy); arc radii scale with it."""
+    if abs(k - 1) < 1e-6:
+        return path
+    out = []
+    for cmd, args in re.findall(r"([MLHVCSQTAZ])([^MLHVCSQTAZ]*)", path):
+        v = [float(t) for t in re.findall(r"-?\d*\.?\d+(?:e-?\d+)?", args)]
+        if cmd == "H":
+            text = ",".join(_f(cx + k * (x - cx)) for x in v)
+        elif cmd == "V":
+            text = ",".join(_f(cy + k * (y - cy)) for y in v)
+        elif cmd == "A":
+            groups = [v[i:i + 7] for i in range(0, len(v), 7)]
+            text = "".join(f"{_f(a * k)},{_f(b * k)} {_f(c)} {int(d)} {int(e)} {_f(cx + k * (x - cx))},{_f(cy + k * (y - cy))}"
+                           for a, b, c, d, e, x, y in groups)
+        elif cmd == "Z":
+            text = ""
+        else:
+            text = ",".join(_f(cx + k * (t - cx)) if i % 2 == 0 else _f(cy + k * (t - cy)) for i, t in enumerate(v))
+        out.append(cmd + text)
+    return "".join(out)
+
+
+def optical_metrics(strokes, dots, half_stroke=0.75):
+    """Outer bounds and the area of the convex hull of the drawn ink (strokes padded by half the width)."""
+    pts = []
+    for path in strokes:
+        for x, y in flatten(path):
+            for a in range(0, 360, 30):
+                pts.append((x + half_stroke * math.cos(math.radians(a)), y + half_stroke * math.sin(math.radians(a))))
+    for path in dots:
+        pts += flatten(path)
+    pts = sorted(set((round(x, 3), round(y, 3)) for x, y in pts))
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for q in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], q) <= 0:
+            lower.pop()
+        lower.append(q)
+    for q in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], q) <= 0:
+            upper.pop()
+        upper.append(q)
+    hull = lower[:-1] + upper[:-1]
+    area = abs(sum(hull[i][0] * hull[i - 1][1] - hull[i - 1][0] * hull[i][1] for i in range(len(hull)))) / 2
+    xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+    return min(xs), min(ys), max(xs), max(ys), area
+
+
 def clip_out(path, cx, cy, radius):
     """Remove the parts of a single-subpath outline that fall inside a circle (for cut-out badges).
 
@@ -399,12 +451,13 @@ def build(g):
     add("developer_mode", [rrect(6.25, 3.25, 11.5, 17.5, LG)] + chevrons((12, 12), 4.5, 2.0, 6.5))
     add("developer_board", [rrect(3.75, 5, 14, 14, MD)] + [line(17.75, y, 20.5, y) for y in (8.5, 12, 15.5)]
         + [rrect(7.5, 8.75, 6.5, 6.5, SM)])
-    # Bug: one outline; the head is a bump on the body's top edge, three legs a side.
-    bug, body_r = [], 4.25
-    bot_c, top_y, cr, hr_ = 16.0, 10.5, 1.75, 2.5
-    bug.append(f"M7.75,{_f(top_y + cr)}A{_f(cr)},{_f(cr)} 0 0 1 9.5,{_f(top_y)}A{_f(hr_)},{_f(hr_)} 0 0 1 14.5,{_f(top_y)}"
-               f"A{_f(cr)},{_f(cr)} 0 0 1 16.25,{_f(top_y + cr)}V{_f(bot_c)}A{_f(body_r)},{_f(body_r)} 0 0 1 7.75,{_f(bot_c)}Z")
-    for y, dy_tip in ((13.0, -1.75), (15.25, 0), (17.75, 1.75)):
+    # Bug: one outline; the sides curve smoothly in and up into a full round head.
+    bug, body_r, bot_c, head_r, head_y = [], 4.25, 16.0, 2.75, 9.0
+    hl, hr2 = 12 - head_r, 12 + head_r
+    bug.append(f"M7.75,{_f(bot_c)}V12.75C7.75,11 {_f(hl)},11.1 {_f(hl)},{_f(head_y)}"
+               f"A{_f(head_r)},{_f(head_r)} 0 0 1 {_f(hr2)},{_f(head_y)}C{_f(hr2)},11.1 16.25,11 16.25,12.75"
+               f"V{_f(bot_c)}A{_f(body_r)},{_f(body_r)} 0 0 1 7.75,{_f(bot_c)}Z")
+    for y, dy_tip in ((13.25, -1.75), (15.5, 0), (17.75, 1.75)):
         xe = 7.75 if y <= bot_c else 12 - math.sqrt(body_r ** 2 - (y - bot_c) ** 2)
         bug.append(line(xe, y, 4.25, y + dy_tip))
         bug.append(line(24 - xe, y, 19.75, y + dy_tip))
@@ -539,10 +592,10 @@ def build(g):
     add("auto_stories", [book_l, book_r, line(12, 8, 12, 20)])
     add("menu_book", [book_l, book_r, line(12, 8, 12, 20), "M6.25,9.4C7.5,9.35 8.6,9.55 9.6,9.95", "M17.75,9.4C16.5,9.35 15.4,9.55 14.4,9.95",
                       "M6.25,12.9C7.5,12.85 8.6,13.05 9.6,13.45", "M17.75,12.9C16.5,12.85 15.4,13.05 14.4,13.45"])
-    add("image", [rrect(3.75, 4.25, 16.5, 15.5, LG), poly([(3.75, 16.5), (8.5, 11.75), (12, 15.25), (14.75, 12.5), (20.25, 18)], SM)],
+    add("image", [rrect(3.75, 4.25, 16.5, 15.5, LG), poly([(3.75, 16.25), (8.5, 11.5), (12, 15), (14.75, 12.25), (20.25, 16.25)], SM)],
         [dot(15.5, 8.75, 1.5)])
-    add("photo_library", [rrect(7.5, 3.75, 12.75, 12.75, MD), poly([(7.5, 14), (10.75, 10.75), (13, 13), (15, 11), (20.25, 16.25)], SM),
-                          poly([(3.75, 8), (3.75, 20.25), (16, 20.25)], MD)])
+    add("photo_library", [rrect(7.5, 3.75, 12.75, 12.75, MD), poly([(7.5, 13.25), (10.5, 10.25), (12.75, 12.5), (15, 10.25), (20.25, 13.5)], SM),
+                          poly([(3.75, 8), (3.75, 20.25), (16, 20.25)], LG)], [dot(16.5, 7.5, 1.25)])
     add("table_chart", [rrect(*frame, MD), line(3.75, 9.5, 20.25, 9.5), line(10, 9.5, 10, 19.25), line(3.75, 14.5, 20.25, 14.5)])
     add("calendar_month", [rrect(3.75, 5.5, 16.5, 14.75, LG), line(3.75, 10, 20.25, 10), line(8.5, 3.5, 8.5, 7.25),
                            line(15.5, 3.5, 15.5, 7.25)],
@@ -619,8 +672,8 @@ def build(g):
     add("mood", [circle(12, 12, 8.75), "M8.75,14.25Q12,17 15.25,14.25"], [dot(9.25, 10.25), dot(14.75, 10.25)])
     add("psychology", ["M7.5,20.5V16.5C5.4,15 4.25,13 4.25,10.5A7,7 0 0 1 18,9.25L19.75,13H17.75V15.5A1.5,1.5 0 0 1 16.25,17H14V20.5",
                        circle(11.25, 10.25, 2.25)])
-    add("support_agent", [circle(12, 12.25, 3.75), arc(12, 11, 7.875, 180, 180), rrect(3, 11, 2.25, 4.75, SM),
-                          rrect(18.75, 11, 2.25, 4.75, SM), "M19.875,15.75V16.5A2.75,2.75 0 0 1 17.125,19.25H14"])
+    add("support_agent", [arc(12, 11.5, 7.875, 180, 180), rrect(3, 11.5, 2.25, 5, SM), rrect(18.75, 11.5, 2.25, 5, SM),
+                          "M19.875,16.5V17A2.75,2.75 0 0 1 17.125,19.75H13.5"])
     add("chat", [poly([(3.75, 4.25), (20.25, 4.25), (20.25, 16.25), (8.5, 16.25), (3.75, 20.25)], [LG, LG, LG, SM, SM], closed=True),
                  line(7.75, 8.75, 16.25, 8.75), line(7.75, 12, 13, 12)])
     add("forum", [poly([(3.5, 8.25), (14.75, 8.25), (14.75, 16), (7.75, 16), (3.5, 19.75)], [MD, MD, MD, SM, SM], closed=True),
@@ -651,10 +704,18 @@ def build(g):
     add("shopping_cart", [poly([(3.25, 4.25), (5.75, 4.25), (8.25, 15.25), (17.75, 15.25), (20.25, 7.25), (6.6, 7.25)], SM)],
         [dot(9, 19.25, 1.6), dot(16.75, 19.25, 1.6)])
     add("payments", [rrect(6, 8, 15, 10.5, MD), circle(13.5, 13.25, 2.25), poly([(3, 15.25), (3, 5.25), (16.75, 5.25)], MD)])
-    add("savings", [ellipse(11.25, 13, 7.25, 5.5), rrect(18.5, 11.25, 2.25, 3.5, 0.8), line(8.5, 18.2, 8.5, 20.5), line(14, 18.2, 14, 20.5),
-                    line(9.5, 9.5, 13, 9.5)], [dot(15, 12, 0.95)])
-    add("account_balance", [poly([(3.5, 9), (12, 4), (20.5, 9)], SM, closed=True), line(7, 11.75, 7, 16.75), line(12, 11.75, 12, 16.75),
-                            line(17, 11.75, 17, 16.75), line(3.75, 19.75, 20.25, 19.75)])
+    pc, prx, pry = (11, 12.25), 7.75, 6.25
+    leg = lambda x: pc[1] + pry * math.sqrt(1 - ((x - pc[0]) / prx) ** 2)
+    add("savings", [ellipse(pc[0], pc[1], prx, pry), rrect(18.75, 10.5, 2, 3.5, 0.8), line(7.5, leg(7.5), 7.5, 19.75),
+                    line(14.5, leg(14.5), 14.5, 19.75), line(9.25, 8.75, 12.75, 8.75)], [dot(15.25, 11, 1.0)])
+    # The roof's rounded side tips line up with the base line's ends.
+    roof_dx = 0.0
+    for _ in range(40):
+        roof = [(3.25 - roof_dx, 9.25), (12, 3.75), (20.75 + roof_dx, 9.25)]
+        tip = rounded_tip(roof[0], roof[2], roof[1], SM)
+        roof_dx += tip[0] - 3.25
+    add("account_balance", [poly(roof, SM, closed=True), line(7, 12, 7, 16.75), line(12, 12, 12, 16.75),
+                            line(17, 12, 17, 16.75), line(3.25, 19.75, 20.75, 19.75)])
     add("home", [poly([(4, 11), (12, 4), (20, 11), (20, 20), (4, 20)], [SM, SM, SM, MD, MD], closed=True),
                  poly([(10, 20), (10, 14.5), (14, 14.5), (14, 20)], SM)])
 
@@ -710,13 +771,22 @@ def build(g):
     add("rocket_launch", ["M12,3.25C15,5.25 16,8.5 16,12V16H8V12C8,8.5 9,5.25 12,3.25Z",
                           poly([(8, 12.5), (5.25, 15.25), (5.25, 18), (8, 16)], SM),
                           poly([(16, 12.5), (18.75, 15.25), (18.75, 18), (16, 16)], SM),
-                          circle(12, 10.75, 1.5), line(12, 19, 12, 20.75)])
+                          circle(12, 10.25, 1.5), "M10.25,16C10.25,18.1 10.9,19.6 12,20.9C13.1,19.6 13.75,18.1 13.75,16"])
     add("smart_toy", [rrect(5, 8, 14, 11.25, LG), poly([(5, 11), (3.25, 11), (3.25, 16), (5, 16)], SM),
                       poly([(19, 11), (20.75, 11), (20.75, 16), (19, 16)], SM), line(12, 8, 12, 5.5)],
         [dot(12, 5, 1.35), dot(9.25, 13.5, 1.3), dot(14.75, 13.5, 1.3)])
     add("experiment", [line(8.25, 4, 15.75, 4), poly([(10, 4), (10, 20), (14, 20), (14, 4)], MD), line(10, 13, 14, 13)])
-    add("biotech", ["M8,3.75C8,8 16,8 16,12S8,16 8,20.25", "M16,3.75C16,8 8,8 8,12S16,16 16,20.25",
-                    line(9.25, 6.25, 14.75, 6.25), line(9.25, 17.75, 14.75, 17.75)])
+    hy0, hy1, amp = 3.5, 20.5, 4.25
+    hx = lambda y, ph: 12 + ph * amp * math.cos(2 * math.pi * (y - hy0) / (hy1 - hy0))
+    strand = lambda ph: "M" + "L".join(pt((hx(hy0 + (hy1 - hy0) * k / 96, ph), hy0 + (hy1 - hy0) * k / 96)) for k in range(97))
+    cross1, cross2 = hy0 + (hy1 - hy0) * 0.25, hy0 + (hy1 - hy0) * 0.75
+    back_a = clip_out(strand(-1), 12, cross1, 2.6)      # strand A is behind at the upper crossing
+    front_a = []
+    for run in back_a:
+        front_a += clip_out(run, 12, cross2, 0.01)
+    back_b = clip_out(strand(1), 12, cross2, 2.6)       # strand B is behind at the lower crossing
+    rungs = [seg((hx(y, -1), y), (hx(y, 1), y)) for y in (5.25, 10.75, 13.25, 18.75)]
+    add("biotech", front_a + back_b + rungs)
     add("local_cafe", ["M4.5,7.5H16V13.75A4.25,4.25 0 0 1 11.75,18H8.75A4.25,4.25 0 0 1 4.5,13.75Z",
                        "M16,9.25H17.25A2.25,2.25 0 0 1 17.25,13.75H16", line(3.75, 20.5, 17, 20.5)])
     add("restaurant", [line(5.5, 3.75, 5.5, 9), line(10.5, 3.75, 10.5, 9), line(8, 3.75, 8, 20.25), "M5.5,9A2.5,2.5 0 0 0 10.5,9",
@@ -737,10 +807,10 @@ def build(g):
     add("park", [poly([(12, 3.5), (16.75, 10), (14.75, 10), (18.75, 16), (5.25, 16), (9.25, 10), (7.25, 10)], SM, closed=True),
                  line(12, 16, 12, 20.5)])
     add("forest", [poly([(7.75, 4), (11, 8.75), (9.75, 8.75), (12.25, 13.5), (3.25, 13.5), (5.75, 8.75), (4.5, 8.75)], SM, closed=True),
-                   line(7.75, 13.5, 7.75, 20),
+                   line(7.75, 13.5, 7.75, 17),
                    poly([(17.25, 7.5), (19.75, 11.25), (18.5, 11.25), (20.75, 15.5), (13.75, 15.5), (16, 11.25), (14.75, 11.25)], SM,
                         closed=True),
-                   line(17.25, 15.5, 17.25, 20)])
+                   line(17.25, 15.5, 17.25, 19)])
     add("landscape", [poly([(2.75, 19), (9, 7.5), (13, 14), (15.75, 10.5), (21.25, 19)], [SM, MD, SM, MD, SM], closed=True)])
     add("pets", ["M8,17.75C8,14.75 10,13 12,13C14,13 16,14.75 16,17.75A2,2 0 0 1 14,19.75H10A2,2 0 0 1 8,17.75Z",
                  ellipse(5, 11.25, 1.75, 2.25), ellipse(8.75, 6.25, 1.75, 2.25), ellipse(15.25, 6.25, 1.75, 2.25), ellipse(19, 11.25, 1.75, 2.25)])
