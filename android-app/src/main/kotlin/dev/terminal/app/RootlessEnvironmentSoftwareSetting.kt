@@ -1,7 +1,6 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.terminal.app
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -20,19 +19,15 @@ import org.json.JSONObject
     val failedOrCancelled = state == "ERROR" || state == "CANCELLED"
     val installed = status?.optBoolean("installed") == true
     EnvironmentSection(R.string.environment_distribution_installation) {
-        // One status row: installation and readiness, with the service's explanation below.
-        val detail = status?.optString("detail").orEmpty().takeIf { it.isNotBlank() && !busy && !failedOrCancelled }
+        // One status row with only the installation and readiness state.
         ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
-            supportingContent = { Column {
-                Text(stringResource(when {
-                    status == null || state == "CHECKING" -> R.string.rootless_checking
-                    state == "READY" -> R.string.rootless_ready
-                    state == "ENVIRONMENT_REQUIRED" -> R.string.rootless_environment_required
-                    installed -> R.string.avf_image_installed
-                    else -> R.string.avf_image_not_installed
-                }))
-                detail?.let { Text(it) }
-            } }) { Text(stringResource(R.string.environment_software_status)) }
+            supportingContent = { Text(stringResource(when {
+                status == null || state == "CHECKING" -> R.string.rootless_checking
+                state == "READY" -> R.string.rootless_ready
+                state == "ENVIRONMENT_REQUIRED" -> R.string.rootless_environment_required
+                installed -> R.string.avf_image_installed
+                else -> R.string.avf_image_not_installed
+            })) }) { Text(stringResource(R.string.environment_software_status)) }
         if (status != null && (busy || failedOrCancelled)) {
             val progress = parseRootlessProgress(status)
             RootlessInstallProgress(title = stringResource(R.string.environment_distribution_installation),
