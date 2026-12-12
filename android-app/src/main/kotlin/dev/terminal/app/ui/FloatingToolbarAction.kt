@@ -21,6 +21,12 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 
 /**
+ * Shadow of every floating toolbar (`expandedShadowElevation`): the same 3dp as the other floating
+ * elements (session area, tab screen toolbar, back button), since Material's default draws none.
+ */
+internal val FloatingToolbarShadow = FloatingSessionShadow
+
+/**
  * Icon-only action for a `HorizontalFloatingToolbar`: 48dp circular target, [label] as the
  * content description and as a tooltip on long-press/hover. [destructive] tints it `error`;
  * place destructive actions last, after [FloatingToolbarSeparator].

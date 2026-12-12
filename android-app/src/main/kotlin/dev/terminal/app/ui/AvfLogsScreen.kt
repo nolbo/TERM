@@ -44,7 +44,7 @@ internal fun AvfLogsScreen(snapshot: ConnectionLogSnapshot?, loading: Boolean, c
         floatingActionButton = {
             val snackbar = LocalPageSnackbar.current
             // The scaffold does not lift FABs; keep the toolbar above the search field's keyboard.
-            HorizontalFloatingToolbar(expanded = true,
+            HorizontalFloatingToolbar(expanded = true, expandedShadowElevation = FloatingToolbarShadow,
                 modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.systemBars))) {
                 FloatingToolbarAction(stringResource(if (loading) R.string.diagnostics_refreshing else R.string.refresh),
                     R.drawable.ic_term_refresh, enabled = !busy, loading = loading, onClick = onRefresh)

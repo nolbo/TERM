@@ -749,7 +749,7 @@ internal fun CrashScreen(onBack: () -> Unit, report: String, onCopy: (PageSnackb
         floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
             val snackbar = LocalPageSnackbar.current
-            HorizontalFloatingToolbar(expanded = true) {
+            HorizontalFloatingToolbar(expanded = true, expandedShadowElevation = FloatingToolbarShadow) {
                 FloatingToolbarAction(stringResource(R.string.copy_error), R.drawable.ic_term_content_copy,
                     enabled = canCopy && !deleting, onClick = { onCopy(snackbar) })
                 FloatingToolbarSeparator()

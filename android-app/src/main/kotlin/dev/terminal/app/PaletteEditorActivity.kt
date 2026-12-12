@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.DiscardChangesDialog
 import dev.terminal.app.ui.FloatingToolbarAction
+import dev.terminal.app.ui.FloatingToolbarShadow
 import dev.terminal.app.ui.LocalPageSnackbar
 import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsPageScaffold
@@ -92,7 +93,7 @@ class PaletteEditorActivity : TerminalActivity() {
                     val snackbar = LocalPageSnackbar.current
                     val savedMessage = stringResource(R.string.settings_saved)
                     val failedMessage = stringResource(R.string.base_error_generic)
-                    HorizontalFloatingToolbar(expanded = true) {
+                    HorizontalFloatingToolbar(expanded = true, expandedShadowElevation = FloatingToolbarShadow) {
                         FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_term_save,
                             enabled = changed, onClick = {
                                 if (returnsPalette) {

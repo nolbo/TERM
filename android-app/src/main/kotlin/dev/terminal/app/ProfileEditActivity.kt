@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.FloatingToolbarAction
+import dev.terminal.app.ui.FloatingToolbarShadow
 import dev.terminal.app.ui.FloatingToolbarSeparator
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.LocalSettingsToolbarInset
@@ -596,7 +597,7 @@ private class ProfileFieldAnchors {
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    HorizontalFloatingToolbar(expanded = true) {
+    HorizontalFloatingToolbar(expanded = true, expandedShadowElevation = FloatingToolbarShadow) {
         FloatingToolbarAction(stringResource(R.string.profile_save), R.drawable.ic_term_save,
             enabled = dirty && !saving, onClick = onSave)
         // Stays enabled while there are unsaved edits so a tap can explain why it cannot copy yet.

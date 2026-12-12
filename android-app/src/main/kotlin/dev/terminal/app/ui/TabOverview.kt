@@ -294,7 +294,7 @@ private fun TabOverviewToolbar(
         workspaceState.startupLaunches().isNotEmpty()
     val closable = sessions.any { it.id !in terminatingSessionIds && (!it.pendingLaunch || it.launchError != null) }
     // Like the overview's top buttons, the floating toolbar casts a shadow over the tab list.
-    HorizontalFloatingToolbar(expanded = true, modifier = modifier, expandedShadowElevation = FloatingSessionShadow) {
+    HorizontalFloatingToolbar(expanded = true, modifier = modifier, expandedShadowElevation = FloatingToolbarShadow) {
         FloatingToolbarAction(stringResource(R.string.new_session), R.drawable.ic_term_add,
             enabled = active, onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onNew() })
         FloatingToolbarSeparator()

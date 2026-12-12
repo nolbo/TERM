@@ -41,6 +41,7 @@ import androidx.compose.animation.shrinkHorizontally
 import dev.terminal.app.ui.DestructiveConfirmDialog
 import dev.terminal.app.ui.ProfileIcon
 import dev.terminal.app.ui.FloatingToolbarAction
+import dev.terminal.app.ui.FloatingToolbarShadow
 import dev.terminal.app.ui.FloatingToolbarSeparator
 import dev.terminal.app.ui.LocalPageSnackbar
 import dev.terminal.app.ui.SettingsDescription
@@ -770,7 +771,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
     /** Run actions, then the destructive action after a separator. The name is edited from its row. */
     @Composable private fun EnvironmentActions(enabled: Boolean, canDelete: Boolean, canStart: Boolean, canStop: Boolean, starting: Boolean,
         onStart: () -> Unit, onStop: () -> Unit, onDelete: () -> Unit) {
-        HorizontalFloatingToolbar(expanded = true) {
+        HorizontalFloatingToolbar(expanded = true, expandedShadowElevation = FloatingToolbarShadow) {
             if (canStart || starting) FloatingToolbarAction(
                 stringResource(if (starting) R.string.environment_starting else R.string.environment_start),
                 R.drawable.ic_term_play_arrow,

@@ -203,7 +203,7 @@ internal fun SettingsEditorPage(title: String, description: String, error: Strin
     SettingsPageScaffold(title, back, floatingActionButtonPosition = FabPosition.Center,
         snackbarMessage = error, onSnackbarMessageShown = onErrorShown,
         floatingActionButton = {
-            if (toolbar) HorizontalFloatingToolbar(expanded = true) {
+            if (toolbar) HorizontalFloatingToolbar(expanded = true, expandedShadowElevation = FloatingToolbarShadow) {
                 if (!immediate) FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_term_save,
                     enabled = !saving && canSave, onClick = onSave)
                 // Destructive actions come last, after a separator.

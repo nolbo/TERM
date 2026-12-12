@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.terminal.app.ui.DiscardChangesDialog
 import dev.terminal.app.ui.FloatingToolbarAction
+import dev.terminal.app.ui.FloatingToolbarShadow
 import dev.terminal.app.ui.LocalPageSnackbar
 import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsGroup
@@ -270,7 +271,7 @@ internal fun HotkeySettings(preferences: SharedPreferences, onBack: () -> Unit) 
             // Whole-screen editor: Save stays on this page, resets the baseline and confirms.
             val snackbar = LocalPageSnackbar.current
             val savedMessage = stringResource(R.string.settings_saved)
-            HorizontalFloatingToolbar(expanded = true) {
+            HorizontalFloatingToolbar(expanded = true, expandedShadowElevation = FloatingToolbarShadow) {
                 FloatingToolbarAction(stringResource(R.string.save), R.drawable.ic_term_save,
                     enabled = draft != saved, onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
