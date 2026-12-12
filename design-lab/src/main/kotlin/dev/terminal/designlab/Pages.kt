@@ -1,10 +1,10 @@
 package dev.terminal.designlab
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,7 +30,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,12 +45,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.max
 
 // ---------------------------------------------------------------- shared page scaffolding
 
@@ -210,7 +210,7 @@ fun OverviewPage() {
         SectionLabel("층위")
         SpecCard("세 개의 층", caption = "M3 Expressive를 대체하지 않고 그 위에 TERM만의 층을 얹는다.") {
             Layer("3", "화면 시안", "터미널 · 빈 화면 · 설치 · 설정 · 실행", MaterialTheme.colorScheme.surfaceContainerHighest)
-            Layer("2", "TERM Cell", "셀 기하 토큰 · 그라데이션 어휘 · 셀 모션 · 셀 컴포넌트", TermColors.StatusBlueContainer)
+            Layer("2", "TERM Cell", "셀 기하 토큰 · 배경/상태 그라데이션 · 셀 모션 · 상태 그래픽(로딩·연결·커서)", TermColors.StatusBlueContainer)
             Layer("1", "Material 3 Expressive", "색상 역할 · Google Sans 타입 · Shapes · MotionScheme.expressive() · 기본 컴포넌트", MaterialTheme.colorScheme.surfaceContainerHigh)
         }
     }
@@ -310,8 +310,7 @@ fun AnatomyPage() {
         SpecCard("UI 단위로 옮기기", caption = "셀 크기를 정하면 나머지는 비율로 따라온다.") {
             TokenRow("셀 16dp", "모서리 3.2dp · 점 6.4dp", "진행·단계·상태 표시")
             TokenRow("셀 40dp", "모서리 8dp · 점 16dp", "extra key, 탭 아이콘")
-            TokenRow("셀 32dp × 56dp", "모서리 6.4dp · 점 12.8dp", "내비게이션 인디케이터")
-            TokenRow("눌린 버튼", "높이 × 0.2", "누르면 알약이 셀이 된다")
+            TokenRow("표면 테두리", "모서리 × 0.2", "TERM 표면·카드 테두리에 셀 비율 적용")
         }
     }
 }
@@ -377,7 +376,7 @@ fun MotionPage() {
             TokenRow("keyframed", "M3 emphasized", "반복 모션(로딩·실행 중)은 cubic(0.2, 0, 0, 1)")
         }
 
-        SpecCard("로딩", caption = "로고를 재사용하지 않는다. 2×2로 놓인 점 위를 셀 하나가 시계 방향으로 돌며, 칸을 옮길 때마다 선으로 늘었다가 다음 칸에서 셀로 맺힌다. M3 LoadingIndicator와 같은 크기로 교체할 수 있다.") {
+        SpecCard("로딩", caption = "로고를 재사용하지 않는다. 2×2 자리 중 한 대각선의 두 점이 사각형으로 자라고, 그 두 사각형이 점을 거쳐 사라지는 동시에 다른 대각선의 두 점이 사각형으로 자란다. 쉬는 점은 그리지 않는다. M3 LoadingIndicator와 같은 크기로 교체할 수 있다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CellLoadingIndicator(size = 64.dp)
@@ -479,7 +478,7 @@ fun ColorPage() {
             ) {
                 Text("Debian 13 설치", style = MaterialTheme.typography.titleMedium)
                 Text(state.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                CellProgress(if (state == SurfaceState.Idle) 1f else 0.46f, Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress = { if (state == SurfaceState.Idle) 1f else 0.46f }, modifier = Modifier.fillMaxWidth())
             }
             SingleChoiceRow(SurfaceState.entries.map { it.label }, state.ordinal) { state = SurfaceState.entries[it] }
         }
@@ -512,7 +511,7 @@ fun ColorPage() {
                     Column(Modifier.fillMaxWidth().stateWash(SurfaceState.Active).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.fillMaxWidth(0.7f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
                         Spacer(Modifier.height(8.dp))
-                        CellProgress(0.5f, Modifier.fillMaxWidth(), thickness = 6.dp)
+                        LinearProgressIndicator(progress = { 0.5f }, modifier = Modifier.fillMaxWidth())
                         Box(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary))
                     }
                 }
@@ -579,28 +578,39 @@ private fun DoDont(modifier: Modifier, good: Boolean, label: String, content: @C
 @Composable
 fun ComponentsPage() {
     LabPage("컴포넌트", "M3 Expressive 컴포넌트는 그대로 쓰고, 셀 언어가 의미를 더하는 곳에만 TERM 컴포넌트를 둔다.") {
-        SpecCard("버튼", caption = "모든 버튼은 단색이다. PromptButton은 M3 filled 버튼과 같은 primary 색에, 누르면 알약이 셀 모서리(0.2×높이)로 morph하는 동작만 더했다.") {
-            PromptButton(onClick = {}) {
-                Icon(painterResource(R.drawable.ic_material_symbol_add_24), null)
-                Text("새 세션")
-            }
+        SpecCard("M3 컴포넌트 그대로", caption = "버튼·진행 막대·스위치·칩은 M3 Expressive 기본 컴포넌트를 형태와 동작 그대로 쓴다. TERM이 더하는 것은 컴포넌트가 놓이는 배경과 테두리뿐이다.") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("Filled") }
+                Button(onClick = {}, shapes = ButtonDefaults.shapes()) {
+                    Icon(painterResource(R.drawable.ic_material_symbol_add_24), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp)); Text("새 세션")
+                }
                 FilledTonalButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("Tonal") }
                 OutlinedButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("Outlined") }
             }
-        }
-        SpecCard("CellProgress", caption = "익숙한 둥근 막대 형태와 단색 인디케이터. 인디케이터는 점에서 시작해 선으로 늘어나고, 트랙 끝의 정지 점이 목적지를 표시한다. 진행 상태의 색은 막대가 아니라 놓인 표면의 배경이 맡는다.") {
             var p by remember { mutableFloatStateOf(0.42f) }
-            CellProgress(p, Modifier.fillMaxWidth())
+            val animated by animateFloatAsState(p, TermMotion.link(), label = "progress")
+            LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth())
             Slider(p, { p = it })
+            var on by remember { mutableStateOf(true) }
+            var chip by remember { mutableIntStateOf(0) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Native", "Rootless", "AVF").forEachIndexed { i, label ->
+                    FilterChip(selected = chip == i, onClick = { chip = i }, label = { Text(label) })
+                }
+                Spacer(Modifier.weight(1f))
+                Switch(on, { on = it })
+            }
         }
-        SpecCard("CellSteps", caption = "크기로 상태를 말한다: 지난 단계는 작은 셀, 현재 단계는 고요한 테두리를 두른 온전한 셀, 다음 단계는 점. 색은 중립 역할 안에 머문다.") {
-            var step by remember { mutableIntStateOf(1) }
-            CellSteps(5, step, Modifier.fillMaxWidth(), labels = listOf("준비", "다운로드", "검증", "압축 해제", "구성"))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { step = max(0, step - 1) }, shapes = ButtonDefaults.shapes()) { Text("이전") }
-                FilledTonalButton(onClick = { step = (step + 1).coerceAtMost(4) }, shapes = ButtonDefaults.shapes()) { Text("다음") }
+        SpecCard("배경과 테두리", caption = "같은 M3 컴포넌트를 TERM 표면에 올린 예. 진행 중이라는 상태는 컨테이너 배경(Signal wash)과 셀 비율(0.2c) 테두리가 말하고, 컴포넌트 자체는 바뀌지 않는다.") {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .stateWash(SurfaceState.Active)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Debian 13 설치 중", style = MaterialTheme.typography.titleMedium)
+                LinearProgressIndicator(progress = { 0.46f }, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("취소") }
             }
         }
         SpecCard("LinkIndicator", caption = "세션·실행환경·SSH 연결 상태. 프롬프트의 최소 단위인 두 셀과 이음매로 상태를 말한다.") {
@@ -621,7 +631,7 @@ fun ComponentsPage() {
                 Text(if (busy) "실행 중" else "입력 대기", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        SpecCard("CellLoadingIndicator", caption = "로고가 아니라 선 ⇄ 점 원리로 만든 로딩. 2×2 점 위를 셀이 돌며 칸마다 선으로 늘었다 맺힌다.") {
+        SpecCard("CellLoadingIndicator", caption = "로고와 무관한 로딩. 2×2 자리에서 한 대각선의 두 점이 사각형으로 자라고, 사라지는 동시에 다른 대각선의 두 점이 사각형이 된다. 쉬는 점은 보이지 않는다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 CellLoadingIndicator(size = 24.dp); CellLoadingIndicator(size = 32.dp); CellLoadingIndicator(size = 48.dp)
                 CellLoadingIndicator(size = 48.dp, color = TermColors.StatusBlue)
@@ -649,8 +659,8 @@ fun ComponentsPage() {
                 }
             }
         }
-        SpecCard("내비게이션 인디케이터", caption = "하단 바의 인디케이터는 32×52dp 셀(모서리 6.4dp). 선택이 바뀌면 앞 끝이 먼저 새 탭으로 달려가고 뒤 끝이 따라와, 잠깐 선으로 늘었다가 새 자리에서 셀로 맺힌다.") {
-            Text("이 앱의 하단 바가 실제 동작 예시다.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SpecCard("내비게이션", caption = "하단 바는 M3 NavigationBar 그대로다. 떠 있는 둥근 배경과 그림자만 TERM 표면 규칙을 따른다.") {
+            Text("이 앱의 하단 바가 실제 예시다.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

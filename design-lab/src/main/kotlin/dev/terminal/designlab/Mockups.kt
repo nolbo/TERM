@@ -1,5 +1,7 @@
 package dev.terminal.designlab
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -29,7 +31,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,12 +45,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,9 +71,9 @@ import kotlinx.coroutines.delay
 
 private enum class Mock(val label: String, val note: String) {
     Launch("실행", "하나의 spring 제스처. 셀이 팁에서 바깥으로 겹치며 제자리에서 점→셀로 자라 저절로 이어지고, 밑줄은 앞 끝이 달려 나가 선으로 그려진다. 화면을 탭하면 다시 재생."),
-    Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊기고 커서는 점이 된다. 배경에는 Ambient wash만. 새 세션을 누르면 셀이 이어지고 커서가 선으로 늘어나며 연결을 시작한다."),
+    Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊기고 커서는 점이 된다. 배경에는 Ambient wash만, 버튼은 M3 기본 그대로. 새 세션을 누르면 셀이 이어지고 커서가 선으로 늘어나며 연결을 시작한다."),
     Terminal("터미널", "커서는 셀이다. 명령이 실행되는 동안 점으로 접히고, 탭의 상태는 LinkIndicator와 ReadyIndicator로. 캔버스를 탭해 실행을 흉내 낸다."),
-    Install("설치", "단계는 CellSteps, 바이트 진행은 단색 CellProgress. 설치가 진행 중이라는 상태는 카드 배경의 옅은 Signal이 말하고, 끝나면 중립으로 돌아간다."),
+    Install("설치", "진행 막대와 버튼은 M3 기본 그대로. 설치가 진행 중이라는 상태는 카드 배경의 옅은 Signal이 말하고, 끝나면 중립으로 돌아간다."),
     Settings("설정", "기존 설정 골격(큰 제목, 28dp 그룹)을 유지한다. 선택은 tonal 채우기와 체크, 실행 중인 환경만 행 배경에 상태 그라데이션을 얻는다."),
 }
 
@@ -80,16 +83,7 @@ fun MockupsPage() {
     LabPage("앱 시안", "TERM Cell을 실제 화면 구조에 적용한 시안. 제품 앱의 화면 구성과 컴포넌트 위치는 그대로 두었다.") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Mock.entries.forEach { m ->
-                val selected = m == mock
-                Row(
-                    Modifier.clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                        .clickable { mock = m }.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CellBox(if (selected) 1f else 0f, 10.dp, if (selected) TermColors.StatusBlue else MaterialTheme.colorScheme.outline)
-                    Text(m.label, style = MaterialTheme.typography.labelLarge)
-                }
+                FilterChip(selected = m == mock, onClick = { mock = m }, label = { Text(m.label) })
             }
         }
         Text(mock.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -205,9 +199,9 @@ private fun EmptyMock() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
             if (connecting) CellLoadingIndicator(size = 40.dp)
-            else PromptButton(onClick = { connecting = true }) {
-                Ico(R.drawable.ic_material_symbol_add_24, MaterialTheme.colorScheme.onPrimary)
-                Text("새 세션")
+            else Button(onClick = { connecting = true }, shapes = ButtonDefaults.shapes()) {
+                Ico(R.drawable.ic_material_symbol_add_24, MaterialTheme.colorScheme.onPrimary, 18.dp)
+                Spacer(Modifier.width(8.dp)); Text("새 세션")
             }
         }
     }
@@ -329,9 +323,9 @@ private fun InstallMock() {
                 }
                 LinkIndicator(if (step >= 4) LinkState.Connected else LinkState.Connecting, size = 22.dp)
             }
-            CellSteps(steps.size, step, Modifier.fillMaxWidth(), labels = steps, node = 12.dp)
-            Text(if (step >= 4) "설치 완료" else "${steps[step]} 중", style = MaterialTheme.typography.titleSmall)
-            CellProgress(progress, Modifier.fillMaxWidth())
+            Text(if (step >= 4) "설치 완료" else "${step + 1}/${steps.size} · ${steps[step]} 중", style = MaterialTheme.typography.titleSmall)
+            val animated by animateFloatAsState(progress, TermMotion.link(), label = "install")
+            LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth())
             Row {
                 Text("${(progress * 524).toInt()} MB / 524 MB", style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMonoFamily.current),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
