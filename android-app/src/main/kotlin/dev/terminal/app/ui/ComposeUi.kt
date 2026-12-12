@@ -124,9 +124,12 @@ internal fun Typography.withPhraseLineBreaks(): Typography {
     val heading = LineBreak.Heading.copy(wordBreak = LineBreak.WordBreak.Phrase)
     val paragraph = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)
     val label = LineBreak.Simple.copy(wordBreak = LineBreak.WordBreak.Phrase)
-    fun TextStyle.h() = copy(lineBreak = heading)
-    fun TextStyle.p() = copy(lineBreak = paragraph)
-    fun TextStyle.l() = copy(lineBreak = label)
+    // Material's type scale adds tracking tuned for Roboto Latin (bodyLarge +0.5sp, labels up to
+    // +0.5sp). On Hangul set in Noto Sans KR's full-width cells that reads as loose spacing, most
+    // visibly in short settings titles, so UI styles use the fonts' own spacing.
+    fun TextStyle.h() = copy(lineBreak = heading, letterSpacing = 0.sp)
+    fun TextStyle.p() = copy(lineBreak = paragraph, letterSpacing = 0.sp)
+    fun TextStyle.l() = copy(lineBreak = label, letterSpacing = 0.sp)
     return Typography(
         displayLarge = displayLarge.h(), displayMedium = displayMedium.h(), displaySmall = displaySmall.h(),
         headlineLarge = headlineLarge.h(), headlineMedium = headlineMedium.h(), headlineSmall = headlineSmall.h(),
