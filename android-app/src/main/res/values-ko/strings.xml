@@ -12,7 +12,7 @@
     <string name="section_terminal_layout">화면 배치</string>
     <string name="section_haptics">햅틱 피드백</string>
     <string name="smooth_scrolling">부드러운 스크롤</string>
-    <string name="smooth_scrolling_support">관성 있는 픽셀 단위 스크롤입니다. 기본 꺼짐.</string>
+    <string name="smooth_scrolling_support">관성 있는 픽셀 단위 스크롤입니다.</string>
     <string name="haptic_feedback">햅틱 피드백 사용</string>
     <string name="haptic_feedback_support">단축키·탭·조절·완료 동작에 진동을 줍니다.</string>
     <string name="haptic_scroll">스크롤 햅틱</string>

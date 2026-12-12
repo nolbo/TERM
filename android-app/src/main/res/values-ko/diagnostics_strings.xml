@@ -7,7 +7,7 @@
     <string name="avf_logs_summary">AVF 동작 기록을 관리하고 오류를 확인합니다.</string>
     <string name="avf_logs_description">VM·세션·런타임 기록을 시간순으로 봅니다.</string>
     <string name="avf_logs_recording">진단 로그 기록</string>
-    <string name="avf_logs_recording_support">기본 켜짐. 꺼도 저장된 로그는 유지됩니다.</string>
+    <string name="avf_logs_recording_support">꺼도 저장된 로그는 유지됩니다.</string>
     <plurals name="avf_logs_retention">
         <item quantity="other">최대 %1$d개·%2$d KiB까지 기기에 보관합니다. 터미널 입출력·파일 경로·토큰은 기록하지 않습니다.</item>
     </plurals>

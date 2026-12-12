@@ -15,7 +15,7 @@
     <string name="backup_profiles_summary">Saves linked profiles and their settings.</string>
     <string name="backup_workspace">Include old working directory</string>
     <string name="backup_workspace_private">Old working directory in this environment, without workspaces or shared directories.</string>
-    <string name="backup_workspace_shared">Old working directory shared by several environments. Excluded by default.</string>
+    <string name="backup_workspace_shared">Old working directory shared by several environments.</string>
     <string name="backup_shared_consent">Include shared data</string>
     <string name="backup_shared_warning">May include other environments’ projects. Stop those environments first.</string>
     <string name="backup_idle_required">Close sessions and stop Userspace Linux before backing up.</string>

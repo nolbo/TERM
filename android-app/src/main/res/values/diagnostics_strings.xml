@@ -4,7 +4,7 @@
     <string name="avf_logs_summary">Manage AVF event logs and investigate errors.</string>
     <string name="avf_logs_description">VM, session and runtime events in time order.</string>
     <string name="avf_logs_recording">Record diagnostic logs</string>
-    <string name="avf_logs_recording_support">On by default. Turning off keeps saved logs.</string>
+    <string name="avf_logs_recording_support">Turning off keeps saved logs.</string>
     <plurals name="avf_logs_retention">
         <item quantity="one">Keeps up to %1$d record and %2$d KiB on this device. Terminal input/output, file paths, and tokens are excluded.</item>
         <item quantity="other">Keeps up to %1$d records and %2$d KiB on this device. Terminal input/output, file paths, and tokens are excluded.</item>
