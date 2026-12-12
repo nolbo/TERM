@@ -36,35 +36,51 @@ def line(x1, y1, x2, y2):
     return f"M{f(x1)},{f(y1)}L{f(x2)},{f(y2)}"
 
 
+def fillet_distance(ua, uc, r):
+    """Distance along each segment that gives a true corner radius r, whatever the bend angle."""
+    cos_phi = max(-1.0, min(1.0, ua[0] * uc[0] + ua[1] * uc[1]))
+    phi = math.acos(cos_phi)
+    if phi < 1e-3 or phi > math.pi - 1e-3:
+        return 0.0
+    return r / math.tan(phi / 2)
+
+
 def poly(points, r=0.0, closed=False):
-    """Polyline whose bends are rounded with radius r (quadratic fillet, clamped to half segments)."""
+    """Polyline whose bends are rounded to a true radius r (quadratic fillet, clamped to half segments).
+
+    r may be a single radius or one radius per point.
+    """
     n = len(points)
     if n < 2:
         return ""
+    radii = r if isinstance(r, (list, tuple)) else [r] * n
 
-    def towards(a, b, d):
+    def u(a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
         length = math.hypot(dx, dy) or 1.0
-        return (a[0] + dx * d / length, a[1] + dy * d / length)
+        return dx / length, dy / length
 
     def seg(a, b):
         return math.hypot(b[0] - a[0], b[1] - a[1])
 
+    def corner(a, b, c, rad):
+        ua, uc = u(b, a), u(b, c)
+        d = min(fillet_distance(ua, uc, rad), seg(a, b) / 2, seg(b, c) / 2)
+        p1 = (b[0] + ua[0] * d, b[1] + ua[1] * d)
+        p2 = (b[0] + uc[0] * d, b[1] + uc[1] * d)
+        return p1, p2
+
     if not closed:
         out = [f"M{pt(points[0])}"]
         for i in range(1, n - 1):
-            a, b, c = points[i - 1], points[i], points[i + 1]
-            rr = min(r, seg(a, b) / 2, seg(b, c) / 2)
-            p1, p2 = towards(b, a, rr), towards(b, c, rr)
-            out.append(f"L{pt(p1)}Q{pt(b)},{pt(p2)}")
+            p1, p2 = corner(points[i - 1], points[i], points[i + 1], radii[i])
+            out.append(f"L{pt(p1)}Q{pt(points[i])},{pt(p2)}")
         out.append(f"L{pt(points[-1])}")
         return "".join(out)
     out = []
     for i in range(n):
-        a, b, c = points[i - 1], points[i], points[(i + 1) % n]
-        rr = min(r, seg(a, b) / 2, seg(b, c) / 2)
-        p1, p2 = towards(b, a, rr), towards(b, c, rr)
-        out.append(("M" if i == 0 else "L") + pt(p1) + "Q" + pt(b) + "," + pt(p2))
+        p1, p2 = corner(points[i - 1], points[i], points[(i + 1) % n], radii[i])
+        out.append(("M" if i == 0 else "L") + pt(p1) + "Q" + pt(points[i]) + "," + pt(p2))
     return "".join(out) + "Z"
 
 
@@ -102,8 +118,8 @@ def unit(dx, dy):
 def rounded_tip(b, a, c, r):
     """Where a bend at b (between a and c) actually ends up after rounding with radius r."""
     ua, uc = unit(a[0] - b[0], a[1] - b[1]), unit(c[0] - b[0], c[1] - b[1])
-    rr = min(r, math.hypot(a[0] - b[0], a[1] - b[1]) / 2, math.hypot(c[0] - b[0], c[1] - b[1]) / 2)
-    return (b[0] + 0.25 * rr * (ua[0] + uc[0]), b[1] + 0.25 * rr * (ua[1] + uc[1]))
+    d = min(fillet_distance(ua, uc, r), math.hypot(a[0] - b[0], a[1] - b[1]) / 2, math.hypot(c[0] - b[0], c[1] - b[1]) / 2)
+    return (b[0] + 0.25 * d * (ua[0] + uc[0]), b[1] + 0.25 * d * (ua[1] + uc[1]))
 
 
 def arrowhead(tip, angle, arm=4.5, spread=45, r=None):
@@ -112,8 +128,8 @@ def arrowhead(tip, angle, arm=4.5, spread=45, r=None):
     back = math.radians(angle + 180)
     ua = (math.cos(back - math.radians(spread)), math.sin(back - math.radians(spread)))
     uc = (math.cos(back + math.radians(spread)), math.sin(back + math.radians(spread)))
-    rr = min(r, arm / 2)
-    b = (tip[0] - 0.25 * rr * (ua[0] + uc[0]), tip[1] - 0.25 * rr * (ua[1] + uc[1]))
+    d = min(fillet_distance(ua, uc, r), arm / 2)
+    b = (tip[0] - 0.25 * d * (ua[0] + uc[0]), tip[1] - 0.25 * d * (ua[1] + uc[1]))
     a = (b[0] + ua[0] * arm, b[1] + ua[1] * arm)
     c = (b[0] + uc[0] * arm, b[1] + uc[1] * arm)
     return poly([a, b, c], r)
@@ -138,16 +154,18 @@ GAP = 1.5     # space left where two strokes would otherwise touch
 
 
 def _refresh():
-    a0 = math.radians(-80)
-    p = (12 + 7 * math.cos(a0), 12 + 7 * math.sin(a0))
-    return [arc(12, 12, 7, -80, -280), arrowhead(p, 10, arm=3.75, spread=50)]
+    # Tail: an arc from the right going clockwise round to the upper right. The arrowhead's rounded
+    # corner sits exactly on the tail's end and points along the turn (down-right, into the gap).
+    end = math.radians(-45)
+    e = (12 + 7.25 * math.cos(end), 12 + 7.25 * math.sin(end))
+    return [arc(12, 12, 7.25, 0, 315), arrowhead(e, 45, arm=4.25, spread=45)]
 
 
 def _deployed_code():
-    a, b, c = (7.5, 9.6), (12, 12.2), (16.5, 9.6)
-    t = rounded_tip(b, a, c, R_MD)
-    return [poly([(12, 3.75), (19.25, 8), (19.25, 16), (12, 20.25), (4.75, 16), (4.75, 8)], R_LG, closed=True),
-            poly([a, b, c], R_MD), line(t[0], t[1], 12, 17.25)]
+    a, b, c = (7.25, 9.6), (12, 12.25), (16.75, 9.6)
+    t = rounded_tip(b, a, c, R_SM)
+    return [poly([(12, 3.75), (19.25, 7.9), (19.25, 16.1), (12, 20.25), (4.75, 16.1), (4.75, 7.9)], R_SM, closed=True),
+            poly([a, b, c], R_SM), line(t[0], t[1], 12, 17.75)]
 
 
 EYE = "M2.75,12C5.5,7 8.5,5.25 12,5.25C15.5,5.25 18.5,7 21.25,12C18.5,17 15.5,18.75 12,18.75C8.5,18.75 5.5,17 2.75,12Z"
@@ -170,11 +188,12 @@ ICONS = {
                 poly([(6.75, 8.75), (6.75, 19.75), (17.25, 19.75), (17.25, 8.75)], R_LG)], [], False),
     "download": ([line(12, 4.25, 12, 14), arrowhead((12, 14), 90, arm=5.5),
                   poly([(4.75, 15.25), (4.75, 19.25), (19.25, 19.25), (19.25, 15.25)], R_LG)], [], False),
-    "content_copy": ([rrect(9, 9, 10.5, 10.5, R_LG), poly([(5, 14.5), (5, 5), (14.5, 5)], R_LG)], [], True),
+    # Front sheet tighter (R_MD), the sheet behind it softer (R_LG): the two corners read as two layers.
+    "content_copy": ([rrect(9, 9, 10.5, 10.5, R_MD), poly([(5, 14.5), (5, 5), (14.5, 5)], R_LG)], [], True),
     # A disk with its corner clipped and one label line: the floppy reduced to its two cues.
     "save": ([poly([(4.75, 4.75), (14.25, 4.75), (19.25, 9.75), (19.25, 19.25), (4.75, 19.25)], R_LG, closed=True),
               line(8.75, 15, 15.25, 15)], [], False),
-    "play_arrow": ([poly([(8, 5.5), (18.75, 12), (8, 18.5)], R_LG, closed=True)], [], False),
+    "play_arrow": ([poly([(8, 5.5), (18.75, 12), (8, 18.5)], R_MD, closed=True)], [], False),
     "stop": ([rrect(6, 6, 12, 12, R_LG)], [], False),
     "refresh": (_refresh(), [], False),
     "search": ([circle(10.5, 10.5, 6.25), line(16.1, 16.1, 19.5, 19.5)], [], False),
@@ -186,9 +205,10 @@ ICONS = {
     "deployed_code": (_deployed_code(), [], False),
     "terminal": ([rrect(3.75, 4.75, 16.5, 14.5, R_LG), poly([(7.5, 9.5), (10, 12), (7.5, 14.5)], R_MD),
                   line(12, 14.5, 16, 14.5)], [], False),
-    # Flask outline only; the liquid line floats between the walls.
+    # Flask with its mouth line; the liquid level meets both walls.
     "science": ([poly([(10, 4.25), (10, 9.75), (5.25, 18.25), (6.75, 19.75), (17.25, 19.75), (18.75, 18.25),
-                       (14, 9.75), (14, 4.25)], R_MD), line(8.75, 15.25, 15.25, 15.25)], [], False),
+                       (14, 9.75), (14, 4.25)], R_MD), line(8.5, 4.25, 15.5, 4.25),
+                 line(10 - 4.75 * (5.5 / 8.5), 15.25, 14 + 4.75 * (5.5 / 8.5), 15.25)], [], False),
     # Pins stand off the die by a gap instead of growing out of it.
     "memory": ([rrect(6.75, 6.75, 10.5, 10.5, R_LG)]
                + [line(x, 3.75, x, 5.25) for x in (10, 14)] + [line(x, 18.75, x, 20.25) for x in (10, 14)]
@@ -208,12 +228,14 @@ ICONS = {
               line(8.75, 12, 15.25, 12)], [], False),
     # Globe: the meridian and equator float inside the rim.
     "language": ([circle(12, 12, 8.75), ellipse(12, 12, 3.5, 7), line(4.75, 12, 19.25, 12)], [], False),
-    # Folder: body plus a floating tab.
-    "folder_data": ([rrect(3.75, 8, 16.5, 11.5, R_LG), poly([(5, 5.25), (9.75, 5.25)], 0)], [], False),
+    # Folder drawn as one continuous outline, tab included.
+    "folder_data": ([poly([(3.75, 5.25), (9.25, 5.25), (11.25, 7.5), (20.25, 7.5), (20.25, 18.75), (3.75, 18.75)],
+                          [R_LG, R_SM, R_SM, R_LG, R_LG, R_LG], closed=True)], [], False),
     "filter_alt": ([poly([(4.25, 5.25), (19.75, 5.25), (14, 12.75), (14, 18.25), (10, 20), (10, 12.75)], R_MD,
                          closed=True)], [], False),
     "edit": ([PENCIL], [], False),
-    "block": ([circle(12, 12, 8.5), line(7.25, 7.25, 16.75, 16.75)], [], False),
+    "block": ([circle(12, 12, 8.5), line(12 - 8.5 / math.sqrt(2), 12 - 8.5 / math.sqrt(2), 12 + 8.5 / math.sqrt(2),
+                                         12 + 8.5 / math.sqrt(2))], [], False),
     # Formerly custom drawables.
     "app_info": ([circle(12, 12, 8.75), line(12, 11, 12, 16.5)], [circle(12, 7.75, DOT)], False),
     "terminal_single": ([rrect(3, 5, 18, 14, R_LG)], [], False),
