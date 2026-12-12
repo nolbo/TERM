@@ -2,7 +2,8 @@
 
 The marks are not redrawn: each one keeps the geometry of its source vector in runtime_sources/
 (the original Android robot, the Userspace Linux penguin, the Debian swirl, the Ubuntu Circle of
-Friends and the Arch peak). Solid areas become 1.5-unit outlines of their own edges; parts that are
+Friends and the Arch peak). Solid areas become 1.5-unit outlines of their own edges (the Debian swirl stays filled, with its
+rough edge smoothed); parts that are
 too thin to outline (the Android base bar, Ubuntu's arcs) become one stroke along their centre line,
 and small solid details (eyes, the penguin's beak) stay filled. See runtime-logos-NOTICE.txt.
 
@@ -11,6 +12,40 @@ build(g) returns name -> (strokes, dots) on the 24 grid; the generator writes th
 import math
 import re
 from pathlib import Path
+
+
+def smooth_closed(path, step=0.12, sigma=0.5, keep=5):
+    """Smooth a closed outline: resample evenly, apply a periodic Gaussian, refit as a Catmull-Rom curve."""
+    from term_icon_library import flatten
+    pts = flatten(path)
+    if pts[0] != pts[-1]:
+        pts.append(pts[0])
+    seg = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
+    total = sum(seg)
+    n = int(total / step)
+    even, i, acc = [], 0, 0.0
+    for k in range(n):
+        target = k * total / n
+        while acc + seg[i] < target:
+            acc += seg[i]
+            i += 1
+        t = (target - acc) / seg[i] if seg[i] else 0
+        even.append((pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t))
+    sd = sigma / (total / n)
+    half = int(3 * sd)
+    w = [math.exp(-0.5 * (j / sd) ** 2) for j in range(-half, half + 1)]
+    ws = sum(w)
+    sm = [(sum(w[j + half] * even[(k + j) % n][0] for j in range(-half, half + 1)) / ws,
+           sum(w[j + half] * even[(k + j) % n][1] for j in range(-half, half + 1)) / ws) for k in range(n)]
+    q = sm[::keep]
+    m = len(q)
+    out = f"M{_f(q[0][0])},{_f(q[0][1])}"
+    for k in range(m):
+        p0, p1, p2, p3 = q[k - 1], q[k], q[(k + 1) % m], q[(k + 2) % m]
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        out += f"C{_f(c1[0])},{_f(c1[1])} {_f(c2[0])},{_f(c2[1])} {_f(p2[0])},{_f(p2[1])}"
+    return out + "Z"
 
 SOURCES = Path(__file__).with_name("runtime_sources")
 
@@ -110,9 +145,11 @@ def build(g):
     eyes_beak = [absolute(p, k, fc[0] * (1 - k), fc[1] * (1 - k)) for p in _subpaths(details)]
     marks["rootless_group"] = ([absolute(outer), face], [p if p.endswith("Z") else p + "Z" for p in eyes_beak])
 
-    # Debian: the swirl's own outline (the logo's tiny satellite fragments are dropped).
+    # Debian: the swirl filled, its rough hand-drawn edge smoothed (the tiny satellite fragments are dropped).
     swirl = max(_paths("debian"), key=len)
-    marks["debian"] = ([absolute(swirl, 0.2, 16.4795 * 0.2, 5.7775 * 0.2)], [])
+    # Filled and also stroked at the TERM width, so its thinnest tail is never finer than a TERM line.
+    debian = smooth_closed(absolute(swirl, 0.2, 16.4795 * 0.2, 5.7775 * 0.2))
+    marks["debian"] = ([debian], [debian])
 
     # Ubuntu: the three heads traced as rings; the arcs between them follow the ring through the
     # heads' centres and stop clear of each head's ring.
