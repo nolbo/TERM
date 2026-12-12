@@ -60,17 +60,16 @@ class AppUpdatePresentationTest {
         ActivityScenario.launch(AppUpdatesActivity::class.java).use { scenario ->
             try {
                 scenario.onActivity { setState(AppUpdateState.Idle) }
-                val initial = label(if (controller.releaseUpdatesSupported) R.string.update_idle_title else R.string.update_debug_title)
+                // Before a check the screen shows only the logo, version and check button (debug builds add the manual-install title).
+                val initial = label(if (controller.releaseUpdatesSupported) R.string.update_check else R.string.update_debug_title)
                 waitFor(initial)
                 assertNull(find(label(R.string.update_current_title)))
-                assertNull(find(label(R.string.update_current)))
                 assertNull(find(label(R.string.update_channel_label)))
                 scenario.recreate()
                 waitFor(initial)
                 assertNull(find(label(R.string.update_channel_label)))
                 scenario.onActivity { setState(AppUpdateState.Current) }
                 waitFor(label(R.string.update_current_title))
-                waitFor(label(R.string.update_current))
                 scenario.onActivity { setState(AppUpdateState.Checking) }
                 waitFor(label(R.string.update_checking_title))
                 assertNull(find(label(R.string.update_current_title)))
@@ -91,8 +90,9 @@ class AppUpdatePresentationTest {
                 var installed = ""
                 scenario.onActivity {
                     // AppCompat applies the app locale when the Activity is created.
-                    version = it.getString(R.string.update_available, manifest.versionName)
-                    installed = it.getString(R.string.update_installed_version, BuildConfig.VERSION_NAME)
+                    // The version shows as the bare version name: the new one once an update is known.
+                    version = manifest.versionName
+                    installed = BuildConfig.VERSION_NAME
                     setState(AppUpdateState.Available(manifest))
                 }
                 waitFor(label(R.string.update_available_title))

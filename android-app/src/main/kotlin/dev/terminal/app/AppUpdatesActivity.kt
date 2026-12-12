@@ -120,8 +120,7 @@ class AppUpdatesActivity : TerminalActivity() {
             Icon(painterResource(R.drawable.ic_notification_terminal), stringResource(R.string.app_name),
                 tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(72.dp))
             Spacer(Modifier.height(16.dp))
-            Text(if (manifest != null) stringResource(R.string.update_available, manifest.versionName)
-                else stringResource(R.string.update_installed_version, BuildConfig.VERSION_NAME),
+            Text(manifest?.versionName ?: BuildConfig.VERSION_NAME,
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center)
             // Before the first check only the logo, version and button show; then the outcome appears.
@@ -141,17 +140,15 @@ class AppUpdatesActivity : TerminalActivity() {
                         is AppUpdateState.Failed -> R.string.update_failed_title
                     }), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
                         color = if (state is AppUpdateState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                    Text(when (state) {
+                    // Only a failure reason or the manual-install note needs a second line; the title and
+                    // the light's colour already say the rest.
+                    val detail = when (state) {
                         AppUpdateState.Idle -> stringResource(R.string.update_debug_manual)
-                        AppUpdateState.Checking -> stringResource(R.string.update_checking)
-                        AppUpdateState.NoRelease -> stringResource(R.string.update_no_release)
-                        AppUpdateState.Current -> stringResource(R.string.update_current)
-                        is AppUpdateState.Available -> stringResource(R.string.update_available_description)
-                        is AppUpdateState.Downloading -> stringResource(R.string.update_downloading)
-                        is AppUpdateState.Ready -> stringResource(R.string.update_ready_description)
                         is AppUpdateState.Failed -> stringResource(state.message)
-                    }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center)
+                        else -> null
+                    }
+                    if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 }
             }
             Spacer(Modifier.height(28.dp))
@@ -183,18 +180,6 @@ class AppUpdatesActivity : TerminalActivity() {
                     Text(stringResource(R.string.update_check))
                 }
             }
-            if (state is AppUpdateState.Available || state is AppUpdateState.Ready) {
-                TextButton(onClick = check, enabled = supported, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.update_check)) }
-            }
-            val hint = when (state) {
-                is AppUpdateState.Available -> R.string.update_download_before_install
-                is AppUpdateState.Downloading -> R.string.update_download_lifetime
-                is AppUpdateState.Ready -> R.string.update_save_work
-                else -> null
-            }
-            if (hint != null) Text(stringResource(hint), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp))
         }
     }
 
