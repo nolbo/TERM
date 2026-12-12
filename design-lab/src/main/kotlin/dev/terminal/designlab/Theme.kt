@@ -98,20 +98,20 @@ object TermCell {
     val Chevron = listOf(0 to 0, 1 to 1, 2 to 2, 1 to 3, 0 to 4)
 }
 
-/** Gradient vocabulary. Every gradient has a job; none is decoration. */
+/** Gradient vocabulary: backgrounds and state only. Components themselves stay solid. */
 enum class TermGradient(val label: String, val stops: List<Color>, val role: String) {
     Prompt("Prompt", listOf(Color(0xFFF1F3F5), TermColors.Ice, TermColors.StatusBlue),
-        "브랜드 · 로고 · 화면당 하나의 주 동작"),
+        "브랜드 마크 전용 — 실행 화면과 아이콘"),
     Signal("Signal", listOf(TermColors.StatusBlue, TermColors.Aqua),
-        "연결 · 진행 · 활성 이음매"),
+        "상태 — 진행 중·연결 중인 표면의 배경"),
     Ember("Ember", listOf(Color(0xFFFFB4AB), TermColors.Coral),
-        "오류 · 주의 이음매"),
+        "상태 — 오류·주의 표면의 배경"),
     // Channel badges keep each channel's hue but drop its neon chroma: low-saturation,
     // near-equal lightness stops so a badge reads as a tint, not a highlight.
-    Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFFB4BAC3)), "정식 채널 배지"),
-    Debug("Debug", listOf(Color(0xFFA9D8C4), Color(0xFF8DB7C2)), "main/debug 채널 배지"),
-    Preview("Preview", listOf(Color(0xFFE6BE9C), Color(0xFFCB9E92)), "프리릴리즈 채널 배지"),
-    Dev("Dev", listOf(Color(0xFFDDA3B4), Color(0xFFA9A0CC)), "dev/debug 채널 배지");
+    Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFFB4BAC3)), "정식 채널 배지 배경"),
+    Debug("Debug", listOf(Color(0xFFA9D8C4), Color(0xFF8DB7C2)), "main/debug 채널 배지 배경"),
+    Preview("Preview", listOf(Color(0xFFE6BE9C), Color(0xFFCB9E92)), "프리릴리즈 채널 배지 배경"),
+    Dev("Dev", listOf(Color(0xFFDDA3B4), Color(0xFFA9A0CC)), "dev/debug 채널 배지 배경");
 
     /** Gradients run along the prompt's flow: 135° (top-start to bottom-end) by default. */
     fun brush(size: Size, angleDegrees: Float = 135f, origin: Offset = Offset.Zero): Brush {
@@ -150,7 +150,7 @@ object TermMotion {
     /** Colour and gradient changes: default effects. */
     fun <T> tint(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 1600f)
     /** Delay between neighbouring cells along the prompt path. */
-    const val StaggerMillis = 55
+    const val StaggerMillis = 35
 }
 
 val LocalMonoFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }

@@ -1,7 +1,7 @@
 package dev.terminal.designlab
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,19 +30,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -54,22 +53,30 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.min
 
-/** Static or externally animated prompt glyph. */
+/**
+ * Static or externally animated prompt glyph. Solid by default; [gradient] is reserved for the
+ * brand mark itself (launch, hero), never for marks inside ordinary components.
+ */
 @Composable
 fun PromptMark(
     modifier: Modifier = Modifier,
     state: GlyphState = GlyphState(),
-    gradient: TermGradient = TermGradient.Prompt,
+    gradient: TermGradient? = null,
+    color: Color = MaterialTheme.colorScheme.onSurface,
     seamColor: Color = TermColors.StatusBlue,
     guides: Boolean = false,
 ) {
     val guideColor = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier) {
         val layout = glyphLayout()
-        drawPromptGlyph(state, gradient.brush(layout.size, origin = layout.origin), seamColor, layout)
+        val brush = gradient?.brush(layout.size, origin = layout.origin) ?: SolidColor(color)
+        drawPromptGlyph(state, brush, seamColor, layout)
         if (guides) drawGlyphGuides(layout, guideColor, TermColors.StatusBlue)
     }
 }
+
+/** M3 emphasized easing: quick start, long gentle settle. Used for every keyframed move. */
+val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /** Smooth 0..1..0 bump over the first [width] of a wrapped phase. */
 private fun bump(phase: Float, width: Float = 0.38f): Float {
@@ -78,77 +85,70 @@ private fun bump(phase: Float, width: Float = 0.38f): Float {
 }
 
 /**
- * Brand loading indicator: a soft collapse wave travels down the prompt — each cell retracts
- * toward a dot in its own slot and blooms back, joints releasing and re-forming as it passes —
- * while the cursor only breathes in length. Same 48 dp default as M3's LoadingIndicator.
+ * Loading indicator built from the line-dot primitive, not from the logo. One cell travels
+ * around a 2 x 2 grid of resting dots. Each move stretches it into a line (the leading end
+ * leaves first, the trailing end follows) and it contracts back into a cell in the next slot.
+ * Same 48 dp footprint as M3's LoadingIndicator.
  */
 @Composable
-fun CellLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 48.dp, gradient: TermGradient = TermGradient.Prompt) {
+fun CellLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 48.dp, color: Color = MaterialTheme.colorScheme.primary) {
     val transition = rememberInfiniteTransition(label = "cell-loading")
-    val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "phase")
+    val phase by transition.animateFloat(0f, 4f, infiniteRepeatable(tween(4 * 560, easing = LinearEasing)), label = "phase")
+    val track = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier.size(size).semantics { contentDescription = "불러오는 중" }) {
-        val layout = glyphLayout(0.15f)
-        val bloom = List(5) { i -> 1f - 0.85f * bump(phase - i * 0.07f, 0.5f) }
-        val cursor = 1f - 0.22f * bump(phase - 0.42f, 0.5f)
-        drawPromptGlyph(
-            GlyphState(link = 1f, bloom = bloom, barReveal = cursor),
-            gradient.brush(layout.size, origin = layout.origin), layout = layout,
-        )
+        val gap = 0.32f
+        val unit = this.size.minDimension / (2f + gap + 0.5f)
+        val origin = Offset((this.size.width - (2f + gap) * unit) / 2f, (this.size.height - (2f + gap) * unit) / 2f)
+        val p = 1f + gap
+        // Clockwise loop: top-start, top-end, bottom-end, bottom-start.
+        val slots = listOf(0f to 0f, p to 0f, p to p, 0f to p)
+        slots.forEach { (x, y) ->
+            drawCircle(track, TermCell.Dot / 2f * unit, origin + Offset((x + 0.5f) * unit, (y + 0.5f) * unit))
+        }
+        val step = floor(phase).toInt() % 4
+        val u = phase - floor(phase)
+        val lead = Emphasized.transform((u / 0.62f).coerceIn(0f, 1f))
+        val trail = Emphasized.transform(((u - 0.2f) / 0.62f).coerceIn(0f, 1f))
+        val (x0, y0) = slots[step]; val (x1, y1) = slots[(step + 1) % 4]
+        val cp = CellPath(unit, origin)
+        if (y0 == y1) cp.span(lerp(x0, x1, trail), lerp(x0, x1, lead), y0, 1f)
+        else cp.spanVertical(x0, lerp(y0, y1, trail), lerp(y0, y1, lead), 1f)
+        drawPath(cp.path, color)
     }
-}
-
-/** Draws [count] cells on one row: [fuse] closes the gaps, [bloom] maps each to cell (1) or dot (0). */
-fun DrawScope.drawCellRow(
-    count: Int, unit: Float, origin: Offset, fuse: Float, bloom: (Int) -> Float, brush: Brush, gap: Float = 0.28f,
-) {
-    val cp = CellPath(unit, origin)
-    val g = lerp(gap, 0f, fuse)
-    val inner = TermCell.Corner * (1f - smoothstep(0.6f, 1f, fuse))
-    for (k in 0 until count) {
-        val b = bloom(k)
-        val innerK = lerp(TermCell.Corner, inner, smoothstep(0.9f, 1f, b))
-        cp.bloomCell(
-            k * (1f + g), 0f, b,
-            Corners(
-                tl = if (k == 0) TermCell.Corner else innerK, tr = if (k == count - 1) TermCell.Corner else innerK,
-                br = if (k == count - 1) TermCell.Corner else innerK, bl = if (k == 0) TermCell.Corner else innerK,
-            ),
-        )
-    }
-    drawPath(cp.path, brush)
 }
 
 /**
- * Cursor ⇄ ellipsis. Ready: the underscore bar (three fused cells) blinks like a cursor.
- * Busy: it splits and retracts into three dots that pulse in sequence.
+ * Cursor-dot. Ready: the underscore, two end cells whose edge lines are joined.
+ * Busy: the ends meet into one cell that sweeps the line's span, stretching on every move.
  */
 @Composable
 fun ReadyIndicator(busy: Boolean, modifier: Modifier = Modifier, height: Dp = 12.dp, color: Color = MaterialTheme.colorScheme.primary) {
-    val fuse by animateFloatAsState(if (busy) 0f else 1f, if (busy) TermMotion.breakApart() else TermMotion.link(), label = "fuse")
-    val bloom by animateFloatAsState(if (busy) 0f else 1f, if (busy) TermMotion.collapse() else TermMotion.bloom(), label = "bloom")
+    val blend by animateFloatAsState(if (busy) 1f else 0f, TermMotion.link(), label = "busy")
     val transition = rememberInfiniteTransition(label = "ready")
-    val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "phase")
-    Canvas(modifier.height(height).width(height * 3.6f).semantics { contentDescription = if (busy) "실행 중" else "입력 대기" }) {
+    val phase by transition.animateFloat(0f, 2f, infiniteRepeatable(tween(2 * 640, easing = LinearEasing)), label = "phase")
+    Canvas(modifier.height(height).width(height * 3f).semantics { contentDescription = if (busy) "실행 중" else "입력 대기" }) {
         val unit = size.height
-        val blink = if (busy) 1f else 0.55f + 0.45f * (if (phase < 0.6f) 1f else 0f)
-        drawCellRow(3, unit, Offset.Zero, fuse, { k ->
-            val wave = if (busy) 0.9f * bump(phase - k * 0.16f, 0.45f) else 0f
-            (bloom + wave * (1f - bloom)).coerceIn(0f, 1.2f)
-        }, Brush.horizontalGradient(listOf(color.copy(alpha = blink), color.copy(alpha = blink))))
+        val forward = phase < 1f
+        val u = phase - floor(phase)
+        val lead = Emphasized.transform((u / 0.6f).coerceIn(0f, 1f))
+        val trail = Emphasized.transform(((u - 0.18f) / 0.6f).coerceIn(0f, 1f))
+        val from = if (forward) 0f else 2f; val to = if (forward) 2f else 0f
+        val cp = CellPath(unit, Offset.Zero)
+        cp.span(lerp(0f, lerp(from, to, trail), blend), lerp(2f, lerp(from, to, lead), blend), 0f, 1f)
+        drawPath(cp.path, color)
     }
 }
 
 /**
  * Determinate progress in the familiar rounded form (M3 linear progress anatomy): a pill
- * indicator, a gap, a pill track and a stop dot at the end. TERM adds two things only: the
- * indicator starts life as a dot and stretches into the pill, and Signal blue appears only at
- * its leading end.
+ * indicator, a gap, a pill track and a stop dot at the end. The indicator is solid; it starts as
+ * a dot and stretches into the pill. State colour belongs to the surface behind it.
  */
 @Composable
 fun CellProgress(progress: Float, modifier: Modifier = Modifier, thickness: Dp = 8.dp) {
     val animated by animateFloatAsState(progress.coerceIn(0f, 1f), TermMotion.link(), label = "progress")
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    val done = MaterialTheme.colorScheme.onSurface
+    val done = MaterialTheme.colorScheme.primary
     Canvas(modifier.height(thickness).semantics { contentDescription = "진행률 ${(progress * 100).toInt()}%" }) {
         val h = size.height
         val gap = 4.dp.toPx()
@@ -162,11 +162,7 @@ fun CellProgress(progress: Float, modifier: Modifier = Modifier, thickness: Dp =
             drawCircle(done.copy(alpha = 0.55f), stop / 2f, Offset(size.width - h / 2f, h / 2f))
         }
         if (end > 0f) {
-            val brush = Brush.horizontalGradient(
-                0f to done.copy(alpha = 0.92f), 0.78f to TermColors.Ice, 1f to TermColors.StatusBlue,
-                startX = 0f, endX = end,
-            )
-            drawRoundRect(brush, Offset.Zero, Size(end, h), radius, alpha = smoothstep(0f, 0.02f, animated))
+            drawRoundRect(done, Offset.Zero, Size(end, h), radius, alpha = smoothstep(0f, 0.02f, animated))
         }
     }
 }
@@ -285,14 +281,13 @@ fun LinkIndicator(state: LinkState, modifier: Modifier = Modifier, size: Dp = 24
 }
 
 /**
- * The one gradient action per screen. At rest it is a pill (M3 Expressive button shape);
- * pressed, its corners settle to the cell ratio (0.2 × height) — pressing makes a control a cell.
+ * Primary action. Solid primary like an M3 filled button; at rest a pill, pressed its corners
+ * settle to the cell ratio (0.2 of the height): pressing makes a control a cell. No gradient.
  */
 @Composable
 fun PromptButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    gradient: TermGradient = TermGradient.Prompt,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -303,10 +298,7 @@ fun PromptButton(
         modifier
             .defaultMinSize(minHeight = 56.dp)
             .clip(shape)
-            .drawWithContent {
-                drawRect(gradient.brush(size, angleDegrees = 110f))
-                drawContent()
-            }
+            .background(MaterialTheme.colorScheme.primary)
             .clickable(interaction, ripple(color = MaterialTheme.colorScheme.onPrimary), role = Role.Button, onClick = onClick)
             .padding(horizontal = 28.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center,
@@ -319,40 +311,44 @@ fun PromptButton(
     }
 }
 
-/** Light enters at the top-start corner: an active surface's only gradient is a fading stroke. */
-fun Modifier.cornerSeam(active: Float, radius: Dp, color: Color = TermColors.StatusBlue): Modifier = drawWithContent {
-    drawContent()
-    if (active > 0.01f) {
-        val brush = Brush.linearGradient(
-            listOf(color.copy(alpha = active), color.copy(alpha = active * 0.25f), Color.Transparent),
-            start = Offset.Zero, end = Offset(size.width * 0.55f, size.height * 0.9f),
+/** States that may colour a surface. Idle surfaces carry no gradient at all. */
+enum class SurfaceState(val label: String, val gradient: TermGradient?) {
+    Idle("대기", null), Active("진행 중", TermGradient.Signal), Error("오류", TermGradient.Ember),
+}
+
+/**
+ * State is expressed by the surface, not by the component: a low-alpha gradient washes in from
+ * the start corner of the container behind the content. Apply after the container background.
+ */
+@Composable
+fun Modifier.stateWash(state: SurfaceState): Modifier {
+    val strength by animateFloatAsState(if (state.gradient == null) 0f else 1f, TermMotion.tint(), label = "wash")
+    val first by animateColorAsState(state.gradient?.stops?.first() ?: TermColors.StatusBlue, TermMotion.tint(), label = "washA")
+    val last by animateColorAsState(state.gradient?.stops?.last() ?: TermColors.StatusBlue, TermMotion.tint(), label = "washB")
+    return drawBehind {
+        if (strength > 0.01f) drawRect(
+            Brush.linearGradient(
+                listOf(first.copy(alpha = 0.20f * strength), last.copy(alpha = 0.07f * strength), Color.Transparent),
+                start = Offset.Zero, end = Offset(size.width * 0.85f, size.height * 1.1f),
+            ),
         )
-        val w = 1.5.dp.toPx()
-        drawRoundRect(brush, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(radius.toPx()), style = Stroke(w))
     }
 }
 
-/** Channel badge: a mini prompt in the channel gradient on a cell-shaped chip. */
+/** Channel badge: the channel gradient is the chip's background wash; the mark stays solid. */
 @Composable
 fun ChannelBadge(gradient: TermGradient, label: String, modifier: Modifier = Modifier) {
     Row(
         modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .drawBehind {
+                drawRect(Brush.linearGradient(gradient.stops.map { it.copy(alpha = 0.22f) } + Color.Transparent,
+                    start = Offset.Zero, end = Offset(size.width, size.height)))
+            }
             .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PromptMark(Modifier.size(22.dp), gradient = gradient)
+        PromptMark(Modifier.size(22.dp), color = gradient.stops.first())
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
-}
-
-/** Replays a one-shot 0→1 sequence whenever [key] changes. */
-@Composable
-fun rememberReplay(key: Any, durationMillis: Int): Animatable<Float, *> {
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(key) {
-        anim.snapTo(0f)
-        anim.animateTo(1f, tween(durationMillis, easing = LinearEasing))
-    }
-    return anim
 }

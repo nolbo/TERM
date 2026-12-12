@@ -1,6 +1,9 @@
 package dev.terminal.designlab
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -51,6 +54,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -63,11 +67,11 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 private enum class Mock(val label: String, val note: String) {
-    Launch("실행", "각 셀이 제자리에서 점으로 나타나 사각형으로 자라고, 이웃과 모서리가 닿는 순간 저절로 이어진다. 커서는 점 하나가 한 번에 늘어나 완성된다. 화면을 탭하면 다시 재생."),
-    Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊긴 채로 이음매만 은은히 빛난다. 새 세션을 누르면 셀이 이어지며 연결을 시작한다."),
+    Launch("실행", "하나의 spring 제스처. 셀이 팁에서 바깥으로 겹치며 제자리에서 점→셀로 자라 저절로 이어지고, 밑줄은 앞 끝이 달려 나가 선으로 그려진다. 화면을 탭하면 다시 재생."),
+    Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊기고 커서는 점이 된다. 배경에는 Ambient wash만. 새 세션을 누르면 셀이 이어지고 커서가 선으로 늘어나며 연결을 시작한다."),
     Terminal("터미널", "커서는 셀이다. 명령이 실행되는 동안 점으로 접히고, 탭의 상태는 LinkIndicator와 ReadyIndicator로. 캔버스를 탭해 실행을 흉내 낸다."),
-    Install("설치", "단계는 CellSteps, 바이트 진행은 둥근 CellProgress. 이 화면의 유일한 색 강조는 진행의 앞머리다."),
-    Settings("설정", "기존 설정 골격(큰 제목, 28dp 그룹)을 유지하고, 선택된 실행환경에만 corner seam을 준다."),
+    Install("설치", "단계는 CellSteps, 바이트 진행은 단색 CellProgress. 설치가 진행 중이라는 상태는 카드 배경의 옅은 Signal이 말하고, 끝나면 중립으로 돌아간다."),
+    Settings("설정", "기존 설정 골격(큰 제목, 28dp 그룹)을 유지한다. 선택은 tonal 채우기와 체크, 실행 중인 환경만 행 배경에 상태 그라데이션을 얻는다."),
 }
 
 @Composable
@@ -77,11 +81,10 @@ fun MockupsPage() {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Mock.entries.forEach { m ->
                 val selected = m == mock
-                val a by animateFloatAsState(if (selected) 1f else 0f, TermMotion.tint(), label = "chip")
                 Row(
                     Modifier.clip(RoundedCornerShape(12.dp))
                         .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                        .cornerSeam(a, 12.dp).clickable { mock = m }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        .clickable { mock = m }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CellBox(if (selected) 1f else 0f, 10.dp, if (selected) TermColors.StatusBlue else MaterialTheme.colorScheme.outline)
@@ -130,14 +133,15 @@ private fun Ico(id: Int, tint: Color = MaterialTheme.colorScheme.onSurface, size
 @Composable
 private fun LaunchMock() {
     var replay by remember { mutableIntStateOf(0) }
-    val t = rememberReplay(replay, 3400)
+    val word = remember { Animatable(0f) }
+    LaunchedEffect(replay) { word.snapTo(0f); delay(560); word.animateTo(1f, spring(dampingRatio = 1f, stiffness = 200f)) }
     Box(Modifier.fillMaxSize().background(TermColors.IconBackground).drawBehind { drawRect(ambientWash(size, alpha = 0.06f)) }
         .clickable { replay++ }, contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
             LaunchMark(Modifier.width(150.dp).aspectRatio(TermCell.GlyphWidth / TermCell.GlyphHeight), replay)
-            val wordAlpha = smoothstep(0.82f, 1f, t.value)
             Text("TERM", style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 6.sp, fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = wordAlpha))
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = word.value),
+                modifier = Modifier.graphicsLayer { translationY = (1f - word.value) * 8.dp.toPx() })
         }
     }
 }
@@ -193,7 +197,7 @@ private fun EmptyMock() {
         Column(Modifier.align(Alignment.Center).padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val seamPulse = 0.55f + 0.45f * kotlin.math.sin(breathe * 2 * Math.PI).toFloat()
-            PromptMark(Modifier.width(120.dp).aspectRatio(1.3f), GlyphState(link = link, barFuse = link),
+            PromptMark(Modifier.width(120.dp).aspectRatio(1.3f), GlyphState(link = link, barCap = link, barExtent = link),
                 seamColor = TermColors.StatusBlue.copy(alpha = if (connecting) 1f else seamPulse))
             Spacer(Modifier.height(8.dp))
             Text(if (connecting) "연결하는 중" else "열린 세션이 없습니다", style = MaterialTheme.typography.headlineSmall)
@@ -277,11 +281,11 @@ private fun CellCursor(busy: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 private fun KeyCap(label: String, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
-    val a by animateFloatAsState(if (active) 1f else 0f, TermMotion.tint(), label = "key")
+    val container by animateColorAsState(
+        if (active) TermColors.StatusBlueContainer else MaterialTheme.colorScheme.surfaceContainerHigh, TermMotion.tint(), label = "key",
+    )
     Box(
-        modifier.height(40.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (active) TermColors.StatusBlueContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .cornerSeam(a, 8.dp).clickable(onClick = onClick),
+        modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(container).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMonoFamily.current),
@@ -311,7 +315,8 @@ private fun InstallMock() {
         }
         Text("Debian 13 설치", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 16.dp))
         Column(
-            Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(20.dp),
+            Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+                .stateWash(if (step >= 4) SurfaceState.Idle else SurfaceState.Active).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -363,11 +368,12 @@ private fun SettingsMock() {
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             GroupLabel("실행환경")
             listOf("Debian 13" to "Userspace Linux · 실행 중", "Alpine 3.22" to "Userspace Linux · 중지됨").forEachIndexed { i, (t, s) ->
-                val a by animateFloatAsState(if (selectedEnv == i) 1f else 0f, TermMotion.tint(), label = "env$i")
                 val shape = groupShape(i, 2)
                 Row(
-                    Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainer)
-                        .cornerSeam(a, if (i == 0) 24.dp else 6.dp).clickable { selectedEnv = i }.padding(16.dp),
+                    Modifier.fillMaxWidth().clip(shape)
+                        .background(if (selectedEnv == i) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+                        .stateWash(if (i == 0) SurfaceState.Active else SurfaceState.Idle)
+                        .clickable { selectedEnv = i }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     LinkIndicator(if (i == 0) LinkState.Connected else LinkState.Disconnected, size = 22.dp)

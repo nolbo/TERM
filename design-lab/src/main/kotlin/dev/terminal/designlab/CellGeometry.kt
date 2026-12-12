@@ -77,19 +77,35 @@ class CellPath(private val unit: Float, private val origin: Offset) {
 /**
  * The parametric TERM prompt glyph.
  * [link]  1 = joined exactly like the icon; 0 = cells drift apart and each joint becomes a seam dot.
- * [bloom] per chevron cell, 1 = cell, 0 = dot (corners meet).
- * [barFuse] 1 = one underscore bar, 0 = three separate cells.
- * [barBloom] 1 = cells, 0 = three dots — the cursor becomes an ellipsis.
- * [barReveal] 0 = no bar, 1 = full bar; used for the launch so the cursor arrives in one move.
+ * [bloom] per chevron cell, 1 = cell, 0 = dot (corners meet); below 0 the dot shrinks away.
+ * [barCap] size of the cursor's two end cells, same scale as [bloom].
+ * [barExtent] line ⇄ dot: 1 = the trailing and leading end cells sit 3c apart and their edge
+ *   lines join into the underscore; 0 = the two ends coincide and the cursor is a single cell.
  */
 data class GlyphState(
     val link: Float = 1f,
     val bloom: List<Float> = List(5) { 1f },
-    val barFuse: Float = 1f,
-    val barBloom: Float = 1f,
-    /** < 1 replaces the three-cell bar with a single dot that stretches into the bar. */
-    val barReveal: Float = 1f,
+    val barCap: Float = 1f,
+    val barExtent: Float = 1f,
 )
+
+/**
+ * Line ⇄ dot primitive: two equal rounded squares (the trailing and leading ends) whose top and
+ * bottom edge lines are joined. For an axis-aligned span the hull is a single rounded rectangle,
+ * so the corners never change — only the distance between the two ends does.
+ */
+fun CellPath.span(trailX: Float, leadX: Float, y: Float, cap: Float) {
+    if (cap <= 0.001f) return
+    val left = min(trailX, leadX); val right = maxOf(trailX, leadX) + cap
+    cell(left, y, right - left, cap, Corners.all(TermCell.Corner))
+}
+
+/** Vertical counterpart of [span]. */
+fun CellPath.spanVertical(x: Float, trailY: Float, leadY: Float, cap: Float) {
+    if (cap <= 0.001f) return
+    val top = min(trailY, leadY); val bottom = maxOf(trailY, leadY) + cap
+    cell(x, top, cap, bottom - top, Corners.all(TermCell.Corner))
+}
 
 data class GlyphLayout(val unit: Float, val origin: Offset) {
     val size get() = Size(TermCell.GlyphWidth * unit, TermCell.GlyphHeight * unit)
@@ -111,12 +127,6 @@ private fun chevronSlots(link: Float): List<Slot> {
     // Anchor on the middle cell so the chevron opens symmetrically around the prompt's tip.
     val anchor = 2 * TermCell.Pitch
     return TermCell.Chevron.map { (c, r) -> Slot(anchor + (c - 2) * pitch, anchor + (r - 2) * pitch) }
-}
-
-/** Smooth ease used by one-shot reveals: no overshoot, gentle in and out. */
-fun easeInOut(x: Float): Float {
-    val t = x.coerceIn(0f, 1f)
-    return if (t < 0.5f) 4f * t * t * t else 1f - (-2f * t + 2f).let { it * it * it } / 2f
 }
 
 /**
@@ -170,30 +180,13 @@ fun DrawScope.drawPromptGlyph(
         if (neck > 0f) cp.dot(seams.last().x, seams.last().y, 0.16f * neck)
     }
 
-    val barY = slots[4].y
-    val barX = slots[2].x + 1f
-    if (state.barReveal < 1f) {
-        // Reveal: one dot appears where the cursor starts and stretches into the bar in a single move.
-        val r = state.barReveal
-        if (r > 0f) {
-            val appear = smoothstep(0f, 0.2f, r)
-            val grow = easeInOut((r - 0.1f) / 0.9f)
-            val h = lerp(TermCell.Dot, 1f, grow) * appear
-            val w = lerp(TermCell.Dot, 3f, grow) * appear
-            cp.cell(barX, barY + (1f - h) / 2f, w, h, Corners.all(TermCell.Corner))
-        }
-    } else {
-        // The underscore: three cells that fuse into one bar, or retract into an ellipsis.
-        val gap = lerp(0.28f, 0f, state.barFuse)
-        val inner = TermCell.Corner * (1f - smoothstep(0.6f, 1f, state.barFuse) * smoothstep(0.9f, 1f, state.barBloom))
-        val x0 = barX + lerp(0.25f, 0f, state.barFuse)
-        for (k in 0 until 3) {
-            val corners3 = Corners(
-                tl = if (k == 0) TermCell.Corner else inner, tr = if (k == 2) TermCell.Corner else inner,
-                br = if (k == 2) TermCell.Corner else inner, bl = if (k == 0) TermCell.Corner else inner,
-            )
-            cp.bloomCell(x0 + k * (1f + gap), barY, state.barBloom.coerceAtMost(1.2f), corners3)
-        }
+    // The underscore is a span: its trailing end stays in the first slot, the leading end travels.
+    val cap = lerp(TermCell.Dot, 1f, state.barCap)
+    if (cap > 0.001f) {
+        val inset = (1f - cap) / 2f
+        val trail = slots[2].x + 1f + inset
+        // Ends sit in the first and third slot of the 3c bar; extent 1 joins them into the line.
+        cp.span(trail, trail + 2f * state.barExtent, slots[4].y + inset, cap)
     }
     drawPath(cp.path, brush)
 

@@ -3,6 +3,7 @@ package dev.terminal.designlab
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +34,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,12 +55,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.max
 
 // ---------------------------------------------------------------- shared page scaffolding
@@ -128,40 +135,37 @@ fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, range:
     }
 }
 
-/**
- * The launch sequence. Every prompt cell stays in its own slot: a dot appears, then grows into
- * a cell; neighbours join by themselves the moment their corners overlap. The cursor follows as
- * a single dot stretching into the bar.
- */
-fun launchState(t: Float): GlyphState {
-    fun seg(a: Float, b: Float) = ((t - a) / (b - a)).coerceIn(0f, 1f)
-    // Negative bloom shrinks a dot below 0.4c; at -0.67 it has not appeared yet.
-    val hidden = -TermCell.Dot / (1f - TermCell.Dot)
-    val bloom = List(5) { i ->
-        val local = seg(0.04f + i * 0.075f, 0.50f + i * 0.075f)
-        if (local < 0.28f) {
-            // Appear: the dot scales in and settles (ease-out ends at rest, a natural beat).
-            val a = local / 0.28f
-            hidden * (1f - (1f - (1f - a) * (1f - a) * (1f - a)))
-        } else {
-            easeInOut((local - 0.28f) / 0.72f)
-        }
-    }
-    return GlyphState(link = 1f, bloom = bloom, barReveal = seg(0.60f, 0.94f))
-}
+private val Hidden = -TermCell.Dot / (1f - TermCell.Dot)
 
-/** Plays [launchState] once per [replayKey]. */
+/**
+ * The launch: one compact, spring-driven gesture (about 650 ms) instead of a timeline.
+ * Every prompt cell grows from nothing through a dot into a cell in its own slot, radiating from
+ * the tip; joints form by themselves as corners overlap. The cursor's trailing end appears with
+ * them while its leading end travels out, so the underscore is drawn as a line, not revealed.
+ */
 @Composable
-fun LaunchMark(modifier: Modifier, replayKey: Int, durationMillis: Int = 2600) {
-    val anim = remember { Animatable(0f) }
+fun LaunchMark(modifier: Modifier, replayKey: Int) {
+    val cells = remember { List(5) { Animatable(Hidden) } }
+    val cap = remember { Animatable(Hidden) }
+    val extent = remember { Animatable(0f) }
+    val scale = remember { Animatable(0.9f) }
     LaunchedEffect(replayKey) {
-        anim.snapTo(0f); delay(250)
-        anim.animateTo(1f, tween(durationMillis, easing = LinearEasing))
+        cells.forEach { it.snapTo(Hidden) }; cap.snapTo(Hidden); extent.snapTo(0f); scale.snapTo(0.9f)
+        delay(200)
+        val grow = spring<Float>(dampingRatio = 0.7f, stiffness = 260f)
+        launch { scale.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 180f)) }
+        cells.forEachIndexed { i, a -> launch { delay(abs(i - 2) * 35L); a.animateTo(1f, grow) } }
+        launch { delay(60); cap.animateTo(1f, grow) }
+        launch { delay(95); extent.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 200f)) }
     }
-    val t = anim.value
     Canvas(modifier) {
         val layout = glyphLayout()
-        drawPromptGlyph(launchState(t), TermGradient.Prompt.brush(layout.size, origin = layout.origin), layout = layout)
+        scale(scale.value) {
+            drawPromptGlyph(
+                GlyphState(link = 1f, bloom = cells.map { it.value }, barCap = cap.value, barExtent = extent.value),
+                TermGradient.Prompt.brush(layout.size, origin = layout.origin), layout = layout,
+            )
+        }
     }
 }
 
@@ -184,7 +188,7 @@ fun OverviewPage() {
         }
         SectionLabel("네 가지 원칙")
         Principle("01", "셀", "모든 형태는 모서리 0.2c의 둥근 사각형 셀에서 시작한다. 아이콘의 셀과 터미널의 문자 셀은 같은 단위다.") {
-            MonoMark(Modifier.size(56.dp), GlyphState(link = 0f, barFuse = 0f))
+            MonoMark(Modifier.size(56.dp), GlyphState(link = 0f, barExtent = 0f))
         }
         Principle("02", "이음과 끊김", "관계는 모서리로 말한다. 연결은 두 셀의 모서리가 0.1c 겹치는 것, 단절은 그 이음매가 점으로 남는 것이다.") {
             var s by remember { mutableStateOf(LinkState.Connected) }
@@ -197,8 +201,11 @@ fun OverviewPage() {
             val b by animateFloatAsState(if (on) 1f else 0f, if (on) TermMotion.bloom() else TermMotion.collapse(), label = "b")
             CellBox(b, 44.dp)
         }
-        Principle("04", "색은 이음매에", "표면은 중립을 지킨다. 그라데이션은 연결·진행·주 동작이 만나는 접점에만, 화면당 한 번 나타난다.") {
-            PromptMark(Modifier.size(56.dp), GlyphState(link = 0.35f))
+        Principle("04", "그라데이션은 배경과 상태에", "버튼·막대·칩 같은 컴포넌트는 단색을 지킨다. 그라데이션은 화면 배경과, 진행·오류처럼 표면이 처한 상태를 표현할 때만 쓴다.") {
+            var active by remember { mutableStateOf(true) }
+            LaunchedEffect(Unit) { while (true) { delay(1600); active = !active } }
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .stateWash(if (active) SurfaceState.Active else SurfaceState.Idle))
         }
         SectionLabel("층위")
         SpecCard("세 개의 층", caption = "M3 Expressive를 대체하지 않고 그 위에 TERM만의 층을 얹는다.") {
@@ -264,8 +271,7 @@ private fun Layer(index: String, title: String, body: String, color: Color) {
 fun AnatomyPage() {
     var link by remember { mutableFloatStateOf(1f) }
     var bloom by remember { mutableFloatStateOf(1f) }
-    var fuse by remember { mutableFloatStateOf(1f) }
-    var barBloom by remember { mutableFloatStateOf(1f) }
+    var extent by remember { mutableFloatStateOf(1f) }
     var guides by remember { mutableStateOf(true) }
     LabPage("아이콘 해부", "art/app-icon.svg를 실측해 셀 단위(c)로 정규화했다. 모든 컴포넌트는 이 비율을 공유한다.") {
         Box(
@@ -273,16 +279,15 @@ fun AnatomyPage() {
                 .clickable { guides = !guides },
         ) {
             PromptMark(Modifier.fillMaxWidth().aspectRatio(1.2f).padding(24.dp),
-                GlyphState(link, List(5) { bloom }, fuse, barBloom), guides = guides && link > 0.98f && bloom > 0.98f)
+                GlyphState(link, List(5) { bloom }, barExtent = extent), gradient = TermGradient.Prompt, guides = guides && link > 0.98f && bloom > 0.98f && extent > 0.98f)
             Text(if (guides) "가이드 숨기기" else "가이드 보기", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp))
         }
         SpecCard("직접 움직여 보기", caption = "아이콘은 정지된 한 장면일 뿐이다. 같은 기하가 연결·단절·점·셀의 상태를 모두 표현한다.") {
             LabeledSlider("연결 (link)", link, { link = it })
             LabeledSlider("셀 ⇄ 점 (bloom)", bloom, { bloom = it })
-            LabeledSlider("밑줄 융합 (fuse)", fuse, { fuse = it })
-            LabeledSlider("커서 ⇄ 말줄임 (bar bloom)", barBloom, { barBloom = it })
-            TextButton(onClick = { link = 1f; bloom = 1f; fuse = 1f; barBloom = 1f }, shapes = ButtonDefaults.shapes()) { Text("아이콘 상태로") }
+            LabeledSlider("선 ⇄ 점 (bar extent)", extent, { extent = it })
+            TextButton(onClick = { link = 1f; bloom = 1f; extent = 1f }, shapes = ButtonDefaults.shapes()) { Text("아이콘 상태로") }
         }
         SpecCard("실측값", caption = "SVG 108u 뷰포트 기준. 1c = 11.38u.") {
             TokenRow("셀", "1c · 11.38u", "둥근 사각형. 모든 단위의 원자")
@@ -291,7 +296,7 @@ fun AnatomyPage() {
             TokenRow("모서리 겹침", "0.1c · 1.14u", "피치가 1c보다 짧아 생기는 이음")
             TokenRow("오목 필렛", "0.1c · 1.14u", "이음의 안쪽 모서리를 부드럽게")
             TokenRow("점", "0.4c", "모서리 원 하나 = 2 × 반경")
-            TokenRow("밑줄", "3c × 1c", "셀 세 개가 변으로 융합")
+            TokenRow("밑줄", "3c × 1c", "두 끝 셀의 위·아래 모서리 라인이 이어진 선")
             TokenRow("글리프", "5.8c × 4.6c", "프롬프트 5셀 + 커서 3셀")
         }
         SpecCard("모서리 불변", caption = "셀이 점으로 줄어드는 동안 반경은 0.2c로 고정된다. 줄어드는 것은 변뿐이다.") {
@@ -320,13 +325,24 @@ fun MotionPage() {
         val link by animateFloatAsState(if (linked) 1f else 0f, if (linked) TermMotion.link() else TermMotion.breakApart(), label = "l")
         SpecCard("이음 · 끊김", caption = "끊어질 때 맞닿은 모서리는 다시 둥글어지고, 그 사이의 목은 점으로 떨어져 이음매에 남는다. 이어질 때는 점이 목으로 부풀어 두 모서리를 붙인다.") {
             Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(20.dp)).background(TermColors.IconBackground).clickable { linked = !linked }) {
-                PromptMark(Modifier.fillMaxWidth().height(180.dp).padding(20.dp), GlyphState(link = link))
+                PromptMark(Modifier.fillMaxWidth().height(180.dp).padding(20.dp), GlyphState(link = link, barExtent = link))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { linked = !linked }, shapes = ButtonDefaults.shapes()) { Text(if (linked) "끊기" else "잇기") }
             }
             TokenRow("link", "spring 0.8 / 380", "M3 default spatial")
             TokenRow("break", "spring 0.6 / 800", "M3 fast spatial")
+        }
+
+        var launchKey by remember { mutableIntStateOf(0) }
+        SpecCard("실행", caption = "단계로 나눈 타임라인이 아니라 하나의 spring 제스처(약 650ms). 셀은 팁에서 바깥으로 35ms씩 겹치며 제자리에서 점→셀로 자라고, 모서리가 겹치는 순간 저절로 이어진다. 밑줄은 뒤 끝이 나타나는 동안 앞 끝이 달려 나가 선으로 그려진다.") {
+            Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(20.dp)).background(TermColors.IconBackground)
+                .clickable { launchKey++ }, contentAlignment = Alignment.Center) {
+                LaunchMark(Modifier.width(150.dp).aspectRatio(TermCell.GlyphWidth / TermCell.GlyphHeight), launchKey)
+            }
+            FilledTonalButton(onClick = { launchKey++ }, shapes = ButtonDefaults.shapes()) { Text("다시 재생") }
+            TokenRow("cell", "spring 0.7 / 260", "팁 → 바깥, 35ms 겹침")
+            TokenRow("cursor lead", "spring 0.78 / 200", "뒤 끝 등장 후 60ms → 앞 끝 출발 95ms")
         }
 
         var bloomed by remember { mutableStateOf(true) }
@@ -340,17 +356,28 @@ fun MotionPage() {
             TokenRow("stagger", "${TermMotion.StaggerMillis}ms", "프롬프트 경로(위→팁→아래) 순서")
         }
 
+        var right by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
-        SpecCard("커서 ⇄ 말줄임", caption = "밑줄 커서는 셀 세 개가 융합된 것이다. 작업이 시작되면 셀로 갈라져 점 세 개(…)가 되고, 끝나면 다시 하나의 커서로 붙는다.") {
-            Row(Modifier.fillMaxWidth().height(72.dp).clickable { busy = !busy }, verticalAlignment = Alignment.CenterVertically,
+        SpecCard("선 ⇄ 점", caption = "선은 두 셀(뒤 끝·앞 끝)의 위·아래 모서리 라인이 이어진 것이다. 움직일 때 앞 끝이 먼저 출발하고 뒤 끝이 늦게 따라와 그 사이가 선으로 늘어나며, 둘이 다시 만나면 하나의 셀(점)이 된다. 모서리 반경은 변하지 않는다.") {
+            Box(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(20.dp)).background(TermColors.IconBackground)
+                .clickable { right = !right }, contentAlignment = Alignment.Center) {
+                SpanDemo(right)
+            }
+            Row(Modifier.fillMaxWidth().height(56.dp).clickable { busy = !busy }, verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center) {
                 Text("❯ ", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = LocalMonoFamily.current))
                 ReadyIndicator(busy, height = 18.dp)
             }
-            FilledTonalButton(onClick = { busy = !busy }, shapes = ButtonDefaults.shapes()) { Text(if (busy) "완료" else "실행") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { right = !right }, shapes = ButtonDefaults.shapes()) { Text("이동") }
+                FilledTonalButton(onClick = { busy = !busy }, shapes = ButtonDefaults.shapes()) { Text(if (busy) "완료" else "실행") }
+            }
+            TokenRow("lead", "spring 0.8 / 700", "앞 끝: 먼저, 빠르게")
+            TokenRow("trail", "spring 0.9 / 240", "뒤 끝: 늦게, 부드럽게")
+            TokenRow("keyframed", "M3 emphasized", "반복 모션(로딩·실행 중)은 cubic(0.2, 0, 0, 1)")
         }
 
-        SpecCard("로딩", caption = "각 셀이 제자리에서 점으로 접혔다 피어나는 파동이 프롬프트를 따라 흐르고, 이음은 파동이 지날 때 풀렸다 다시 이어진다. 커서는 길이만 숨 쉬듯 변한다. M3 LoadingIndicator와 같은 크기로 교체할 수 있다.") {
+        SpecCard("로딩", caption = "로고를 재사용하지 않는다. 2×2로 놓인 점 위를 셀 하나가 시계 방향으로 돌며, 칸을 옮길 때마다 선으로 늘었다가 다음 칸에서 셀로 맺힌다. M3 LoadingIndicator와 같은 크기로 교체할 수 있다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CellLoadingIndicator(size = 64.dp)
@@ -366,9 +393,32 @@ fun MotionPage() {
         SpecCard("모션 규칙") {
             Rule("상태가 바뀔 때만 움직인다. 로딩을 제외하면 대기 중 반복 애니메이션은 없다.")
             Rule("공간 이동은 spatial, 색·투명도는 effects spring. 새로운 물리를 만들지 않는다.")
-            Rule("연쇄는 프롬프트 경로를 따른다: 위 셀 → 팁 → 아래 셀 → 커서.")
+            Rule("선형 보간을 쓰지 않는다. 일회성 동작은 spring, 반복 동작은 M3 emphasized 곡선.")
+            Rule("한 동작은 한 제스처다. 연쇄가 필요하면 35ms씩 겹쳐 하나의 움직임으로 읽히게 한다.")
             Rule("시스템 애니메이션 배율과 '애니메이션 줄이기'를 따른다. 꺼지면 최종 상태로 즉시 이동한다.")
         }
+    }
+}
+
+/** One cell moving between two slots: the leading end leaves first, the trailing end follows. */
+@Composable
+private fun SpanDemo(right: Boolean) {
+    val lead = remember { Animatable(0f) }
+    val trail = remember { Animatable(0f) }
+    LaunchedEffect(right) {
+        val target = if (right) 4f else 0f
+        launch { lead.animateTo(target, spring(dampingRatio = 0.8f, stiffness = 700f)) }
+        launch { trail.animateTo(target, spring(dampingRatio = 0.9f, stiffness = 240f)) }
+    }
+    val color = MaterialTheme.colorScheme.onSurface
+    val track = MaterialTheme.colorScheme.outlineVariant
+    Canvas(Modifier.width(200.dp).height(40.dp)) {
+        val unit = size.height
+        val origin = Offset((size.width - 5f * unit) / 2f, 0f)
+        listOf(0f, 4f).forEach { x -> drawCircle(track, TermCell.Dot / 2f * unit, origin + Offset((x + 0.5f) * unit, unit / 2f)) }
+        val cp = CellPath(unit, origin)
+        cp.span(trail.value, lead.value, 0f, 1f)
+        drawPath(cp.path, color)
     }
 }
 
@@ -408,7 +458,7 @@ fun Rule(text: String, good: Boolean? = null) {
 
 @Composable
 fun ColorPage() {
-    LabPage("색 · 그라데이션", "중립적인 차가운 다크 표면 위에서, 색은 의미가 있을 때만, 그라데이션은 접점에만 쓴다.") {
+    LabPage("색 · 그라데이션", "컴포넌트는 단색을 지킨다. 그라데이션은 화면 배경과, 표면이 처한 상태를 표현할 때만 쓴다.") {
         SpecCard("기반 색상", caption = "제품의 명시적 다크 색상표를 그대로 쓴다. 파란색은 활성·준비·진행 상태 전용이다.") {
             val cs = MaterialTheme.colorScheme
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -417,44 +467,76 @@ fun ColorPage() {
                 Swatch("status", TermColors.StatusBlue); Swatch("glyph", TermColors.Glyph)
             }
         }
-        SectionLabel("그라데이션 어휘")
-        TermGradient.entries.forEach { g -> GradientToken(g) }
-        SpecCard("그라데이션 규칙", caption = "절제가 개성을 만든다. 드물게 나타나야 나타날 때 의미가 있다.") {
-            Rule("색은 이음매에: 연결 지점, 진행의 앞머리, 주 동작, 활성 모서리에만 쓴다.")
-            Rule("방향은 프롬프트의 흐름을 따른다: 기본 135°(위·시작 → 아래·끝). 진행은 진행 방향.")
-            Rule("화면당 한 번. 두 번째 강조가 필요하면 단색 tonal을 쓴다.")
-            Rule("넓은 표면에는 Ambient wash만 허용하며 불투명도는 8%를 넘지 않는다.")
-            Rule("본문 텍스트에 그라데이션을 쓰지 않는다. 그라데이션 위 텍스트는 모든 정지점에서 4.5:1 이상.")
-            Rule("상태 변화와 함께만 움직인다. 대기 중 반짝임(shimmer)은 쓰지 않는다.")
-        }
-        SpecCard("좋은 예 · 나쁜 예") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DoDont(Modifier.weight(1f), true, "주 동작 하나에만") {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
-                        Box(Modifier.fillMaxWidth(0.7f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
-                        Spacer(Modifier.height(12.dp))
-                        Box(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(50)).drawBehind { drawRect(TermGradient.Prompt.brush(size, 110f)) })
-                    }
-                }
-                DoDont(Modifier.weight(1f), false, "배경 전체를 칠하기") {
-                    Box(Modifier.fillMaxWidth().height(96.dp).drawBehind { drawRect(Brush.linearGradient(listOf(TermColors.Violet, TermColors.Rose, TermColors.Ember))) }) {
-                        Text("Welcome", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.align(Alignment.Center))
-                    }
-                }
+        SectionLabel("상태 — 표면의 배경으로")
+        GradientToken(TermGradient.Signal)
+        GradientToken(TermGradient.Ember)
+        SpecCard("상태 배경", caption = "상태는 컴포넌트가 아니라 그 컴포넌트가 놓인 표면이 말한다. 시작 모서리에서 번지는 옅은 그라데이션이 상태가 끝나면 중립으로 돌아간다.") {
+            var state by remember { mutableStateOf(SurfaceState.Active) }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .stateWash(state).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Debian 13 설치", style = MaterialTheme.typography.titleMedium)
+                Text(state.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CellProgress(if (state == SurfaceState.Idle) 1f else 0.46f, Modifier.fillMaxWidth())
             }
+            SingleChoiceRow(SurfaceState.entries.map { it.label }, state.ordinal) { state = SurfaceState.entries[it] }
         }
+        SectionLabel("배경")
         SpecCard("Ambient wash", caption = "빈 화면이나 실행 화면처럼 콘텐츠가 비어 있을 때만. 시작 모서리에서 번지는 상태 색, 최대 8%.") {
             Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.background)
                 .drawBehind { drawRect(ambientWash(size)) }.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)))
         }
-        SpecCard("채널 배지", caption = "채널 아이콘의 색조만 남기고 채도를 낮춘, 밝기가 비슷한 두 정지점 그라데이션. 강조가 아니라 옅은 색감으로 읽힌다. 앱 정보·업데이트 화면에서만 쓴다.") {
+        SpecCard("채널 배지", caption = "채널 색조만 남긴 차분한 두 정지점 그라데이션을 배지의 배경에만 옅게 깐다. 마크와 글자는 단색. 앱 정보·업데이트 화면에서만 쓴다.") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChannelBadge(TermGradient.Stable, "TERM")
                 ChannelBadge(TermGradient.Preview, "Preview")
                 ChannelBadge(TermGradient.Debug, "Debug · main")
                 ChannelBadge(TermGradient.Dev, "Debug · dev")
             }
+        }
+        SectionLabel("브랜드 마크")
+        GradientToken(TermGradient.Prompt)
+        SpecCard("그라데이션 규칙", caption = "드물게 나타나야 나타날 때 의미가 있다.") {
+            Rule("버튼·진행 막대·칩·키·선택 강조 같은 컴포넌트에는 그라데이션을 쓰지 않는다. 단색과 M3 tonal로 충분하다.")
+            Rule("그라데이션은 두 곳에만: 화면·배지의 배경, 그리고 진행 중·오류처럼 상태를 표현하는 표면의 배경.")
+            Rule("Prompt는 로고 자체(실행 화면, 아이콘)에만 쓴다. 컴포넌트 안의 작은 마크는 단색.")
+            Rule("넓은 표면의 Ambient wash는 8%, 상태 배경은 20%를 넘지 않는다.")
+            Rule("방향은 시작 모서리에서 번진다(135°). 텍스트에는 쓰지 않는다.")
+            Rule("상태가 바뀔 때만 색이 움직인다. 대기 중 반짝임(shimmer)은 쓰지 않는다.")
+        }
+        SpecCard("좋은 예 · 나쁜 예") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                DoDont(Modifier.weight(1f), true, "상태는 표면 배경으로") {
+                    Column(Modifier.fillMaxWidth().stateWash(SurfaceState.Active).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.fillMaxWidth(0.7f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+                        Spacer(Modifier.height(8.dp))
+                        CellProgress(0.5f, Modifier.fillMaxWidth(), thickness = 6.dp)
+                        Box(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary))
+                    }
+                }
+                DoDont(Modifier.weight(1f), false, "컴포넌트를 칠하기") {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.fillMaxWidth(0.7f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).drawBehind { drawRect(Brush.horizontalGradient(listOf(TermColors.Violet, TermColors.Rose))) })
+                        Box(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(50)).drawBehind { drawRect(Brush.horizontalGradient(listOf(TermColors.Rose, TermColors.Ember))) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SingleChoiceRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, o ->
+            SegmentedButton(
+                selected = selected == i, onClick = { onSelect(i) },
+                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+            ) { Text(o) }
         }
     }
 }
@@ -497,7 +579,7 @@ private fun DoDont(modifier: Modifier, good: Boolean, label: String, content: @C
 @Composable
 fun ComponentsPage() {
     LabPage("컴포넌트", "M3 Expressive 컴포넌트는 그대로 쓰고, 셀 언어가 의미를 더하는 곳에만 TERM 컴포넌트를 둔다.") {
-        SpecCard("버튼", caption = "PromptButton은 화면의 단 하나의 주 동작. 누르면 알약이 셀 모서리(0.2×높이)로 morph한다. 나머지는 M3 Expressive shapes 버튼.") {
+        SpecCard("버튼", caption = "모든 버튼은 단색이다. PromptButton은 M3 filled 버튼과 같은 primary 색에, 누르면 알약이 셀 모서리(0.2×높이)로 morph하는 동작만 더했다.") {
             PromptButton(onClick = {}) {
                 Icon(painterResource(R.drawable.ic_material_symbol_add_24), null)
                 Text("새 세션")
@@ -508,7 +590,7 @@ fun ComponentsPage() {
                 OutlinedButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("Outlined") }
             }
         }
-        SpecCard("CellProgress", caption = "익숙한 둥근 막대 형태를 유지한다. 인디케이터는 점에서 시작해 알약으로 늘어나고, 트랙 끝의 정지 점이 목적지를 표시한다. Signal은 앞머리에만.") {
+        SpecCard("CellProgress", caption = "익숙한 둥근 막대 형태와 단색 인디케이터. 인디케이터는 점에서 시작해 선으로 늘어나고, 트랙 끝의 정지 점이 목적지를 표시한다. 진행 상태의 색은 막대가 아니라 놓인 표면의 배경이 맡는다.") {
             var p by remember { mutableFloatStateOf(0.42f) }
             CellProgress(p, Modifier.fillMaxWidth())
             Slider(p, { p = it })
@@ -531,7 +613,7 @@ fun ComponentsPage() {
                 }
             }
         }
-        SpecCard("ReadyIndicator", caption = "프롬프트 옆 상태: 입력 대기(커서) ⇄ 실행 중(말줄임). 탭 제목이나 알림 옆에 12dp로.") {
+        SpecCard("ReadyIndicator", caption = "입력 대기는 밑줄(선), 실행 중에는 두 끝이 만나 셀 하나가 선의 길이를 오가며 늘었다 맺힌다. 탭 제목이나 알림 옆에 12dp로.") {
             var busy by remember { mutableStateOf(true) }
             Row(Modifier.clickable { busy = !busy }.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("debian", style = MaterialTheme.typography.titleMedium)
@@ -539,31 +621,35 @@ fun ComponentsPage() {
                 Text(if (busy) "실행 중" else "입력 대기", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        SpecCard("CellLoadingIndicator") {
+        SpecCard("CellLoadingIndicator", caption = "로고가 아니라 선 ⇄ 점 원리로 만든 로딩. 2×2 점 위를 셀이 돌며 칸마다 선으로 늘었다 맺힌다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 CellLoadingIndicator(size = 24.dp); CellLoadingIndicator(size = 32.dp); CellLoadingIndicator(size = 48.dp)
-                CellLoadingIndicator(size = 48.dp, gradient = TermGradient.Signal)
+                CellLoadingIndicator(size = 48.dp, color = TermColors.StatusBlue)
             }
         }
-        SpecCard("Corner seam 선택", caption = "선택된 표면은 시작 모서리에서 빛이 들어오는 얇은 획만 얻는다. 채우기는 tonal 그대로.") {
+        SpecCard("상태 표면", caption = "선택은 M3 tonal 채우기와 체크로 충분하다. 그라데이션은 선택이 아니라 상태(진행 중·오류)를 가진 행의 배경에만 깔린다.") {
             var selected by remember { mutableIntStateOf(0) }
-            listOf("Debian 13" to "Userspace Linux · arm64", "Alpine 3.22" to "Userspace Linux · 경량", "Android" to "Native 셸").forEachIndexed { i, (t, s) ->
-                val a by animateFloatAsState(if (selected == i) 1f else 0f, TermMotion.tint(), label = "seam$i")
+            listOf(
+                Triple("Debian 13", "Userspace Linux · 패키지 업데이트 중", SurfaceState.Active),
+                Triple("Alpine 3.22", "Userspace Linux · 시작 실패", SurfaceState.Error),
+                Triple("Android", "Native 셸 · 대기", SurfaceState.Idle),
+            ).forEachIndexed { i, (t, s, state) ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                        .background(if (selected == i) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .cornerSeam(a, 20.dp).clickable { selected = i }.padding(16.dp),
+                        .background(if (selected == i) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .stateWash(state).clickable { selected = i }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    LinkIndicator(if (selected == i) LinkState.Connected else LinkState.Disconnected, size = 24.dp)
+                    LinkIndicator(when (state) { SurfaceState.Active -> LinkState.Connected; SurfaceState.Error -> LinkState.Disconnected; else -> LinkState.Disconnected }, size = 24.dp)
                     Column(Modifier.weight(1f)) {
                         Text(t, style = MaterialTheme.typography.titleMedium)
                         Text(s, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (selected == i) Icon(painterResource(R.drawable.ic_material_symbol_check_24), null, Modifier.size(20.dp))
                 }
             }
         }
-        SpecCard("내비게이션 인디케이터", caption = "하단 바의 인디케이터는 32×56dp 셀(모서리 6.4dp). 선택이 바뀌면 이전 셀은 점으로 접히고 새 셀이 점에서 피어난다.") {
+        SpecCard("내비게이션 인디케이터", caption = "하단 바의 인디케이터는 32×52dp 셀(모서리 6.4dp). 선택이 바뀌면 앞 끝이 먼저 새 탭으로 달려가고 뒤 끝이 따라와, 잠깐 선으로 늘었다가 새 자리에서 셀로 맺힌다.") {
             Text("이 앱의 하단 바가 실제 동작 예시다.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
