@@ -63,7 +63,7 @@ internal fun UsbSettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (state == null) item(key = UsbSectionKeys.DEVICES) {
                 UsbSection(R.string.usb_section_devices) {
-                    ListItem(modifier = Modifier.settingsItemSurface(), colors = usbListColors(), leadingContent = { LoadingIndicator(Modifier.size(32.dp)) },
+                    ListItem(modifier = Modifier.settingsItemSurface(), colors = usbListColors(), leadingContent = { TermLoadingIndicator(Modifier.size(32.dp)) },
                         supportingContent = { Text(stringResource(R.string.usb_connecting_hint)) },
                         verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.usb_connecting)) }
                 }
@@ -193,7 +193,7 @@ internal fun UsbSettingsScreen(
                         // No snapshot yet (reconnecting or just recreated): say what the dialog waits for.
                         if (connected) Row(verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            LoadingIndicator(Modifier.size(32.dp))
+                            TermLoadingIndicator(Modifier.size(32.dp))
                             Column {
                                 Text(stringResource(R.string.usb_connecting))
                                 Text(stringResource(R.string.usb_connecting_hint), style = MaterialTheme.typography.bodySmall,

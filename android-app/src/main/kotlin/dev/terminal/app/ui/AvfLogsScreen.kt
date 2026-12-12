@@ -68,7 +68,7 @@ internal fun AvfLogsScreen(snapshot: ConnectionLogSnapshot?, loading: Boolean, c
                 ListItem(supportingContent = { Text(stringResource(R.string.avf_logs_recording_support)) },
                     trailingContent = {
                         if (enabled != null) Switch(enabled, onCheckedChange = null, enabled = !busy)
-                        else if (loading) LoadingIndicator(Modifier.size(24.dp))
+                        else if (loading) TermLoadingIndicator(Modifier.size(24.dp))
                         else Text(stringResource(R.string.diagnostics_unknown))
                     }, verticalAlignment = Alignment.CenterVertically, colors = terminalSettingsListItemColors(),
                     modifier = Modifier.fillMaxWidth().settingsItemSurface().then(if (enabled == null) Modifier else

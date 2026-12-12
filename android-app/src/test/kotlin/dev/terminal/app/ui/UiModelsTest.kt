@@ -148,9 +148,26 @@ class UiModelsTest {
 
     @Test fun darkSchemeMeetsTextContrastTargets() {
         assertTextContrast(TerminalDarkColors)
-        assertEquals(Color(0xFFF1F3F5), TerminalDarkColors.primary)
         assertTrue(contrast(TerminalStatusBlue, TerminalDarkColors.surface) >= 4.5f)
         assertTrue(contrast(TerminalStatusBlueContainer, TerminalOnStatusBlueContainer) >= 4.5f)
+        // TERM palette: state tokens are the primary role's tones.
+        assertEquals(TerminalDarkColors.primary, TerminalStatusBlue)
+    }
+
+    @Test fun termPaletteKeepsBlueChromaAndTextContrast() {
+        val c = TerminalDarkColors
+        // Saturation survives the dark theme: blue accents and containers are not pastel or grey.
+        assertTrue(hctChroma(c.primary) >= 45.0)
+        assertTrue(hctChroma(c.primaryContainer) >= 45.0)
+        assertTrue(hctChroma(c.secondaryContainer) >= 30.0)
+        assertTrue(hctChroma(c.surfaceContainerHigh) >= 8.0)
+        listOf(
+            c.onSecondary to c.secondary, c.onSecondaryContainer to c.secondaryContainer,
+            c.onTertiary to c.tertiary, c.onTertiaryContainer to c.tertiaryContainer,
+            c.onErrorContainer to c.errorContainer, c.onSurface to c.surfaceContainerHighest,
+            c.onSurfaceVariant to c.surfaceContainerHigh, c.primary to c.surfaceContainerHigh,
+        ).forEach { (fg, bg) -> assertTrue(contrast(fg, bg) >= 4.5f) }
+        assertTrue(contrast(c.outline, c.surface) >= 3f)
     }
 
     @Test fun integerDraftIsCommittedOnlyWhenTheWholeValueIsValid() {
@@ -169,6 +186,10 @@ class UiModelsTest {
         assertEquals(16, fontSizeSpToPx(16) { it })
         assertEquals(48, fontSizeSpToPx(16) { it * 3f })
     }
+
+    private fun hctChroma(c: Color): Double = com.materialkolor.hct.Hct.fromInt(
+        (0xFF shl 24) or ((c.red * 255).toInt() shl 16) or ((c.green * 255).toInt() shl 8) or (c.blue * 255).toInt(),
+    ).chroma
 
     private fun assertTextContrast(colors: ColorScheme) {
         assertTrue(contrast(colors.primary, colors.onPrimary) >= 4.5f)

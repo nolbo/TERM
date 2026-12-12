@@ -98,7 +98,7 @@ Hotkeys의 Shift·Alt·Ctrl 선택 상태와 조합은 터치 및 마우스·트
 
 터미널은 스크롤바를 표시하지 않는다. 일반 기록은 기존 세로 드래그·휠·부드러운 스크롤 경로로 탐색하며, 가로 스와이프로 별도의 기록 UI를 열지 않는다. 화면 오른쪽에서도 같은 세로 스크롤 동작을 제공한다.
 
-앱의 일반 UI는 `DroidTheme`의 Material 3 Expressive 다크 테마를 사용한다. 새로운 화면마다 색상표·글꼴·모션을 만들거나 시스템 동적 색상을 별도로 적용하지 않는다.
+앱의 일반 UI는 `DroidTheme`의 Material 3 Expressive 다크 테마와 TERM 색상표를 사용한다. 새로운 화면마다 색상표·글꼴·모션을 만들거나 시스템 동적 색상을 별도로 적용하지 않는다.
 
 | 요소 | 적용 규칙 |
 | --- | --- |
@@ -106,7 +106,9 @@ Hotkeys의 Shift·Alt·Ctrl 선택 상태와 조합은 터치 및 마우스·트
 | 텍스트 | 일반 UI는 Google Sans와 번들 Pretendard 대체 글꼴을 사용하며 Material type scale을 유지한다. 터미널·명령 본문·전달 포트의 주소·크래시 원문은 Google Sans Code를 사용하고 터미널의 사용자 글꼴 설정을 존중한다. 전달 포트의 제목·설명·상태·포트 번호는 일반 UI 글꼴을 사용한다. |
 | 텍스트 계층 | 화면 설명은 `bodyLarge`와 `onSurfaceVariant`, 섹션 제목은 `SettingsSectionTitle`(`labelLarge`·`primary`)이다. 섹션 제목과 큰 페이지 제목은 접근성 heading으로 노출한다. 설정 행은 Material `ListItem`의 제목·설명 계층을 사용하고 현재 값은 주로 `labelLarge`로 표시한다. |
 | 줄바꿈 | `DroidTheme`의 모든 type style이 구문 단위 한국어 줄바꿈(제목 Heading, 본문 Paragraph, 라벨 Simple, 모두 `WordBreak.Phrase`)을 사용하며 API 33 이상에서 적용된다. 화면별로 `lineBreak`를 재정의하지 않고, View 기반 `TextView`는 API 33 이상에서 `LINE_BREAK_WORD_STYLE_PHRASE`를 설정한다. |
-| 색상 역할 | 일반 강조는 중립 테마 토큰을 사용한다. 파란색 semantic token은 활성·가용·준비·진행 상태에 사용하고, 오류·삭제 경고는 `error` 계열을 사용한다. 상태는 텍스트로도 설명한다. 민트 계열 장식색을 추가하지 않는다. |
+| 색상 역할 | TERM 색상표(파란색 primary, 푸른 중립 표면)의 테마 역할을 사용한다. 활성·가용·준비·진행 상태의 파란색 semantic token은 primary 톤과 같고, 오류·삭제 경고는 `error` 계열을 사용한다. 상태는 텍스트로도 설명한다. 민트 계열 장식색을 추가하지 않는다. |
+| 그라데이션 | TERM 빛번짐만 사용하며 열린 세션이 없는 화면과 온보딩 화면의 배경에만 둔다. 일반 화면·카드·컴포넌트에는 그라데이션을 추가하지 않는다. |
+| 로딩 | 불확정 로딩은 `TermLoadingIndicator`를 사용한다. |
 | 곡률 | 독립 카드와 일반 행의 기본 모양은 `extraLarge`인 28dp다. 설정 그룹의 바깥 모서리는 28dp, 그룹 내부 행은 4dp 모서리와 2dp 간격을 사용한다. |
 | 아이콘 | 앱 동작 아이콘은 기본 비채움 스타일의 24dp Material Symbols Rounded를 사용한다. 기존 실행환경·프로필 아이콘은 공통 렌더러를 재사용한다. |
 | 터치 영역 | 일반 동작은 최소 48dp다. 화면 밀도를 높이려고 버튼의 터치 영역을 축소하지 않는다. 터미널의 extra key 높이 40dp와 툴바 핸들 24dp는 기존 전용 배치의 예외다. |

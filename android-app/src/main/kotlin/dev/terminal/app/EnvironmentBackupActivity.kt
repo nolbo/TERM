@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.terminal.app
 
+import dev.terminal.app.ui.TermLoadingIndicator
 import dev.terminal.runtime.backup.BackupErrorCode
 import android.content.*
 import android.net.Uri
@@ -415,7 +416,7 @@ class EnvironmentBackupActivity : TerminalActivity() {
 }
 @Composable private fun BackupLoading() {
     ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
-        leadingContent = { LoadingIndicator(Modifier.size(32.dp)) }, verticalAlignment = Alignment.CenterVertically) {
+        leadingContent = { TermLoadingIndicator(Modifier.size(32.dp)) }, verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.env_backup_loading))
     }
 }

@@ -65,7 +65,7 @@ private fun Guidance(text: Int) = Text(stringResource(text), Modifier.padding(ho
 internal fun DiagnosticsRefreshRow(loading: Boolean, onRefresh: () -> Unit) {
     SettingsGroup {
         ListItem(onClick = onRefresh, enabled = !loading, leadingContent = {
-            if (loading) LoadingIndicator(Modifier.size(24.dp))
+            if (loading) TermLoadingIndicator(Modifier.size(24.dp))
             else Icon(painterResource(R.drawable.ic_material_symbol_refresh_24), null)
         }, verticalAlignment = Alignment.CenterVertically, shapes = terminalListItemShapes(),
             colors = terminalSettingsListItemColors(), modifier = Modifier.fillMaxWidth()) {

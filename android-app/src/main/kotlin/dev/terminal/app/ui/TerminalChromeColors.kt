@@ -88,7 +88,8 @@ private fun mutedForeground(background: Color, foreground: Color, minimumPercent
         ?: foreground
 
 private fun readableAccent(background: Color, secondaryBackground: Color = background): Color =
-    listOf(Color(0xFF8AB4F8), Color(0xFF124A91)).firstOrNull { colorContrast(it, background) >= 4.5f &&
+    // TERM primary blue: the dark-theme accent tone, or a deep tone on light canvases.
+    listOf(TermKeys.Primary.tone(72), TermKeys.Primary.tone(35)).firstOrNull { colorContrast(it, background) >= 4.5f &&
         colorContrast(it, secondaryBackground) >= 4.5f }
         ?: readableForeground(background)
 

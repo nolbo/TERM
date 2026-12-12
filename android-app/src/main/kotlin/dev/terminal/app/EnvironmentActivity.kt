@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.terminal.app
 
+import dev.terminal.app.ui.TermLoadingIndicator
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.ViewModelProvider
@@ -448,7 +449,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 if (waiting && loadProblem == null) item(key = "loading") {
                     EnvironmentSection(R.string.storage_title) {
                         ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors(),
-                            leadingContent = { LoadingIndicator(Modifier.size(32.dp)) },
+                            leadingContent = { TermLoadingIndicator(Modifier.size(32.dp)) },
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.storage_loading))
                         }

@@ -74,6 +74,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.terminal.view.TerminalView
+import dev.terminal.app.ui.termFormingGlow
 import dev.terminal.app.ui.TerminalToolbar
 import dev.terminal.app.ui.TerminalSessionBar
 import androidx.compose.runtime.snapshotFlow
@@ -1190,6 +1191,11 @@ class MainActivity : TerminalActivity() {
             containerColor = screenBackgroundColor,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { scaffoldPadding -> Box(Modifier.fillMaxSize().padding(scaffoldPadding).imePadding()) {
+            if (activeSessionId == null) {
+                // The no-session screen is an impression moment: its light forms once each time it appears,
+                // underneath the session area and the empty-state content.
+                Box(Modifier.fillMaxSize().termFormingGlow())
+            }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val toolbarMaxHeight = (maxHeight * 0.6f).coerceAtMost(480.dp)
                 // The toolbar compacts its Default anchor when this leaves the terminal too little room.

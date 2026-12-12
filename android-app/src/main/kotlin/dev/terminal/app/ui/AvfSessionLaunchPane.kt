@@ -51,7 +51,7 @@ fun AvfSessionLaunchPane(
             val error = session.launchError
             if (error == null) {
                 val loadingDescription = stringResource(R.string.avf_session_loading)
-                LoadingIndicator(Modifier.size(64.dp).semantics { contentDescription = loadingDescription })
+                TermLoadingIndicator(Modifier.size(64.dp).semantics { contentDescription = loadingDescription })
                 Text(loadingDescription, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 // Restored requests without a recorded start count from their first display.

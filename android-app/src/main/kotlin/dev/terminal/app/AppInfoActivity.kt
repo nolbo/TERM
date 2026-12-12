@@ -2,6 +2,7 @@
 
 package dev.terminal.app
 
+import dev.terminal.app.ui.TermLoadingIndicator
 import android.content.Intent
 import android.os.Bundle
 import androidx.compose.foundation.layout.*
@@ -132,7 +133,7 @@ class AppInfoActivity : TerminalActivity() {
                     }
                 }
                 null -> Box(Modifier.fillMaxSize().padding(padding).padding(16.dp), contentAlignment = Alignment.Center) {
-                    if (page == null) LoadingIndicator()
+                    if (page == null) TermLoadingIndicator()
                     else Text(stringResource(R.string.license_read_error), color = MaterialTheme.colorScheme.error)
                 }
             }

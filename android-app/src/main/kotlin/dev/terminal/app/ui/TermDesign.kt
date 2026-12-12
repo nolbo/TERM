@@ -1,0 +1,272 @@
+package dev.terminal.app.ui
+
+import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.dp
+import com.materialkolor.hct.Hct
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+
+/*
+ * TERM Cell design system — product foundations (see docs/TERM_CELL_DESIGN.md).
+ * Colour: a blue-primary scheme built in HCT so chroma survives every role.
+ * Glow: the TERM gradient, reserved for impression moments (no-session screen, onboarding).
+ * Cells: the icon's rounded-square geometry, used by the loading indicator.
+ */
+
+// ---------------------------------------------------------------- palette
+
+/** A palette key: hue and requested chroma; [tone] returns the most saturated colour at that tone. */
+internal data class TermPaletteKey(val hue: Double, val chroma: Double) {
+    fun tone(t: Int): Color = Color(Hct.from(hue, chroma, t.toDouble()).toInt())
+}
+
+internal object TermKeys {
+    val Primary = TermPaletteKey(268.0, 80.0)
+    val Secondary = TermPaletteKey(248.0, 48.0)
+    val Tertiary = TermPaletteKey(190.0, 52.0)
+    val Error = TermPaletteKey(25.0, 84.0)
+    /** Neutrals carry the primary hue: surfaces read blue-black, not grey. */
+    val Neutral = TermPaletteKey(266.0, 10.0)
+    val NeutralVariant = TermPaletteKey(266.0, 18.0)
+}
+
+/**
+ * The TERM dark scheme. sRGB blue tops out near chroma 35 at Material's usual dark accent tone 80,
+ * so accents sit at tone 72-76 (chroma ~45-48) with tone-15 on-colours; containers at tone 30 hold
+ * chroma ~53 with tone-92 text. Every text pair stays >= 4.5:1 (UiModelsTest).
+ */
+internal fun termDarkColorScheme(): ColorScheme {
+    val p = TermKeys.Primary; val s = TermKeys.Secondary; val t = TermKeys.Tertiary
+    val e = TermKeys.Error; val n = TermKeys.Neutral; val nv = TermKeys.NeutralVariant
+    return darkColorScheme(
+        primary = p.tone(72), onPrimary = p.tone(15), primaryContainer = p.tone(30), onPrimaryContainer = p.tone(92),
+        inversePrimary = p.tone(40),
+        secondary = s.tone(76), onSecondary = s.tone(15), secondaryContainer = s.tone(30), onSecondaryContainer = s.tone(92),
+        tertiary = t.tone(80), onTertiary = t.tone(15), tertiaryContainer = t.tone(30), onTertiaryContainer = t.tone(92),
+        error = e.tone(80), onError = e.tone(20), errorContainer = e.tone(30), onErrorContainer = e.tone(92),
+        background = n.tone(6), onBackground = n.tone(92),
+        surface = n.tone(6), onSurface = n.tone(92), surfaceVariant = nv.tone(30), onSurfaceVariant = nv.tone(82),
+        surfaceTint = p.tone(72), inverseSurface = n.tone(90), inverseOnSurface = n.tone(20),
+        surfaceDim = n.tone(6), surfaceBright = n.tone(24),
+        surfaceContainerLowest = n.tone(4), surfaceContainerLow = n.tone(10), surfaceContainer = n.tone(12),
+        surfaceContainerHigh = n.tone(17), surfaceContainerHighest = n.tone(22),
+        outline = nv.tone(62), outlineVariant = nv.tone(30), scrim = Color.Black,
+    )
+}
+
+// ---------------------------------------------------------------- glow
+
+/** A light derived from one hue/chroma key; halo, inner lift and fringe all come from it. */
+internal data class TermGlowLight(val hue: Double, val chroma: Double, val intensity: Float, val fringeShift: Double = -22.0) {
+    private fun c(h: Double, ch: Double, t: Double) = Color(Hct.from(h, ch, t).toInt())
+    val halo get() = c(hue, chroma, 62.0)
+    val lift get() = c(hue, chroma * 0.8, 74.0)
+    val fringe get() = c(hue + fringeShift, chroma, 64.0)
+    /** The rim light that pairs with this key: the same hue pushed further along its fringe. */
+    fun rim() = TermGlowLight(hue + fringeShift * 1.6, chroma * 0.85, intensity * 0.55f, fringeShift)
+
+    companion object {
+        val Brand = TermGlowLight(TermKeys.Primary.hue, 64.0, 0.28f)
+    }
+}
+
+/**
+ * One continuous light sampled densely from smooth functions, so no ring is visible:
+ * opacity exp(-3x²); colour lifted towards a brighter same-hue tone near the centre and drifting
+ * to the neighbouring fringe hue towards the rim.
+ */
+private fun glowStops(light: TermGlowLight, scale: Float): Array<Pair<Float, Color>> {
+    val n = 40
+    val halo = light.halo; val lift = light.lift; val fringe = light.fringe
+    return Array(n + 1) { i ->
+        val x = i / n.toFloat()
+        val inner = exp(-x * x / 0.09f)
+        val drift = smooth(0.2f, 1f, x)
+        val color = lerp(lerp(halo, lift, inner * 0.7f), fringe, drift)
+        val alpha = light.intensity * scale * exp(-3f * x * x) * (1f + 0.25f * inner)
+        x to color.copy(alpha = if (i == n) 0f else alpha.coerceIn(0f, 1f))
+    }
+}
+
+private fun smooth(edge0: Float, edge1: Float, x: Float): Float {
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/** An elongated light, stretched along the prompt's 135° flow. */
+private fun DrawScope.drawLight(center: Offset, radius: Float, light: TermGlowLight, scale: Float, stretch: Float = 1.45f) {
+    if (scale <= 0.001f || radius <= 0f) return
+    val r = radius / stretch
+    val brush = Brush.radialGradient(*glowStops(light, scale), center = center, radius = r)
+    withTransform({ rotate(45f, center); scale(stretch, 1f, center) }) { drawCircle(brush, r, center) }
+}
+
+/** Tileable film grain that keeps the low-alpha falloff from banding on 8-bit panels. */
+private object TermGrain {
+    val bitmap: ImageBitmap by lazy {
+        val size = 128
+        val rnd = java.util.Random(0x7E12)
+        val pixels = IntArray(size * size) {
+            val v = if (rnd.nextBoolean()) 255 else 0
+            (rnd.nextInt(256) shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+}
+
+/**
+ * Draws the impression-moment light field: a key light from inside the top-start corner and its
+ * rim light from the bottom-end. [key] and [rim] (0..1) let the light form: each source grows out
+ * of its corner while its intensity rises.
+ */
+internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, key: Float = 1f, rim: Float = 1f) {
+    val d = max(size.width, size.height)
+    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+    fun x(f: Float) = if (rtl) size.width * (1f - f) else size.width * f
+    drawLight(Offset(x(0.12f), size.height * 0.02f), d * 1.05f * (0.45f + 0.55f * key), light, key)
+    drawLight(Offset(x(0.98f), size.height), d * 0.75f * (0.45f + 0.55f * rim), light.rim(), rim)
+    val grain = 0.035f * max(key, rim).coerceAtMost(1f)
+    if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
+}
+
+/** Static impression-moment background (onboarding). Draws behind the content of a screen root. */
+internal fun Modifier.termGlowBackground(light: TermGlowLight = TermGlowLight.Brand): Modifier =
+    drawBehind { drawTermGlow(light) }
+
+/**
+ * The no-session screen's light: when it appears, the key light grows out of the top-start corner
+ * and the rim light follows from the bottom-end, rising once on slow, critically damped springs
+ * (no repeat, no shimmer). The system animator scale and "remove animations" apply as usual.
+ */
+@Composable
+internal fun Modifier.termFormingGlow(light: TermGlowLight = TermGlowLight.Brand): Modifier {
+    val key = remember { Animatable(0f) }
+    val rim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        launch { key.animateTo(1f, spring(dampingRatio = 1f, stiffness = 28f)) }
+        launch { delay(260); rim.animateTo(1f, spring(dampingRatio = 1f, stiffness = 24f)) }
+    }
+    return drawBehind { drawTermGlow(light, key.value, rim.value) }
+}
+
+// ---------------------------------------------------------------- cells and loading
+
+private const val CellCorner = 0.2f
+private const val CellPitch = 0.9f
+private const val CellFillet = 0.1f
+private const val CellOverlap = 0.1f
+
+/** Path of cells in cell units; diagonal neighbours join only by changing their own outlines. */
+private class CellPath(private val unit: Float, private val origin: Offset) {
+    val path = Path()
+    private fun px(x: Float) = origin.x + x * unit
+    private fun py(y: Float) = origin.y + y * unit
+
+    fun cell(x: Float, y: Float, s: Float, tl: Float, tr: Float, br: Float, bl: Float) {
+        fun c(r: Float) = CornerRadius(min(r, s / 2f).coerceAtLeast(0f) * unit)
+        path.addRoundRect(RoundRect(Rect(px(x), py(y), px(x + s), py(y + s)), c(tl), c(tr), c(br), c(bl)))
+    }
+
+    fun fillet(x0: Float, y0: Float, a1x: Float, a1y: Float, a2x: Float, a2y: Float, f: Float) {
+        if (f <= 0.001f) return
+        val k = 0.5523f
+        path.moveTo(px(x0), py(y0))
+        path.lineTo(px(x0 + a1x * f), py(y0 + a1y * f))
+        path.cubicTo(px(x0 + a1x * f * (1 - k)), py(y0 + a1y * f * (1 - k)),
+            px(x0 + a2x * f * (1 - k)), py(y0 + a2y * f * (1 - k)), px(x0 + a2x * f), py(y0 + a2y * f))
+        path.close()
+    }
+
+    /**
+     * Two cells on diagonal slots (q one pitch below p, left or right), both of size [s] in their
+     * slot centre. Facing corners tighten as they approach; once they overlap, concave fillets grow.
+     */
+    fun diagonalPair(p: Offset, q: Offset, s: Float) {
+        if (s <= 0.001f) return
+        val overlap = s - (q.y - p.y)
+        val rj = CellCorner * (1f - smooth(-0.15f, 0f, overlap))
+        val r = CellCorner
+        val inset = (1f - s) / 2f
+        val right = q.x > p.x
+        if (right) {
+            cell(p.x + inset, p.y + inset, s, r, r, rj, r); cell(q.x + inset, q.y + inset, s, rj, r, r, r)
+        } else {
+            cell(p.x + inset, p.y + inset, s, r, r, r, rj); cell(q.x + inset, q.y + inset, s, r, rj, r, r)
+        }
+        if (overlap <= 0f) return
+        val f = CellFillet * smooth(0f, CellOverlap, overlap)
+        val pl = p.x + inset; val pr = pl + s; val pb = p.y + inset + s
+        val ql = q.x + inset; val qr = ql + s; val qt = q.y + inset
+        if (right) { fillet(pr, qt, 1f, 0f, 0f, -1f, f); fillet(ql, pb, -1f, 0f, 0f, 1f, f) }
+        else { fillet(pl, qt, -1f, 0f, 0f, -1f, f); fillet(qr, pb, 1f, 0f, 0f, 1f, f) }
+    }
+}
+
+private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/**
+ * TERM loading indicator: four slots on a 2 x 2 grid at the icon's 0.9-cell pitch, invisible at
+ * rest. One diagonal pair grows from a dot into squares whose corners join like the icon's while
+ * the other pair releases its joint and shrinks away; the outgoing pair leaves first so the two
+ * pass while small. Same 48 dp default footprint as Material's LoadingIndicator; a caller's size
+ * modifier takes precedence.
+ */
+@Composable
+internal fun TermLoadingIndicator(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
+    val transition = rememberInfiniteTransition(label = "term-loading")
+    val phase by transition.animateFloat(0f, 2f, infiniteRepeatable(tween(2 * 760, easing = LinearEasing)), label = "phase")
+    Canvas(modifier.size(48.dp)) {
+        val extent = 1f + CellPitch
+        val unit = size.minDimension / (extent + 0.5f)
+        val origin = Offset((size.width - extent * unit) / 2f, (size.height - extent * unit) / 2f)
+        val window = 0.75f; val beat = 0.2f
+        fun scaleAt(u: Float): Float = when {
+            u < window -> Emphasized.transform(((u - beat) / (window - beat)).coerceIn(0f, 1f))
+            u < 1f -> 1f
+            u < 1f + window -> 1f - Emphasized.transform(((u - 1f) / (window - beat)).coerceIn(0f, 1f))
+            else -> 0f
+        }
+        val cp = CellPath(unit, origin)
+        val p = CellPitch
+        cp.diagonalPair(Offset(0f, 0f), Offset(p, p), scaleAt(phase % 2f))
+        cp.diagonalPair(Offset(p, 0f), Offset(0f, p), scaleAt((phase + 1f) % 2f))
+        drawPath(cp.path, color)
+    }
+}

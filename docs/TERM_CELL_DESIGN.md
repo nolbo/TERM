@@ -1,8 +1,10 @@
-# TERM Cell 디자인 언어 (제안)
+# TERM Cell 디자인 언어
 
-> 상태: **제안 · 미적용.** 제품 앱(`android-app`)의 테마·컴포넌트는 바뀌지 않았다.
-> 현재 제품 규칙은 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)와 [DESIGN.md](DESIGN.md)가 권위 문서다.
-> 시안과 동작은 독립 데모 앱 `:design-lab`(`dev.terminal.designlab`)에서 확인한다.
+> 상태: **부분 적용.** 제품 앱(`android-app`, `ui/TermDesign.kt`)에는 다음이 적용되었다:
+> TERM 다크 색상표(파란색 primary, 상태 파랑 = primary 톤), `TermLoadingIndicator`, 열린 세션이 없는 화면의
+> 생겨나는 빛번짐과 온보딩 화면의 빛번짐. 데모의 화면 시안(셀 커서, 탭의 LinkIndicator·ReadyIndicator,
+> 실행 시퀀스 등)과 라이트 스킴은 적용하지 않았다. 제품 규칙의 권위 문서는 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)와
+> [DESIGN.md](DESIGN.md)이며, 시안과 동작은 독립 데모 앱 `:design-lab`(`dev.terminal.designlab`)에서 확인한다.
 
 ## 1. 문제와 현재 상태
 
@@ -121,7 +123,7 @@ secondaryContainer 38/35. 대비는 텍스트 최소 5.3:1(라이트 primary on 
 
 광원은 키 라이트(시작 위 모서리 안쪽, 반경 1.05 × 긴 변)와 림 라이트(끝 아래, 0.72 ×) 둘이며 135°로 1.45배 늘인다.
 
-**쓰는 때 — 인상을 남겨야 하는 순간에만.** 실행 화면, 설치·업데이트 완료, 첫 실행 환영. 일반 화면·카드·빈 화면·
+**쓰는 때 — 인상을 남겨야 하는 순간에만.** 제품에서는 열린 세션이 없는 화면(생겨나는 애니메이션)과 온보딩 화면. 데모에서는 실행 화면·설치 완료도 예시로 보인다. 일반 화면·카드·빈 화면·
 진행 중·오류에는 쓰지 않는다(상태는 빛으로 표현하지 않는다). 로고에도 빛번짐(블룸)을 쓰지 않는다.
 `glowBackground(light, visible)`는 화면 루트에만 붙이고, 그 순간이 오면 한 번 천천히(spring 1.0/60) 떠오른다.
 

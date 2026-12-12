@@ -80,49 +80,16 @@ import dev.terminal.app.R
 import dev.terminal.app.ProfileSection
 import kotlin.math.roundToInt
 
-internal val TerminalDarkColors = darkColorScheme(
-    primary = Color(0xFFF1F3F5),
-    onPrimary = Color(0xFF111418),
-    primaryContainer = Color(0xFF30343A),
-    onPrimaryContainer = Color(0xFFF1F3F5),
-    inversePrimary = Color(0xFF5F6368),
-    secondary = Color(0xFFC5C7CC),
-    onSecondary = Color(0xFF2E3035),
-    secondaryContainer = Color(0xFF44474D),
-    onSecondaryContainer = Color(0xFFE1E2E7),
-    tertiary = Color(0xFFADC6FF),
-    onTertiary = Color(0xFF002E69),
-    tertiaryContainer = Color(0xFF234573),
-    onTertiaryContainer = Color(0xFFD7E3FF),
-    background = Color(0xFF0C0E11),
-    onBackground = Color(0xFFE3E2E6),
-    surface = Color(0xFF0C0E11),
-    onSurface = Color(0xFFE3E2E6),
-    surfaceVariant = Color(0xFF45474D),
-    onSurfaceVariant = Color(0xFFC5C6CC),
-    surfaceTint = Color(0xFFF1F3F5),
-    inverseSurface = Color(0xFFE3E2E6),
-    inverseOnSurface = Color(0xFF303034),
-    surfaceContainer = Color(0xFF181C21),
-    surfaceContainerHigh = Color(0xFF22272D),
-    surfaceContainerHighest = Color(0xFF2D3238),
-    surfaceContainerLow = Color(0xFF13171B),
-    surfaceContainerLowest = Color(0xFF070A0D),
-    surfaceBright = Color(0xFF353A40),
-    surfaceDim = Color(0xFF0C0E11),
-    outline = Color(0xFF8F9096),
-    outlineVariant = Color(0xFF45474D),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-    scrim = Color(0xFF000000),
-)
+/** The TERM palette's dark scheme: blue primary, blue-tinted neutrals (see TermDesign.kt). */
+internal val TerminalDarkColors = termDarkColorScheme()
 
-/** Blue is reserved for active, available, ready, and in-progress semantic state. */
-internal val TerminalStatusBlue = Color(0xFF8AB4F8)
-internal val TerminalStatusBlueContainer = Color(0xFF193B68)
-internal val TerminalOnStatusBlueContainer = Color(0xFFD7E3FF)
+/**
+ * Active, available, ready and in-progress state. With a blue primary these are the primary role's
+ * tones, kept as named tokens so state colour stays explicit at call sites.
+ */
+internal val TerminalStatusBlue = TermKeys.Primary.tone(72)
+internal val TerminalStatusBlueContainer = TermKeys.Primary.tone(30)
+internal val TerminalOnStatusBlueContainer = TermKeys.Primary.tone(92)
 /**
  * Keeps list surfaces visibly rounded at rest while retaining Material Expressive's
  * state-specific shapes for press, focus, hover, selection, and drag transitions.

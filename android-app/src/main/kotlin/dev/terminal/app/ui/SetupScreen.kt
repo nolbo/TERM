@@ -3,6 +3,7 @@
 package dev.terminal.app.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -31,11 +33,16 @@ fun SetupScreen(onStart: () -> Unit) {
         SetupRuntime(R.string.runtime_avf_title,
             R.string.setup_avf_description, profileIconDrawable("avf")),
     )
+    // Onboarding is an impression moment: the TERM light sits behind the whole screen, including
+    // the bottom bar, which is therefore transparent.
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).termGlowBackground()) {
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
+        // A transparent container has no implied content colour; keep the background's.
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.background) {
+            Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
                 Box(
                     Modifier.fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -85,6 +92,7 @@ fun SetupScreen(onStart: () -> Unit) {
                 }
             }
         }
+    }
     }
 }
 
