@@ -4,6 +4,7 @@ package dev.terminal.app.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -56,7 +57,7 @@ internal fun LazyListScope.workspaceLaunchItems(workspace: Workspace?, profiles:
 /**
  * The quick new-session menu opened by the session area's new-session button: the current
  * Workspace's launch configurations, then profiles, without opening the new-session page.
- * Rows stay one line (names only) so the menu remains a quick list.
+ * Rows stay one line (names only) so the menu remains a quick list; the profile group has no label.
  */
 @Composable
 internal fun NewSessionMenu(expanded: Boolean, onDismiss: () -> Unit, workspace: Workspace?,
@@ -68,7 +69,7 @@ internal fun NewSessionMenu(expanded: Boolean, onDismiss: () -> Unit, workspace:
     val groups = (if (launches.isNotEmpty()) 1 else 0) + (if (profiles.isNotEmpty()) 1 else 0)
     val menuMaxWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(48.dp)
     // Open below the button; [maxHeight] makes a long list fit there instead of covering it.
-    val menuPosition = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below)
+    val menuPosition = rememberGappedMenuPosition(MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below))
     DropdownMenuPopup(expanded && groups > 0, onDismiss, popupPositionProvider = menuPosition) {
         // A long list scrolls inside the menu instead of growing over its anchor and the status bar.
         Column(Modifier.widthIn(min = minOf(240.dp, menuMaxWidth), max = menuMaxWidth)
@@ -101,9 +102,6 @@ internal fun NewSessionMenu(expanded: Boolean, onDismiss: () -> Unit, workspace:
             if (profiles.isNotEmpty()) {
                 if (groups > 1) Spacer(Modifier.height(MenuDefaults.GroupSpacing))
                 DropdownMenuGroup(shapes = MenuDefaults.groupShape(groups - 1, groups), modifier = Modifier.fillMaxWidth()) {
-                    MenuDefaults.DropdownMenuGroupLabel {
-                        Text(stringResource(if (launches.isNotEmpty()) R.string.profiles else R.string.new_session))
-                    }
                     profiles.forEachIndexed { index, profile ->
                         DropdownMenuItem(onClick = { onDismiss(); onSelectProfile(profile) },
                             text = { Text(profile.name) },
@@ -126,6 +124,33 @@ private fun ProfileMissingInstallationIcon(profile: SessionProfile,
         profile.environmentId?.let { installationStatuses[it]?.state } == ProfileInstallationState.MISSING
     if (missing) Icon(painterResource(R.drawable.ic_term_download),
         stringResource(R.string.profile_installation_missing), Modifier.size(MenuDefaults.LeadingIconSize))
+}
+
+/** Space between a session-area button and the menu it opens. */
+internal val SessionMenuGap = 8.dp
+
+/**
+ * Wraps a menu position so the menu keeps [SessionMenuGap] from its anchor: pushed down when it opens
+ * below, up when it opens above, and still kept inside the window.
+ */
+@Composable
+internal fun rememberGappedMenuPosition(base: DropdownMenuPopupPositionProvider): DropdownMenuPopupPositionProvider {
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { SessionMenuGap.roundToPx() }
+    return remember(base, gap) {
+        object : DropdownMenuPopupPositionProvider {
+            override val transformOrigin get() = base.transformOrigin
+            override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset {
+                val p = base.calculatePosition(anchorBounds, windowSize, layoutDirection, popupContentSize)
+                val y = when {
+                    p.y >= anchorBounds.bottom - 1 -> p.y + gap
+                    p.y + popupContentSize.height <= anchorBounds.top + 1 -> p.y - gap
+                    else -> p.y
+                }
+                return androidx.compose.ui.unit.IntOffset(p.x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+            }
+        }
+    }
 }
 
 /** Material's menu margin from the window's top and bottom edges (`MenuVerticalMargin`). */

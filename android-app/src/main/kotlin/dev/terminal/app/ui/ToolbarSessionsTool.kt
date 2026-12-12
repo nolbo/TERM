@@ -445,7 +445,7 @@ internal fun FloatingSessionBar(
                             },
                             // Open below the button and keep Material's bottom margin.
                             maxHeight = (with(density) { (visibleHeight - newSessionButtonBottom).toDp() } -
-                                NewSessionMenuVerticalMargin).coerceAtLeast(48.dp))
+                                NewSessionMenuVerticalMargin - SessionMenuGap).coerceAtLeast(48.dp))
                     }
                     // Without tabs there is nothing to switch between (new sessions start from + beside it);
                     // it folds away as settings unfold in its place, and returns with the first tab.

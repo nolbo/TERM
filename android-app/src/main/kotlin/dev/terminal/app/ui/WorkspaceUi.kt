@@ -74,7 +74,7 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
                 intListOf(abovePosition.calculatePosition(anchorBounds, windowSize, layoutDirection, menuSize).y)
             })
     }
-    val menuPosition = MenuDefaults.rememberDropdownMenuPopupPositionProvider(anchorPosition)
+    val menuPosition = rememberGappedMenuPosition(MenuDefaults.rememberDropdownMenuPopupPositionProvider(anchorPosition))
     Box(modifier) {
         Box {
             if (showName && selected != null) TextButton(onClick = { expanded = true }, enabled = enabled,
