@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import dev.terminal.app.ui.DestructiveConfirmDialog
+import dev.terminal.app.ui.settingsItemColor
 import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.LocalTerminalMonospaceFontFamily
 import dev.terminal.app.ui.SettingsPageScaffold
@@ -374,7 +375,7 @@ class SettingsDetailActivity : TerminalActivity() {
                     SecondaryTabRow(
                         selectedTabIndex = CustomTerminalFontStyle.entries.indexOf(selectedStyle),
                         modifier = Modifier.fillMaxWidth().settingsItemSurface(),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        containerColor = settingsItemColor,
                         divider = {},
                     ) {
                         CustomTerminalFontStyle.entries.forEach { style ->

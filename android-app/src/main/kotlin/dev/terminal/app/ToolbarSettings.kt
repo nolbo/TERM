@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.SettingsDescription
+import dev.terminal.app.ui.settingsItemColor
 import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.SettingsPageScaffold
 import dev.terminal.app.ui.SettingsSectionTitle
@@ -175,7 +176,7 @@ private fun ToolbarReorderList(config: ToolbarConfig, editing: Boolean, tools: L
             val elevation by animateDpAsState(if (lifted) 8.dp else 0.dp,
                 MaterialTheme.motionScheme.defaultSpatialSpec(), label = "toolbarLiftElevation")
             val color by animateColorAsState(if (lifted) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.motionScheme.fastEffectsSpec(), label = "toolbarLiftColor")
+                else settingsItemColor, MaterialTheme.motionScheme.fastEffectsSpec(), label = "toolbarLiftColor")
             // Each surface owns its outline so the lifted row can extend beyond the group.
             // Follow its actual position rather than snapping corners when the preview order changes.
             val rowTop = if (lifted) dragTop else position.value

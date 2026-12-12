@@ -102,7 +102,7 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
                     topEnd = if (index == 0) corners.topEnd else CornerSize(4.dp),
                     bottomStart = if (index == services.lastIndex) corners.bottomStart else CornerSize(4.dp),
                     bottomEnd = if (index == services.lastIndex) corners.bottomEnd else CornerSize(4.dp))
-                Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLow,
+                Surface(shape = shape, color = settingsItemColor,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
                     ListItem(onClick = { selectedId = service.id },
                         leadingContent = { Icon(painterResource(statusIcon(service)), null,
@@ -117,7 +117,7 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
                                 service.androidAddress?.let { Text(it, fontFamily = LocalTerminalMonospaceFontFamily.current) }
                             }
                         }, shapes = terminalListItemShapes(),
-                        colors = terminalSettingsListItemColors(MaterialTheme.colorScheme.surfaceContainerLow),
+                        colors = terminalSettingsListItemColors(settingsItemColor),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(service.name ?: stringResource(R.string.misc_local_services_tcp_port, service.port))
                     }

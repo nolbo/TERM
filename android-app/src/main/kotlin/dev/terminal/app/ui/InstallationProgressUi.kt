@@ -141,7 +141,7 @@ internal fun InstallationProgress(
         Card(modifier.fillMaxWidth(),
             shape = if (LocalSettingsGroup.current) SettingsItemShape else MaterialTheme.shapes.extraLarge,
             colors = if (LocalSettingsGroup.current)
-                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                CardDefaults.cardColors(containerColor = settingsItemColor)
             else CardDefaults.cardColors()) { content() }
     }
 }

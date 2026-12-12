@@ -117,7 +117,7 @@ internal fun MemoryDiagnosticsScreen(snapshot: MemorySnapshot?, loading: Boolean
 @Composable
 private fun MemoryCard(title: Int, content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        color = settingsItemColor) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
             content()
@@ -255,7 +255,7 @@ private fun MemoryCompositionCard(section: Int, process: JSONObject?) {
     val total = process?.memoryBytes("total")
     val colors = memoryAreaColors()
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        color = settingsItemColor) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(stringResource(R.string.memory_composition_title, stringResource(section)),

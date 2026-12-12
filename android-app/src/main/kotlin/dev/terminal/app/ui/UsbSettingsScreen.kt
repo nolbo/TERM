@@ -317,7 +317,7 @@ private fun UsbEmpty(@StringRes title: Int, @StringRes hint: Int) {
         verticalAlignment = Alignment.CenterVertically) { Text(stringResource(title)) }
 }
 @Composable
-private fun usbListColors() = terminalSettingsListItemColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+private fun usbListColors() = terminalSettingsListItemColors(containerColor = settingsItemColor)
 @Composable
 private fun UsbIcon(id: Int) { Icon(painterResource(id), null, Modifier.size(24.dp)) }
 @Composable

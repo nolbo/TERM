@@ -620,7 +620,7 @@ private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (Se
         },
         verticalAlignment = Alignment.CenterVertically,
         shapes = terminalListItemShapes(),
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = ListItemDefaults.colors(containerColor = settingsItemColor),
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
     ) { Text(destination.title) }
     if (languageMenu) Box(Modifier.align(Alignment.BottomEnd)) {

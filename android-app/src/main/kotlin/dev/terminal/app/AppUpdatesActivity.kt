@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.settingsItemColor
 import dev.terminal.app.ui.ReleaseNotesMarkdown
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.TerminalStatusBlue
@@ -51,7 +52,7 @@ class AppUpdatesActivity : TerminalActivity() {
                 }
                 Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = settingsItemColor)) {
                         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Text(stringResource(when (state) {
                                 AppUpdateState.Idle -> if (updates.releaseUpdatesSupported) R.string.update_idle_title else R.string.update_debug_title
@@ -119,7 +120,7 @@ class AppUpdatesActivity : TerminalActivity() {
                         Text(stringResource(R.string.update_release_notes), style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(horizontal = 4.dp))
                         Card(shape = MaterialTheme.shapes.extraLarge,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                            colors = CardDefaults.cardColors(containerColor = settingsItemColor)) {
                             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 val notes = manifest.releaseNotes
                                 if (notes != null) ReleaseNotesMarkdown(notes)

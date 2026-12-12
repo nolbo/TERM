@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.terminal.app.ui.ProfileIcon
+import dev.terminal.app.ui.settingsItemColor
 import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.runtimeTitleResource
@@ -191,7 +192,7 @@ internal fun <T> SettingsReorderList(items: List<T>, editing: Boolean,
             val elevation by animateDpAsState(if (lifted) 8.dp else 0.dp,
                 MaterialTheme.motionScheme.defaultSpatialSpec(), label = "profileLiftElevation")
             val color by animateColorAsState(if (lifted) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.motionScheme.fastEffectsSpec(), label = "profileLiftColor")
+                else settingsItemColor, MaterialTheme.motionScheme.fastEffectsSpec(), label = "profileLiftColor")
             val topProximity = (1f - top / rowHeight(id)).coerceIn(0f, 1f)
             val bottomProximity = (1f - (totalHeight - rowHeight(id) - top) / rowHeight(id)).coerceIn(0f, 1f)
             val topRadius by animateDpAsState(4.dp + 24.dp * topProximity,

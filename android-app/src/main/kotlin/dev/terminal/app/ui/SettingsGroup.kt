@@ -34,14 +34,21 @@ internal fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable C
     }
 }
 
+/**
+ * Surface of settings rows and cards: surfaceContainer, one step above the page background so rows
+ * stay distinct from it on the very dark TERM surfaces.
+ */
+internal val settingsItemColor: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainer
+
 @Composable
 internal fun settingsItemContainerColor(): Color =
-    if (LocalSettingsGroup.current) MaterialTheme.colorScheme.surfaceContainerLow else Color.Transparent
+    if (LocalSettingsGroup.current) settingsItemColor else Color.Transparent
 
 /** Read-only rows use the same surface without adding click semantics. */
 @Composable
 internal fun Modifier.settingsItemSurface(): Modifier = if (LocalSettingsGroup.current) {
-    clip(SettingsItemShape).background(MaterialTheme.colorScheme.surfaceContainerLow)
+    clip(SettingsItemShape).background(settingsItemColor)
 } else this
 
 /**

@@ -2,6 +2,7 @@
 package dev.terminal.app
 
 import dev.terminal.app.ui.TermLoadingIndicator
+import dev.terminal.app.ui.settingsItemColor
 import dev.terminal.app.ui.SettingsChevron
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewModelScope
@@ -787,7 +788,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             topEnd = if (first) corners.topEnd else CornerSize(4.dp),
             bottomStart = if (last) corners.bottomStart else CornerSize(4.dp),
             bottomEnd = if (last) corners.bottomEnd else CornerSize(4.dp)),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), content = content)
+            colors = CardDefaults.cardColors(containerColor = settingsItemColor), content = content)
     }
     @Composable private fun EnvironmentEmpty(message: Int = R.string.storage_none) {
         ListItem(modifier = Modifier.settingsItemSurface(), colors = terminalSettingsListItemColors()) {
