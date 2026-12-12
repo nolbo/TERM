@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -375,7 +376,9 @@ internal fun FloatingSessionBar(
                     MaterialTheme.motionScheme.defaultEffectsSpec(), label = "floatingTabsStartFade")
                 val fadeForward by animateFloatAsState(if (tabScroll.canScrollForward) 1f else 0f,
                     MaterialTheme.motionScheme.defaultEffectsSpec(), label = "floatingTabsEndFade")
-                Box(Modifier.weight(1f).height(tabHeight)
+                // The offscreen layer (for the edge fades) draws past the row's height so the tab
+                // shadows are not cut; the layout height stays the tab height.
+                Box(Modifier.weight(1f).height(tabHeight).requiredHeight(tabHeight + FloatingTabShadowRoom * 2)
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
@@ -392,7 +395,8 @@ internal fun FloatingSessionBar(
                             blendMode = BlendMode.DstIn)
                     }) {
                     CompactSessionTabs(displayed, activeSessionId, presentation.pair, tabScroll, colors,
-                        Modifier.fillMaxSize(), tabExits, tabHeight, floating = true) { session, segment, expansion ->
+                        Modifier.fillMaxSize(), tabExits, tabHeight, floating = true,
+                        shadowRoom = FloatingTabShadowRoom) { session, segment, expansion ->
                         SessionToolTab(session, session.id == activeSessionId,
                             active && session.id !in presentation.exitingIds,
                             terminatingSessionIds, onSelect, onRename, onMove, onTerminate, colors,
@@ -462,12 +466,17 @@ internal fun FloatingSessionBar(
     }
 }
 
+/** Shadow of every floating session area and tab overview element over the terminal. */
+internal val FloatingSessionShadow = 3.dp
+/** Room above and below floating tabs so their clipped slots keep the whole shadow. */
+private val FloatingTabShadowRoom = 6.dp
+
 /** One floating element: its own surface and shadow over the terminal, 48dp tall at minimum. */
 @Composable
 internal fun FloatingSessionSurface(colors: TerminalChromeColors, shape: androidx.compose.ui.graphics.Shape,
     modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(modifier.heightIn(min = 48.dp), shape = shape, color = colors.sheetBackground,
-        contentColor = colors.foreground, shadowElevation = 3.dp) {
+        contentColor = colors.foreground, shadowElevation = FloatingSessionShadow) {
         Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { content() }
     }
 }
@@ -593,6 +602,8 @@ private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: Strin
     modifier: Modifier, tabExits: Map<String, SessionTabExit>, tabHeight: Dp,
     // Floating pill tabs are separated by their own surfaces; no dividers between them.
     floating: Boolean = false,
+    // Vertical room inside each clipped tab slot for floating tab shadows.
+    shadowRoom: Dp = 0.dp,
     content: @Composable (SessionUi, Int?, Float?) -> Unit) {
     val rows = sessionTabRows(sessions.map { it.id }, pair)
     val byId = sessions.associateBy { it.id }
@@ -649,12 +660,12 @@ private fun CompactSessionTabs(sessions: List<SessionUi>, activeSessionId: Strin
             }
         }.nestedScroll(listGesture).horizontalScroll(scroll).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
             rows.forEachIndexed { index, row -> key(row) {
-                Box(Modifier.sessionTabExitWidth { row.maxOf { tabExits[it]?.fraction ?: 1f } }.height(tabHeight)
+                Box(Modifier.sessionTabExitWidth { row.maxOf { tabExits[it]?.fraction ?: 1f } }.height(tabHeight + shadowRoom * 2)
                     .onPlaced { coordinates ->
                         val x = coordinates.positionInParent().x.roundToInt()
                         val bounds = x until x + coordinates.size.width
                         row.forEach { if (tabBounds[it] != bounds) tabBounds[it] = bounds }
-                    }) {
+                    }.padding(vertical = shadowRoom)) {
                     if (row.size == 2) {
                         val firstExpansion by animateFloatAsState(if (activeSessionId == row.first()) 1f else 0f,
                             MaterialTheme.motionScheme.defaultSpatialSpec(), label = "Compact split tab focus")
@@ -804,6 +815,8 @@ private fun SessionToolTab(
         enabled = enabled,
         onClick = selectSession,
         modifier = itemModifier.fillMaxWidth().padding(horizontal = if (groupedPosition == null) 4.dp else 0.dp).height(height)
+            // Floating tabs cast the same shadow as the other floating session area elements.
+            .then(if (floating) Modifier.shadow(FloatingSessionShadow, shape) else Modifier)
             .clip(shape)
             .background(animatedContainer)
             .semantics {

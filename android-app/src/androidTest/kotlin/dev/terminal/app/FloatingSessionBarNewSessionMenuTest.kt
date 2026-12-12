@@ -3,7 +3,11 @@ package dev.terminal.app
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -126,6 +130,43 @@ class FloatingSessionBarNewSessionMenuTest {
                 find { it.contentDescription?.toString() == selector })
             assertNotNull("Settings return when the Workspace is empty again",
                 find { it.contentDescription?.toString() == settings })
+        }
+    }
+
+    @Test fun floatingTabsAndButtonsCastUnclippedShadows() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DroidTheme { TerminalHapticFeedbackProvider {
+                        // A white canvas makes the shadows measurable; the terminal's black hides them.
+                        Box(Modifier.fillMaxSize().background(Color.White)) {
+                            FloatingSessionBar(sessions = listOf(SessionUi("shadow-session", "NATIVE", "Shadow tab", "RUNNING")),
+                                activeSessionId = null, active = true, terminatingSessionIds = emptySet(), onSelect = {},
+                                onRename = {}, onMove = {}, onTerminate = {}, onTabs = {}, onSettings = {},
+                                colors = TerminalChromeColors(Color.Black), workspaceState = state,
+                                onSelectWorkspace = {}, onCreateWorkspace = {}, workspaceSessionStateKnown = true,
+                                onRunWorkspaceStartups = {}, onInfo = {}, paneState = TerminalPaneState(),
+                                canSplit = { false }, onSplit = {}, onUnsplit = {}, onSplitDirection = {})
+                        }
+                    } }
+                }
+            }
+            settle()
+            val density = instrumentation.targetContext.resources.displayMetrics.density
+            val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            fun shadowBelow(label: String, matches: (AccessibilityNodeInfo) -> Boolean) {
+                val node = requireNotNull(find(matches)) { "$label is shown" }
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                val near = screenshot.getPixel(bounds.centerX(), bounds.bottom + (2 * density).toInt())
+                val far = screenshot.getPixel(bounds.centerX(), bounds.bottom + (40 * density).toInt())
+                assertTrue("$label casts a shadow below it: near=${Integer.toHexString(near)}",
+                    android.graphics.Color.red(near) < 250)
+                assertEquals("The canvas far below $label is untouched", 255, android.graphics.Color.red(far))
+            }
+            shadowBelow("The floating tab") { it.contentDescription?.toString()?.startsWith("Shadow tab") == true }
+            shadowBelow("The trailing pill") {
+                it.contentDescription?.toString() == instrumentation.targetContext.getString(R.string.new_session)
+            }
         }
     }
 
