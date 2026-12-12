@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import dev.terminal.app.ui.FloatingToolbarAction
 import dev.terminal.app.ui.FloatingToolbarSeparator
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.runtimeTitleResource
 import dev.terminal.runtime.session.SessionProfile
@@ -327,12 +329,12 @@ class ProfileEditActivity : TerminalActivity() {
                     }
                 },
             ) { padding ->
-                // The scaffold's padding already reserves the floating toolbar and the keyboard.
+                // Scrolled content reserves the floating toolbar so rows stay visible around it.
                 val headerHeight = with(LocalDensity.current) { dev.terminal.app.ui.LocalSettingsHeaderHeight.current.toPx() }
-                Column(Modifier.fillMaxSize().padding(padding)
+                Column(Modifier.fillMaxSize().padding(padding.scrollViewport())
                     .onGloballyPositioned { anchors.viewportTop = it.positionInRoot().y; anchors.headerBottom = headerHeight }
                     .verticalScroll(scroll)
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(R.string.profile_future_only), modifier = Modifier.padding(horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

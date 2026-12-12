@@ -57,8 +57,8 @@ internal fun SharedFoldersScreen(snapshot: SharedFoldersSnapshot?, error: String
     SettingsPageScaffold(stringResource(R.string.shared_folders_title), onBack, floatingActionButton = {
         if (snapshot?.folders?.isNotEmpty() == true) SettingsEditFab(editing, { editing = it })
     }, snackbarMessage = error.takeIf { snapshot != null }, onSnackbarMessageShown = onErrorShown) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }, state = scroll,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()).onGloballyPositioned { viewport = it.boundsInRoot() }, state = scroll,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { SettingsDescription(stringResource(if (editing) R.string.shared_folders_edit_summary else R.string.shared_folders_summary)) }
             item { Text(stringResource(R.string.shared_folders_security), Modifier.padding(horizontal = 4.dp),

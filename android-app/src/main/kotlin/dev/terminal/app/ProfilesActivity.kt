@@ -23,6 +23,8 @@ import dev.terminal.app.ui.LIST_FILTER_THRESHOLD
 import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.ListFilterField
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.matchesListFilter
@@ -53,9 +55,9 @@ class ProfilesActivity : TerminalActivity() {
             SettingsPageScaffold(stringResource(R.string.profiles), { finish() }, floatingActionButton = {
                 if (profiles.isNotEmpty()) SettingsEditFab(editing, { editing = it; if (it) query = "" })
             }) { padding ->
-                // The scaffold's padding already reserves the Edit button and the keyboard.
-                Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }
-                    .verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                // Scrolled content reserves the Edit button so rows stay visible around it.
+                Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).onGloballyPositioned { viewport = it.boundsInRoot() }
+                    .verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(if (editing) R.string.profiles_edit_summary else R.string.profiles_summary), modifier = Modifier.padding(horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

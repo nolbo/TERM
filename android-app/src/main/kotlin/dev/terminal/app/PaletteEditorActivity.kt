@@ -44,6 +44,8 @@ import dev.terminal.app.ui.FloatingToolbarAction
 import dev.terminal.app.ui.LocalPageSnackbar
 import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.settingsItemContainerColor
@@ -111,9 +113,9 @@ class PaletteEditorActivity : TerminalActivity() {
                     }
                 }) { padding ->
                 LazyColumn(
-                    Modifier.fillMaxSize().padding(padding),
+                    Modifier.fillMaxSize().padding(padding.scrollViewport()),
                     state = rememberLazyListState(initialFirstVisibleItemIndex = initialSection),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     item { SettingsDescription(stringResource(R.string.palette_editor_hint)) }

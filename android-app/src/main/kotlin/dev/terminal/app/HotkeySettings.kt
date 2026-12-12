@@ -40,6 +40,8 @@ import dev.terminal.app.ui.LocalPageSnackbar
 import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsGroup
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.TextEntryAlertDialog
 import dev.terminal.app.ui.settingsItemSurface
@@ -289,8 +291,8 @@ internal fun HotkeySettings(preferences: SharedPreferences, onBack: () -> Unit) 
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it }.verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).onGloballyPositioned { viewport = it }.verticalScroll(scrollState)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SettingsDescription(stringResource(R.string.settings_hotkeys_description))
             Column(Modifier.fillMaxWidth()) {

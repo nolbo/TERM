@@ -214,11 +214,11 @@ internal fun SettingsEditorPage(title: String, description: String, error: Strin
                 }
             }
         }) { padding ->
-        // The scaffold's padding already reserves the floating toolbar and the keyboard.
-        Column(Modifier.fillMaxSize().padding(padding)
+        // Scrolled content reserves the floating toolbar so rows stay visible around it.
+        Column(Modifier.fillMaxSize().padding(padding.scrollViewport())
             .onGloballyPositioned { coordinates -> reorder?.onViewport?.invoke(coordinates.boundsInRoot()) }
             .verticalScroll(reorder?.scroll ?: rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SettingsDescription(description)
             content()

@@ -45,6 +45,8 @@ import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.settingsItemColor
 import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.terminalListItemShapes
@@ -65,8 +67,8 @@ internal fun ToolbarSettings(preferences: SharedPreferences, onBack: () -> Unit,
         floatingActionButton = {
             SettingsEditFab(editing, { editing = it })
         }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }.verticalScroll(scroll)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).onGloballyPositioned { viewport = it.boundsInRoot() }.verticalScroll(scroll)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ListItem(onClick = { update(config.copy(enabled = !config.enabled)) },
                 trailingContent = { Switch(config.enabled, onCheckedChange = null) },

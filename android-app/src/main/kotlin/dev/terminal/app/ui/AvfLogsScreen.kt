@@ -58,9 +58,9 @@ internal fun AvfLogsScreen(snapshot: ConnectionLogSnapshot?, loading: Boolean, c
                     onClick = { confirmingClear = true })
             }
         }) { padding ->
-        // The scaffold's padding already reserves the floating toolbar and the keyboard.
-        LazyColumn(Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        // Scrolled content reserves the floating toolbar so rows stay visible around it.
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { SettingsDescription(stringResource(R.string.avf_logs_description)) }
             item { SettingsGroup {

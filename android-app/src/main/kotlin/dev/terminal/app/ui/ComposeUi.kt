@@ -29,6 +29,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -198,6 +199,32 @@ fun DroidTheme(
  */
 internal val LocalSettingsHeaderHeight = staticCompositionLocalOf { 0.dp }
 
+/**
+ * Part of a [SettingsPageScaffold] page's bottom padding that a scrolling container moves inside
+ * its scroll (see [scrollViewport]): the floating toolbar/FAB band and the navigation bar below it.
+ * Rows then stay visible around and under the toolbar instead of stopping above a blank band. Zero
+ * without a toolbar and while the keyboard is open, so a focused field is still brought into view
+ * above the toolbar.
+ */
+internal val LocalSettingsToolbarInset = compositionLocalOf { 0.dp }
+
+/**
+ * Viewport padding for a scrolling container in a [SettingsPageScaffold]: this padding without
+ * [LocalSettingsToolbarInset]. Add that inset to the bottom of the scrolled content (after
+ * `verticalScroll`, or in a `LazyColumn`'s `contentPadding`) so the last row still clears the toolbar.
+ */
+@Composable
+@ReadOnlyComposable
+internal fun PaddingValues.scrollViewport(): PaddingValues {
+    val direction = LocalLayoutDirection.current
+    return PaddingValues(
+        start = calculateStartPadding(direction),
+        top = calculateTopPadding(),
+        end = calculateEndPadding(direction),
+        bottom = (calculateBottomPadding() - LocalSettingsToolbarInset.current).coerceAtLeast(0.dp),
+    )
+}
+
 /** Gap between the last scrollable content and the top of a floating toolbar or FAB. */
 private val FloatingContentGap = 16.dp
 
@@ -215,8 +242,10 @@ internal fun settingsContentBottom(systemBottom: Float, imeBottom: Float, fabTop
  *
  * The [PaddingValues] given to [content] already include the navigation bar, the keyboard (IME)
  * and, when [floatingActionButton] draws something, the floating toolbar/FAB plus a 16dp gap,
- * so the last row is never covered. Apply it with `Modifier.padding(padding)` on the scrolling
- * container; do not add `imePadding()` or a manual `FloatingToolbarDefaults.ContainerSize` margin.
+ * so the last row is never covered. A scrolling container applies `padding.scrollViewport()` and
+ * adds [LocalSettingsToolbarInset] to its scrolled content's bottom, so content scrolls visibly
+ * under the floating toolbar and the navigation bar; a non-scrolling page may use `padding` as is.
+ * Do not add `imePadding()` or a manual `FloatingToolbarDefaults.ContainerSize` margin.
  *
  * Snackbars appear above the floating toolbar and the keyboard. [content] and
  * [floatingActionButton] can reach them through [LocalPageSnackbar]. [snackbarMessage] is shown
@@ -279,7 +308,10 @@ fun SettingsPageScaffold(
     val contentBottom = settingsContentBottom(systemBottom.value, imeBottom.value, fabTopFromBottom?.value,
         FloatingContentGap.value).dp
     val snackbarBottom = settingsContentBottom(systemBottom.value, imeBottom.value, fabTopFromBottom?.value, 0f).dp
-    CompositionLocalProvider(LocalPageSnackbar provides pageSnackbar, LocalSettingsHeaderHeight provides smallHeaderHeight) {
+    // With the keyboard open the viewport keeps ending above the lifted toolbar for focused fields.
+    val toolbarInset = if (fabTopFromBottom == null || imeBottom > systemBottom) 0.dp else contentBottom
+    CompositionLocalProvider(LocalPageSnackbar provides pageSnackbar, LocalSettingsHeaderHeight provides smallHeaderHeight,
+        LocalSettingsToolbarInset provides toolbarInset) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .onGloballyPositioned { pageBottomPx = (it.positionInRoot().y + it.size.height).roundToInt() }
         .semantics { isTraversalGroup = true }) {
@@ -726,10 +758,10 @@ internal fun CrashScreen(onBack: () -> Unit, report: String, onCopy: (PageSnackb
             }
         },
     ) { padding ->
-        // The scaffold's padding already reserves the floating toolbar.
+        // Scrolled content reserves the floating toolbar so it stays visible around the toolbar.
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            Modifier.fillMaxSize().padding(padding.scrollViewport()).verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(stringResource(if (installFailure) R.string.install_report_intro else R.string.crash_report_intro), modifier = Modifier.padding(horizontal = 4.dp),

@@ -268,8 +268,8 @@ internal fun WorkspacesScreen(state: WorkspaceRegistry.State?, error: String?, c
     SettingsPageScaffold(stringResource(R.string.workspaces_title), onBack, floatingActionButton = {
         if (state?.workspaces?.isNotEmpty() == true) dev.terminal.app.SettingsEditFab(editing, { editing = it }, enabled = enabled)
     }, snackbarMessage = error.takeIf { state != null }, onSnackbarMessageShown = onErrorShown) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() }
-            .verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
+        Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).onGloballyPositioned { viewport = it.boundsInRoot() }
+            .verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SettingsDescription(stringResource(if (editing) R.string.workspaces_edit_summary else R.string.workspaces_summary))
             if (state == null) {

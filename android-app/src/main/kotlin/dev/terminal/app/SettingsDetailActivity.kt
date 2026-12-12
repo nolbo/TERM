@@ -39,6 +39,8 @@ import dev.terminal.app.ui.settingsItemColor
 import dev.terminal.app.ui.SettingsChevron
 import dev.terminal.app.ui.LocalTerminalMonospaceFontFamily
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.SettingsTextEntryDialog
 import dev.terminal.app.ui.SettingsValueListItem
@@ -256,9 +258,9 @@ class SettingsDetailActivity : TerminalActivity() {
             if (fontEditAvailable) SettingsEditFab(editingFonts, { editingFonts = it })
         }, snackbarMessage = pageMessage, onSnackbarMessageShown = { pageMessage = null }) { padding ->
             LazyColumn(
-                Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() },
+                Modifier.fillMaxSize().padding(padding.scrollViewport()).onGloballyPositioned { viewport = it.boundsInRoot() },
                 state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 item {

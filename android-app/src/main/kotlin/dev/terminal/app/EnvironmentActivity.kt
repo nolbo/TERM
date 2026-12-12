@@ -46,6 +46,8 @@ import dev.terminal.app.ui.LocalPageSnackbar
 import dev.terminal.app.ui.SettingsDescription
 import dev.terminal.app.ui.SettingsOperationError
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.SettingsSectionTitle
 import dev.terminal.app.ui.SettingsTextEntryDialog
 import dev.terminal.app.ui.SettingsValueListItem
@@ -423,10 +425,10 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                     )
                 }
             }) { padding ->
-            // The scaffold's padding already reserves the floating toolbar or FAB and the keyboard.
-            LazyColumn(Modifier.fillMaxSize().padding(padding).onGloballyPositioned { viewport = it.boundsInRoot() },
+            // Scrolled content reserves the floating toolbar or FAB so rows stay visible around it.
+            LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()).onGloballyPositioned { viewport = it.boundsInRoot() },
                 state = scrollState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current)) {
                 item(key = "description") {
                     SettingsDescription(stringResource(if (selectedKey == null && editing) R.string.environments_edit_summary else R.string.storage_summary))
                 }
