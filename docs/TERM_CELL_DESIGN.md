@@ -44,7 +44,10 @@ TERM은 Material 3 Expressive(명시적 다크 색상표, Google Sans, `MotionSc
 | Prompt | `#F1F3F5 → #BFD3FF → #8AB4F8` | 로고, 화면당 하나의 주 동작(PromptButton) |
 | Signal | `#8AB4F8 → #7DE2D1` | 연결·진행 앞머리·활성 이음매 |
 | Ember | `#FFB4AB → #FF8A65` | 오류·주의 이음매 |
-| Stable / Preview / Debug / Dev | 채널 아이콘 색의 2단 확장 | 앱 정보·업데이트의 채널 배지 |
+| Stable | `#E3E4E8 → #B4BAC3` | 채널 배지 — 채널 색조만 남기고 채도를 낮춘 차분한 2단 그라데이션 |
+| Debug (main) | `#A9D8C4 → #8DB7C2` | 〃 |
+| Preview | `#E6BE9C → #CB9E92` | 〃 |
+| Debug (dev) | `#DDA3B4 → #A9A0CC` | 〃 |
 | Ambient wash | 상태 파랑 방사형, ≤ 8 % | 빈 화면·실행 화면의 넓은 표면 |
 
 규칙: 기본 방향 135°(위·시작 → 아래·끝, 프롬프트의 흐름), 본문 텍스트에 금지, 그라데이션 위 텍스트는
@@ -59,10 +62,10 @@ M3 Expressive spring 값을 재사용하고 동작별 이름만 붙인다. 새 �
 | --- | --- | --- |
 | link | 0.8 / 380 | default spatial |
 | break | 0.6 / 800 | fast spatial |
-| bloom (점→셀) | 0.55 / 500 | 유일하게 눈에 띄는 오버슈트 허용 |
-| collapse (셀→점) | 1.0 / 800 | 무반동 착지 |
+| bloom (점→셀) | 0.78 / 300 | 약 2 % 안착, 튕김 없음 |
+| collapse (셀→점) | 1.0 / 420 | 무반동 착지, bloom보다 약간 빠름 |
 | tint | 1.0 / 1600 | default effects |
-| stagger | 45 ms | 프롬프트 경로 순서(위 → 팁 → 아래 → 커서) |
+| stagger | 55 ms | 프롬프트 경로 순서(위 → 팁 → 아래 → 커서) |
 
 로딩을 제외하면 대기 중 반복 애니메이션은 없으며, 시스템 애니메이션 배율을 따른다.
 
@@ -76,9 +79,9 @@ M3 Expressive spring 값을 재사용하고 동작별 이름만 붙인다. 새 �
 | 컴포넌트 | 의미 | 대체/보완 대상 |
 | --- | --- | --- |
 | `PromptMark` | 매개변수형 글리프(link·bloom·fuse) | 정적 로고 |
-| `CellLoadingIndicator` | 붕괴 파동이 프롬프트를 따라 흐름 | M3 `LoadingIndicator`(동일 크기) |
-| `CellProgress` | 끝난 셀 융합 막대 · 진행 셀 bloom · 남은 셀 점 | 선형 progress |
-| `CellSteps` | 지난 단계 이음 · 현재 Signal 셀 · 다음 점 | 설치 단계 텍스트 |
+| `CellLoadingIndicator` | 제자리 점⇄셀 파동이 프롬프트를 따라 흐르고 커서는 길이만 변함 | M3 `LoadingIndicator`(동일 크기) |
+| `CellProgress` | 기존 둥근 막대 형태(인디케이터·간격·트랙·정지 점), 인디케이터는 점에서 시작, Signal은 앞머리만 | 선형 progress |
+| `CellSteps` | 크기로 상태 표현: 지난 단계 작은 셀 · 현재 테두리 두른 셀 · 다음 점, 중립색만 사용, 선택적 라벨 | 설치 단계 텍스트 |
 | `LinkIndicator` | 두 셀과 이음매로 연결 상태 | 상태 텍스트·아이콘 |
 | `ReadyIndicator` | 커서(입력 대기) ⇄ 말줄임(실행 중) | 세션 탭 상태 |
 | `PromptButton` | 화면당 하나의 Prompt 그라데이션 주 동작 | 빈 화면 **새 세션** |
@@ -86,6 +89,13 @@ M3 Expressive spring 값을 재사용하고 동작별 이름만 붙인다. 새 �
 | `CellNavBar` | 셀 인디케이터가 점으로 접히고 피어남 | (데모 탐색용) |
 
 시안: 실행 시퀀스, 빈 화면, 터미널(셀 커서·extra key), 실행환경 설치, 설정.
+
+### 실행 시퀀스
+
+프롬프트의 각 셀은 **자기 자리에서** 점으로 나타나(ease-out) 사각형으로 자란다(ease-in-out, 셀당 55 ms 간격).
+셀이 흩어졌다 모이는 이동은 없다. 이음은 별도 단계가 아니라 이웃 셀의 실제 겹침량에서 계산되므로,
+모서리가 닿기 직전 목이 부풀고 겹침이 0.1c에 이르면 맞닿은 모서리가 각지며 필렛이 채워진다.
+밑줄은 점 하나가 한 번의 동작으로 막대로 늘어나며, 셀 분리·융합 같은 다단계 연출은 쓰지 않는다.
 
 ## 6. 대안과 판단
 

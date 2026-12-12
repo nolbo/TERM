@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,20 +78,20 @@ private fun bump(phase: Float, width: Float = 0.38f): Float {
 }
 
 /**
- * Brand loading indicator: a collapse wave travels down the prompt — each cell retracts to a
- * dot and blooms back — while the cursor briefly turns into an ellipsis. It is the TERM
- * counterpart of M3's shape-morphing LoadingIndicator and uses the same 48 dp default size.
+ * Brand loading indicator: a soft collapse wave travels down the prompt — each cell retracts
+ * toward a dot in its own slot and blooms back, joints releasing and re-forming as it passes —
+ * while the cursor only breathes in length. Same 48 dp default as M3's LoadingIndicator.
  */
 @Composable
 fun CellLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 48.dp, gradient: TermGradient = TermGradient.Prompt) {
     val transition = rememberInfiniteTransition(label = "cell-loading")
-    val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1900, easing = LinearEasing)), label = "phase")
+    val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "phase")
     Canvas(modifier.size(size).semantics { contentDescription = "불러오는 중" }) {
         val layout = glyphLayout(0.15f)
-        val bloom = List(5) { i -> 1f - 0.92f * bump(phase - i * 0.085f) }
-        val bar = bump(phase - 0.45f, 0.5f)
+        val bloom = List(5) { i -> 1f - 0.85f * bump(phase - i * 0.07f, 0.5f) }
+        val cursor = 1f - 0.22f * bump(phase - 0.42f, 0.5f)
         drawPromptGlyph(
-            GlyphState(link = 1f, bloom = bloom, barFuse = 1f - bar, barBloom = 1f - bar * 0.9f),
+            GlyphState(link = 1f, bloom = bloom, barReveal = cursor),
             gradient.brush(layout.size, origin = layout.origin), layout = layout,
         )
     }
@@ -138,75 +139,103 @@ fun ReadyIndicator(busy: Boolean, modifier: Modifier = Modifier, height: Dp = 12
 }
 
 /**
- * Determinate progress as cells: finished cells fuse into one bar (Prompt gradient, Signal at the
- * front), the active cell blooms from a dot as its share completes, pending cells stay dots.
+ * Determinate progress in the familiar rounded form (M3 linear progress anatomy): a pill
+ * indicator, a gap, a pill track and a stop dot at the end. TERM adds two things only: the
+ * indicator starts life as a dot and stretches into the pill, and Signal blue appears only at
+ * its leading end.
  */
 @Composable
-fun CellProgress(progress: Float, modifier: Modifier = Modifier, cells: Int = 12, height: Dp = 14.dp) {
+fun CellProgress(progress: Float, modifier: Modifier = Modifier, thickness: Dp = 8.dp) {
     val animated by animateFloatAsState(progress.coerceIn(0f, 1f), TermMotion.link(), label = "progress")
-    val pending = MaterialTheme.colorScheme.outlineVariant
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
     val done = MaterialTheme.colorScheme.onSurface
-    Canvas(modifier.height(height).semantics { contentDescription = "진행률 ${(progress * 100).toInt()}%" }) {
-        val gap = 0.32f
-        val unit = min(size.height, size.width / (cells + (cells - 1) * gap))
-        val pitch = (1f + gap) * unit
-        val y0 = (size.height - unit) / 2f
-        val exact = animated * cells
-        val finished = floor(exact).toInt().coerceAtMost(cells)
-        val fraction = exact - finished
-        val r = CornerRadius(TermCell.Corner * unit)
-        // Pending and active cells.
-        for (k in finished until cells) {
-            val b = if (k == finished) fraction else 0f
-            val s = lerp(TermCell.Dot, 1f, b) * unit
-            val color = if (k == finished && b > 0f) TermColors.StatusBlue else pending
-            drawRoundRect(color, Offset(k * pitch + (unit - s) / 2f, y0 + (unit - s) / 2f), Size(s, s), CornerRadius(min(r.x, s / 2f)))
+    Canvas(modifier.height(thickness).semantics { contentDescription = "진행률 ${(progress * 100).toInt()}%" }) {
+        val h = size.height
+        val gap = 4.dp.toPx()
+        val radius = CornerRadius(h / 2f)
+        val stop = h * 0.5f
+        val end = if (animated <= 0f) 0f else (animated * size.width).coerceIn(h, size.width)
+        val trackStart = if (end > 0f) end + gap else 0f
+        if (trackStart < size.width - h * 0.5f) {
+            drawRoundRect(track, Offset(trackStart, 0f), Size(size.width - trackStart, h), radius)
+            // Stop indicator: the destination is a dot.
+            drawCircle(done.copy(alpha = 0.55f), stop / 2f, Offset(size.width - h / 2f, h / 2f))
         }
-        if (finished > 0) {
-            val bridge = if (finished < cells) gap * unit * smoothstep(0.8f, 1f, fraction) else 0f
-            val width = (finished - 1) * pitch + unit + bridge
+        if (end > 0f) {
             val brush = Brush.horizontalGradient(
-                0f to done.copy(alpha = 0.92f), 0.72f to TermColors.Ice, 1f to TermColors.StatusBlue,
-                startX = 0f, endX = width,
+                0f to done.copy(alpha = 0.92f), 0.78f to TermColors.Ice, 1f to TermColors.StatusBlue,
+                startX = 0f, endX = end,
             )
-            drawRoundRect(brush, Offset(0f, y0), Size(width, unit), r)
+            drawRoundRect(brush, Offset.Zero, Size(end, h), radius, alpha = smoothstep(0f, 0.02f, animated))
         }
     }
 }
 
-/** Steps as cells: done = linked cells, current = Signal cell, upcoming = dots. */
+/**
+ * Steps as cells on a hairline: past steps are small neutral cells, the current step is a full
+ * cell in primary with a quiet ring, upcoming steps are dots. Size carries the state; colour stays
+ * within the neutral roles so the stepper never competes with the screen's one accent.
+ */
 @Composable
-fun CellSteps(count: Int, current: Int, modifier: Modifier = Modifier, unitDp: Dp = 14.dp) {
-    val done = MaterialTheme.colorScheme.onSurface
-    val pending = MaterialTheme.colorScheme.outlineVariant
-    val blooms = List(count) { i ->
-        animateFloatAsState(if (i <= current) 1f else 0f, if (i <= current) TermMotion.bloom() else TermMotion.collapse(), label = "step$i")
+fun CellSteps(
+    count: Int,
+    current: Int,
+    modifier: Modifier = Modifier,
+    labels: List<String>? = null,
+    node: Dp = 14.dp,
+) {
+    val cs = MaterialTheme.colorScheme
+    val scales = List(count) { i ->
+        val target = when { i < current -> 0.62f; i == current -> 1f; else -> TermCell.Dot }
+        val growing = i <= current
+        animateFloatAsState(target, if (growing) TermMotion.bloom() else TermMotion.collapse(), label = "step$i")
     }
-    val links = List(count) { i ->
-        animateFloatAsState(if (i < current) 1f else 0f, TermMotion.link(), label = "link$i")
+    val colors = List(count) { i ->
+        animateColorAsState(
+            when { i < current -> cs.onSurfaceVariant; i == current -> cs.primary; else -> cs.outline.copy(alpha = 0.7f) },
+            TermMotion.tint(), label = "stepColor$i",
+        )
     }
-    Canvas(modifier.height(unitDp).width(unitDp * (count + (count - 1) * 0.9f))) {
-        val unit = size.height
-        val pitch = 1.9f * unit
-        val r = TermCell.Corner * unit
-        for (i in 0 until count) {
-            if (i < count - 1) {
-                val l = links[i].value
-                if (l > 0.01f) {
-                    val x0 = i * pitch + unit; val w = (pitch - unit) * l
-                    drawRoundRect(done, Offset(x0 - r, unit * 0.3f), Size(w + r, unit * 0.4f), CornerRadius(unit * 0.2f))
-                }
+    val fills = List(count - 1) { i -> animateFloatAsState(if (i < current) 1f else 0f, TermMotion.link(), label = "line$i") }
+    val ring by animateFloatAsState(if (current in 0 until count) 1f else 0f, TermMotion.tint(), label = "ring")
+    val ringIndex = current.coerceIn(0, count - 1)
+    androidx.compose.foundation.layout.Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(node + 10.dp)) {
+            val slot = size.width / count
+            val cy = size.height / 2f
+            val n = node.toPx()
+            val line = 2.dp.toPx()
+            val gap = 8.dp.toPx()
+            for (i in 0 until count - 1) {
+                val x0 = slot * (i + 0.5f) + n / 2f + gap
+                val x1 = slot * (i + 1.5f) - n / 2f - gap
+                if (x1 <= x0) continue
+                drawRoundRect(cs.outlineVariant, Offset(x0, cy - line / 2f), Size(x1 - x0, line), CornerRadius(line / 2f))
+                val f = fills[i].value
+                if (f > 0.01f) drawRoundRect(cs.onSurfaceVariant.copy(alpha = 0.7f), Offset(x0, cy - line / 2f),
+                    Size((x1 - x0) * f, line), CornerRadius(line / 2f))
             }
-            val b = blooms[i].value
-            val s = lerp(TermCell.Dot, 1f, b) * unit
-            val color = when {
-                i == current -> null
-                i < current -> done
-                else -> pending
+            val r = TermCell.Corner * n
+            if (ring > 0.01f) {
+                val rs = n + 8.dp.toPx()
+                val c = Offset(slot * (ringIndex + 0.5f), cy)
+                drawRoundRect(cs.outline.copy(alpha = 0.45f * ring), c - Offset(rs / 2f, rs / 2f), Size(rs, rs),
+                    CornerRadius(TermCell.Corner * rs), style = Stroke(1.dp.toPx()))
             }
-            val topLeft = Offset(i * pitch + (unit - s) / 2f, (unit - s) / 2f)
-            if (color == null) drawRoundRect(TermGradient.Signal.brush(Size(s, s), origin = topLeft), topLeft, Size(s, s), CornerRadius(min(r, s / 2)))
-            else drawRoundRect(color, topLeft, Size(s, s), CornerRadius(min(r, s / 2)))
+            for (i in 0 until count) {
+                val s = n * scales[i].value
+                val c = Offset(slot * (i + 0.5f), cy)
+                drawRoundRect(colors[i].value, c - Offset(s / 2f, s / 2f), Size(s, s), CornerRadius(min(r, s / 2f)))
+            }
+        }
+        if (labels != null) Row(Modifier.fillMaxWidth()) {
+            labels.forEachIndexed { i, label ->
+                Text(
+                    label, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (i == current) cs.onSurface else cs.onSurfaceVariant,
+                )
+            }
         }
     }
 }

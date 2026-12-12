@@ -106,10 +106,12 @@ enum class TermGradient(val label: String, val stops: List<Color>, val role: Str
         "연결 · 진행 · 활성 이음매"),
     Ember("Ember", listOf(Color(0xFFFFB4AB), TermColors.Coral),
         "오류 · 주의 이음매"),
-    Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFF9AA0A6)), "정식 채널 배지"),
-    Debug("Debug", listOf(TermColors.Phosphor, Color(0xFF00C2FF)), "main/debug 채널 배지"),
-    Preview("Preview", listOf(TermColors.Ember, Color(0xFFFF3D6E)), "프리릴리즈 채널 배지"),
-    Dev("Dev", listOf(TermColors.Rose, TermColors.Violet), "dev/debug 채널 배지");
+    // Channel badges keep each channel's hue but drop its neon chroma: low-saturation,
+    // near-equal lightness stops so a badge reads as a tint, not a highlight.
+    Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFFB4BAC3)), "정식 채널 배지"),
+    Debug("Debug", listOf(Color(0xFFA9D8C4), Color(0xFF8DB7C2)), "main/debug 채널 배지"),
+    Preview("Preview", listOf(Color(0xFFE6BE9C), Color(0xFFCB9E92)), "프리릴리즈 채널 배지"),
+    Dev("Dev", listOf(Color(0xFFDDA3B4), Color(0xFFA9A0CC)), "dev/debug 채널 배지");
 
     /** Gradients run along the prompt's flow: 135° (top-start to bottom-end) by default. */
     fun brush(size: Size, angleDegrees: Float = 135f, origin: Offset = Offset.Zero): Brush {
@@ -141,14 +143,14 @@ object TermMotion {
     fun <T> link(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
     /** A joint releases: fast spatial, decisive. */
     fun <T> breakApart(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.6f, stiffness = 800f)
-    /** Dot to cell: corners part and edges grow — the only motion allowed to overshoot visibly. */
-    fun <T> bloom(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.55f, stiffness = 500f)
-    /** Cell to dot: edges retract, critically damped so the dot lands without wobble. */
-    fun <T> collapse(): FiniteAnimationSpec<T> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 800f)
+    /** Dot to cell: corners part and edges grow; a soft settle (≈2 % overshoot), never a bounce. */
+    fun <T> bloom(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.78f, stiffness = 300f)
+    /** Cell to dot: edges retract and the corners meet; critically damped, slightly quicker than bloom. */
+    fun <T> collapse(): FiniteAnimationSpec<T> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f)
     /** Colour and gradient changes: default effects. */
     fun <T> tint(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 1600f)
     /** Delay between neighbouring cells along the prompt path. */
-    const val StaggerMillis = 45
+    const val StaggerMillis = 55
 }
 
 val LocalMonoFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }

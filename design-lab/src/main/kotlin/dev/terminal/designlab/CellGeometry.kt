@@ -80,13 +80,15 @@ class CellPath(private val unit: Float, private val origin: Offset) {
  * [bloom] per chevron cell, 1 = cell, 0 = dot (corners meet).
  * [barFuse] 1 = one underscore bar, 0 = three separate cells.
  * [barBloom] 1 = cells, 0 = three dots — the cursor becomes an ellipsis.
+ * [barReveal] 0 = no bar, 1 = full bar; used for the launch so the cursor arrives in one move.
  */
 data class GlyphState(
     val link: Float = 1f,
     val bloom: List<Float> = List(5) { 1f },
     val barFuse: Float = 1f,
     val barBloom: Float = 1f,
-    val barVisible: Float = 1f,
+    /** < 1 replaces the three-cell bar with a single dot that stretches into the bar. */
+    val barReveal: Float = 1f,
 )
 
 data class GlyphLayout(val unit: Float, val origin: Offset) {
@@ -111,7 +113,16 @@ private fun chevronSlots(link: Float): List<Slot> {
     return TermCell.Chevron.map { (c, r) -> Slot(anchor + (c - 2) * pitch, anchor + (r - 2) * pitch) }
 }
 
-/** Draws the glyph; returns seam dot centres (cell units) for callers that decorate them. */
+/** Smooth ease used by one-shot reveals: no overshoot, gentle in and out. */
+fun easeInOut(x: Float): Float {
+    val t = x.coerceIn(0f, 1f)
+    return if (t < 0.5f) 4f * t * t * t else 1f - (-2f * t + 2f).let { it * it * it } / 2f
+}
+
+/**
+ * Draws the glyph. Joints are derived from the real overlap of neighbouring cells, so a joint
+ * forms by itself whenever two cells grow (bloom) or move (link) far enough to share a corner.
+ */
 fun DrawScope.drawPromptGlyph(
     state: GlyphState,
     brush: Brush,
@@ -121,16 +132,19 @@ fun DrawScope.drawPromptGlyph(
 ) {
     val cp = CellPath(layout.unit, layout.origin)
     val slots = chevronSlots(state.link)
-    val joinT = smoothstep(0.55f, 1f, state.link)
-    val filletT = smoothstep(0.85f, 1f, state.link)
+    val pitch = lerp(1.3f, TermCell.Pitch, state.link)
+    val sizes = state.bloom.map { lerp(TermCell.Dot, 1f, it) }
     val seams = mutableListOf<Offset>()
 
-    // Facing corners square off as the joint closes; all other corners keep the 0.2c radius.
+    // ov: how far two facing corners overlap (0.1c in the icon, negative while apart).
+    val overlap = FloatArray(4) { i -> (sizes[i] + sizes[i + 1]) / 2f - pitch }
+    val join = FloatArray(4) { i -> smoothstep(0f, TermCell.Overlap, overlap[i]) }
+
+    // Facing corners square off as the overlap closes; every other corner keeps 0.2c.
     val corners = MutableList(5) { floatArrayOf(TermCell.Corner, TermCell.Corner, TermCell.Corner, TermCell.Corner) }
     for (i in 0 until 4) {
         val dx = TermCell.Chevron[i + 1].first - TermCell.Chevron[i].first
-        val bothBloomed = min(state.bloom[i], state.bloom[i + 1])
-        val rj = TermCell.Corner * (1f - joinT * smoothstep(0.9f, 1f, bothBloomed))
+        val rj = TermCell.Corner * (1f - join[i])
         if (dx > 0) { corners[i][2] = rj; corners[i + 1][0] = rj } else { corners[i][3] = rj; corners[i + 1][1] = rj }
     }
     slots.forEachIndexed { i, s ->
@@ -138,38 +152,47 @@ fun DrawScope.drawPromptGlyph(
         cp.bloomCell(s.x, s.y, state.bloom[i], Corners(c[0], c[1], c[2], c[3]))
     }
     for (i in 0 until 4) {
-        val p = slots[i]; val q = slots[i + 1]
         val dx = TermCell.Chevron[i + 1].first - TermCell.Chevron[i].first
-        val bothBloomed = smoothstep(0.9f, 1f, min(state.bloom[i], state.bloom[i + 1]))
-        val f = TermCell.Fillet * filletT * bothBloomed
-        val pr = p.x + 1f; val pb = p.y + 1f
+        val p = slots[i]; val q = slots[i + 1]
+        val hp = sizes[i] / 2f; val hq = sizes[i + 1] / 2f
+        val pl = p.x + 0.5f - hp; val pr = p.x + 0.5f + hp; val pb = p.y + 0.5f + hp
+        val ql = q.x + 0.5f - hq; val qr = q.x + 0.5f + hq; val qt = q.y + 0.5f - hq
+        val f = TermCell.Fillet * smoothstep(0.35f, 1f, join[i])
         if (dx > 0) {
-            cp.fillet(pr, q.y, 1f, 0f, 0f, -1f, f)
-            cp.fillet(q.x, pb, -1f, 0f, 0f, 1f, f)
-            seams += Offset((pr + q.x) / 2f, (pb + q.y) / 2f)
+            if (overlap[i] > 0f) { cp.fillet(pr, qt, 1f, 0f, 0f, -1f, f); cp.fillet(ql, pb, -1f, 0f, 0f, 1f, f) }
+            seams += Offset((pr + ql) / 2f, (pb + qt) / 2f)
         } else {
-            cp.fillet(p.x, q.y, -1f, 0f, 0f, -1f, f)
-            cp.fillet(q.x + 1f, pb, 1f, 0f, 0f, 1f, f)
-            seams += Offset((p.x + q.x + 1f) / 2f, (pb + q.y) / 2f)
+            if (overlap[i] > 0f) { cp.fillet(pl, qt, -1f, 0f, 0f, -1f, f); cp.fillet(qr, pb, 1f, 0f, 0f, 1f, f) }
+            seams += Offset((pl + qr) / 2f, (pb + qt) / 2f)
         }
-        // The neck: a glyph-coloured bead that swells into the joint as the cells meet.
-        val neck = smoothstep(0.35f, 0.95f, state.link) * bothBloomed
+        // The neck: a bead that swells just before the corners meet, so contact is never a hard pop.
+        val neck = smoothstep(-0.07f, 0.05f, overlap[i])
         if (neck > 0f) cp.dot(seams.last().x, seams.last().y, 0.16f * neck)
     }
 
-    // The underscore: three cells that fuse into one bar, or retract into an ellipsis.
-    if (state.barVisible > 0f) {
+    val barY = slots[4].y
+    val barX = slots[2].x + 1f
+    if (state.barReveal < 1f) {
+        // Reveal: one dot appears where the cursor starts and stretches into the bar in a single move.
+        val r = state.barReveal
+        if (r > 0f) {
+            val appear = smoothstep(0f, 0.2f, r)
+            val grow = easeInOut((r - 0.1f) / 0.9f)
+            val h = lerp(TermCell.Dot, 1f, grow) * appear
+            val w = lerp(TermCell.Dot, 3f, grow) * appear
+            cp.cell(barX, barY + (1f - h) / 2f, w, h, Corners.all(TermCell.Corner))
+        }
+    } else {
+        // The underscore: three cells that fuse into one bar, or retract into an ellipsis.
         val gap = lerp(0.28f, 0f, state.barFuse)
         val inner = TermCell.Corner * (1f - smoothstep(0.6f, 1f, state.barFuse) * smoothstep(0.9f, 1f, state.barBloom))
-        val barY = slots[4].y
-        val barX = slots[2].x + 1f + lerp(0.25f, 0f, state.barFuse)
+        val x0 = barX + lerp(0.25f, 0f, state.barFuse)
         for (k in 0 until 3) {
             val corners3 = Corners(
                 tl = if (k == 0) TermCell.Corner else inner, tr = if (k == 2) TermCell.Corner else inner,
                 br = if (k == 2) TermCell.Corner else inner, bl = if (k == 0) TermCell.Corner else inner,
             )
-            val b = lerp(-TermCell.Dot / (1f - TermCell.Dot), state.barBloom, state.barVisible).coerceAtMost(1.2f)
-            cp.bloomCell(barX + k * (1f + gap), barY, b, corners3)
+            cp.bloomCell(x0 + k * (1f + gap), barY, state.barBloom.coerceAtMost(1.2f), corners3)
         }
     }
     drawPath(cp.path, brush)

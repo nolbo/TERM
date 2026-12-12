@@ -128,29 +128,26 @@ fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, range:
     }
 }
 
-private fun easeOutBack(x: Float): Float {
-    val c1 = 1.70158f; val c3 = c1 + 1f
-    val t = x - 1f
-    return 1f + c3 * t * t * t + c1 * t * t
-}
-
-/** The launch sequence: dots appear, bloom into cells, link into the prompt, the cursor fuses. */
+/**
+ * The launch sequence. Every prompt cell stays in its own slot: a dot appears, then grows into
+ * a cell; neighbours join by themselves the moment their corners overlap. The cursor follows as
+ * a single dot stretching into the bar.
+ */
 fun launchState(t: Float): GlyphState {
     fun seg(a: Float, b: Float) = ((t - a) / (b - a)).coerceIn(0f, 1f)
     // Negative bloom shrinks a dot below 0.4c; at -0.67 it has not appeared yet.
     val hidden = -TermCell.Dot / (1f - TermCell.Dot)
     val bloom = List(5) { i ->
-        val appear = seg(0.02f + i * 0.04f, 0.16f + i * 0.04f)
-        val grow = seg(0.22f + i * 0.045f, 0.46f + i * 0.045f)
-        if (grow > 0f) easeOutBack(grow) else hidden * (1f - easeOutBack(appear))
+        val local = seg(0.04f + i * 0.075f, 0.50f + i * 0.075f)
+        if (local < 0.28f) {
+            // Appear: the dot scales in and settles (ease-out ends at rest, a natural beat).
+            val a = local / 0.28f
+            hidden * (1f - (1f - (1f - a) * (1f - a) * (1f - a)))
+        } else {
+            easeInOut((local - 0.28f) / 0.72f)
+        }
     }
-    return GlyphState(
-        link = easeOutBack(seg(0.52f, 0.78f)),
-        bloom = bloom,
-        barVisible = seg(0.66f, 0.74f),
-        barBloom = easeOutBack(seg(0.72f, 0.88f)),
-        barFuse = easeOutBack(seg(0.82f, 0.98f)),
-    )
+    return GlyphState(link = 1f, bloom = bloom, barReveal = seg(0.60f, 0.94f))
 }
 
 /** Plays [launchState] once per [replayKey]. */
@@ -333,13 +330,13 @@ fun MotionPage() {
         }
 
         var bloomed by remember { mutableStateOf(true) }
-        SpecCard("점 ⇄ 셀 (양방향)", caption = "Bloom: 점의 네 모서리가 갈라지며 변이 자란다(유일하게 눈에 띄는 오버슈트 허용). Collapse: 변이 걷히고 모서리가 만나 점에 착지한다(무반동).") {
+        SpecCard("점 ⇄ 셀 (양방향)", caption = "Bloom: 점의 네 모서리가 갈라지며 변이 자라고 부드럽게 자리 잡는다(약 2% 안착). Collapse: 변이 걷히고 모서리가 만나 점에 무반동으로 내려앉는다. 반경은 끝까지 0.2c로 고정.") {
             Box(Modifier.fillMaxWidth().height(140.dp).clickable { bloomed = !bloomed }, contentAlignment = Alignment.Center) {
                 CellGrid(bloomed)
             }
             FilledTonalButton(onClick = { bloomed = !bloomed }, shapes = ButtonDefaults.shapes()) { Text(if (bloomed) "점으로" else "셀로") }
-            TokenRow("bloom", "spring 0.55 / 500")
-            TokenRow("collapse", "spring 1.0 / 800")
+            TokenRow("bloom", "spring 0.78 / 300")
+            TokenRow("collapse", "spring 1.0 / 420")
             TokenRow("stagger", "${TermMotion.StaggerMillis}ms", "프롬프트 경로(위→팁→아래) 순서")
         }
 
@@ -353,7 +350,7 @@ fun MotionPage() {
             FilledTonalButton(onClick = { busy = !busy }, shapes = ButtonDefaults.shapes()) { Text(if (busy) "완료" else "실행") }
         }
 
-        SpecCard("로딩", caption = "붕괴 파동이 프롬프트를 따라 흐르고 커서가 잠깐 말줄임이 된다. 위치와 크기는 M3 LoadingIndicator와 동일하게 교체할 수 있다.") {
+        SpecCard("로딩", caption = "각 셀이 제자리에서 점으로 접혔다 피어나는 파동이 프롬프트를 따라 흐르고, 이음은 파동이 지날 때 풀렸다 다시 이어진다. 커서는 길이만 숨 쉬듯 변한다. M3 LoadingIndicator와 같은 크기로 교체할 수 있다.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CellLoadingIndicator(size = 64.dp)
@@ -451,7 +448,7 @@ fun ColorPage() {
             Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.background)
                 .drawBehind { drawRect(ambientWash(size)) }.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)))
         }
-        SpecCard("채널 배지", caption = "빌드 채널의 아이콘 색을 두 정지점 그라데이션으로 확장했다. 앱 정보·업데이트 화면에서만 쓴다.") {
+        SpecCard("채널 배지", caption = "채널 아이콘의 색조만 남기고 채도를 낮춘, 밝기가 비슷한 두 정지점 그라데이션. 강조가 아니라 옅은 색감으로 읽힌다. 앱 정보·업데이트 화면에서만 쓴다.") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChannelBadge(TermGradient.Stable, "TERM")
                 ChannelBadge(TermGradient.Preview, "Preview")
@@ -511,14 +508,14 @@ fun ComponentsPage() {
                 OutlinedButton(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("Outlined") }
             }
         }
-        SpecCard("CellProgress", caption = "끝난 셀은 하나의 막대로 융합되고, 진행 중인 셀은 점에서 피어나며, 남은 셀은 점으로 기다린다. Signal은 앞머리에만.") {
+        SpecCard("CellProgress", caption = "익숙한 둥근 막대 형태를 유지한다. 인디케이터는 점에서 시작해 알약으로 늘어나고, 트랙 끝의 정지 점이 목적지를 표시한다. Signal은 앞머리에만.") {
             var p by remember { mutableFloatStateOf(0.42f) }
-            CellProgress(p, Modifier.fillMaxWidth(), cells = 20, height = 16.dp)
+            CellProgress(p, Modifier.fillMaxWidth())
             Slider(p, { p = it })
         }
-        SpecCard("CellSteps", caption = "지난 단계는 이어진 셀, 현재 단계는 Signal 셀, 다음 단계는 점.") {
+        SpecCard("CellSteps", caption = "크기로 상태를 말한다: 지난 단계는 작은 셀, 현재 단계는 고요한 테두리를 두른 온전한 셀, 다음 단계는 점. 색은 중립 역할 안에 머문다.") {
             var step by remember { mutableIntStateOf(1) }
-            CellSteps(5, step, unitDp = 18.dp)
+            CellSteps(5, step, Modifier.fillMaxWidth(), labels = listOf("준비", "다운로드", "검증", "압축 해제", "구성"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { step = max(0, step - 1) }, shapes = ButtonDefaults.shapes()) { Text("이전") }
                 FilledTonalButton(onClick = { step = (step + 1).coerceAtMost(4) }, shapes = ButtonDefaults.shapes()) { Text("다음") }

@@ -63,10 +63,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 private enum class Mock(val label: String, val note: String) {
-    Launch("실행", "점이 나타나 셀로 피어나고, 이어져 프롬프트가 되며, 마지막에 커서가 융합된다. 화면을 탭하면 다시 재생."),
+    Launch("실행", "각 셀이 제자리에서 점으로 나타나 사각형으로 자라고, 이웃과 모서리가 닿는 순간 저절로 이어진다. 커서는 점 하나가 한 번에 늘어나 완성된다. 화면을 탭하면 다시 재생."),
     Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊긴 채로 이음매만 은은히 빛난다. 새 세션을 누르면 셀이 이어지며 연결을 시작한다."),
     Terminal("터미널", "커서는 셀이다. 명령이 실행되는 동안 점으로 접히고, 탭의 상태는 LinkIndicator와 ReadyIndicator로. 캔버스를 탭해 실행을 흉내 낸다."),
-    Install("설치", "단계는 CellSteps, 바이트 진행은 CellProgress. 이 화면의 유일한 그라데이션은 진행의 앞머리다."),
+    Install("설치", "단계는 CellSteps, 바이트 진행은 둥근 CellProgress. 이 화면의 유일한 색 강조는 진행의 앞머리다."),
     Settings("설정", "기존 설정 골격(큰 제목, 28dp 그룹)을 유지하고, 선택된 실행환경에만 corner seam을 준다."),
 }
 
@@ -324,9 +324,9 @@ private fun InstallMock() {
                 }
                 LinkIndicator(if (step >= 4) LinkState.Connected else LinkState.Connecting, size = 22.dp)
             }
-            CellSteps(steps.size, step.coerceAtMost(steps.size - 1).let { if (step >= 4) 4 else it }, unitDp = 12.dp)
+            CellSteps(steps.size, step, Modifier.fillMaxWidth(), labels = steps, node = 12.dp)
             Text(if (step >= 4) "설치 완료" else "${steps[step]} 중", style = MaterialTheme.typography.titleSmall)
-            CellProgress(progress, Modifier.fillMaxWidth(), cells = 18, height = 12.dp)
+            CellProgress(progress, Modifier.fillMaxWidth())
             Row {
                 Text("${(progress * 524).toInt()} MB / 524 MB", style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMonoFamily.current),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
