@@ -25,7 +25,8 @@ internal fun InstallationProgress(
     status: String,
     active: Boolean,
     progress: RootlessProgressUi?,
-    note: String,
+    /** Omitted below an active environment-detail card's cancel button. */
+    note: String?,
     modifier: Modifier = Modifier,
     detail: String? = null,
     progressNote: String? = null,
@@ -79,7 +80,7 @@ internal fun InstallationProgress(
                 }
             }
             cancelError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
     if (onDismiss != null) {

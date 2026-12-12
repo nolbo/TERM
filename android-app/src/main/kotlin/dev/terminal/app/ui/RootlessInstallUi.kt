@@ -36,7 +36,7 @@ internal fun RootlessInstallProgress(
         progress = progress,
         note = when {
             active && onDismiss != null -> stringResource(R.string.install_background_note)
-            active -> stringResource(R.string.rootless_setup_description) + "\n\n" + stringResource(R.string.rootless_install_note)
+            active -> null
             wasCancelled -> stringResource(R.string.rootless_install_cancelled_note)
             error != null -> stringResource(R.string.rootless_install_note)
             progress?.phase == "READY" -> stringResource(R.string.rootless_install_complete_note)

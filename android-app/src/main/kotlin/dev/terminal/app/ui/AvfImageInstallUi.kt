@@ -60,7 +60,7 @@ internal fun AvfImageInstallProgress(snapshot: AvfImageInstallSnapshot, modifier
         detail = artifact,
         active = snapshot.active,
         progress = progress,
-        note = stringResource(if (snapshot.active) R.string.install_background_note
+        note = if (snapshot.active && onDismiss == null) null else stringResource(if (snapshot.active) R.string.install_background_note
             else if (snapshot.packageRefreshDeferred) R.string.avf_install_refresh_deferred_note
             else if (snapshot.state == AvfImageInstallState.SUCCEEDED) R.string.avf_install_complete_note
             else if (snapshot.state == AvfImageInstallState.CANCELLED) R.string.avf_install_cancelled_note

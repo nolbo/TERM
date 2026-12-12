@@ -82,7 +82,6 @@
     <string name="profile_installation_title">설치 후 실행</string>
     <string name="profile_installation_question">%1$s 실행환경에 %2$s이(가) 설치되어 있지 않습니다. 설치한 뒤 세션을 시작할까요?</string>
     <string name="avf_unavailable_default">지원 기기와 특권 AVF 제품 빌드가 필요합니다.</string>
-    <string name="rootless_setup_description">추가 권한이나 별도 파일 없이 선택한 Linux 배포판을 설치합니다.</string>
     <string name="rootless_setup_initial">설치 상태를 확인합니다.</string>
     <string name="rootless_installing">%1$s 실행환경 준비 중</string>
     <string name="rootless_install_detail">이미지와 배포판의 공식 기본 구성을 준비하고 있습니다. 기존 이미지는 보존하며 필요한 패키지와 설정을 보완합니다.</string>
