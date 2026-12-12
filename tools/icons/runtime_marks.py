@@ -156,9 +156,9 @@ def _gauss(points, sigma):
     return out
 
 
-def band_centreline(path):
+def band_centreline_points(path):
     """Centre line of a closed, band-shaped outline (a brush stroke): find the band's two folded
-    tips, walk both sides together and take the midpoints, then smooth into an open curve."""
+    tips, walk both sides together and take the midpoints, lightly smoothed."""
     from term_icon_library import flatten
     pts = flatten(path)
     if pts[0] == pts[-1]:
@@ -184,7 +184,10 @@ def band_centreline(path):
                 best, bd = jj, d
         j = best
         centre.append(((a[0] + side_b[j][0]) / 2, (a[1] + side_b[j][1]) / 2))
-    q = _gauss(centre, 22)[::10]
+    return _gauss(centre, 22)[::10]
+
+
+def _catmull_rom(q):
     out = f"M{_f(q[0][0])},{_f(q[0][1])}"
     for k in range(len(q) - 1):
         p0, p1, p2 = q[max(k - 1, 0)], q[k], q[k + 1]
@@ -193,6 +196,49 @@ def band_centreline(path):
         c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
         out += f"C{_f(c1[0])},{_f(c1[1])} {_f(c2[0])},{_f(c2[1])} {_f(p2[0])},{_f(p2[1])}"
     return out
+
+
+def smooth_spiral(points):
+    """Refit a spiral-shaped centre line as r(θ) = a + bθ + cθ² + dθ³ about the centre that fits best,
+    so the curve keeps the original's turns and proportions with no hand-drawn wobble."""
+    def solve(cx, cy):
+        theta, acc, prev = [], 0.0, None
+        for x, y in points:
+            ang = math.atan2(y - cy, x - cx)
+            if prev is not None:
+                d = (ang - prev + math.pi) % (2 * math.pi) - math.pi
+                acc += d
+            prev = ang
+            theta.append(acc)
+        r = [math.hypot(x - cx, y - cy) for x, y in points]
+        X = [[1, t, t * t, t ** 3] for t in theta]
+        M = [[sum(row[i] * row[j] for row in X) for j in range(4)] + [sum(X[k][i] * r[k] for k in range(len(X)))]
+             for i in range(4)]
+        for i in range(4):
+            piv = max(range(i, 4), key=lambda q: abs(M[q][i]))
+            M[i], M[piv] = M[piv], M[i]
+            for q in range(4):
+                if q != i:
+                    f = M[q][i] / M[i][i]
+                    M[q] = [M[q][j] - f * M[i][j] for j in range(5)]
+        coef = [M[i][4] / M[i][i] for i in range(4)]
+        err = sum((r[k] - sum(c * v for c, v in zip(coef, X[k]))) ** 2 for k in range(len(X)))
+        return err, coef, theta[-1], math.atan2(points[0][1] - cy, points[0][0] - cx)
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    best = None
+    for i in range(31):
+        for j in range(31):
+            cx = min(xs) + (max(xs) - min(xs)) * (0.2 + 0.6 * i / 30)
+            cy = min(ys) + (max(ys) - min(ys)) * (0.2 + 0.6 * j / 30)
+            fit = solve(cx, cy)
+            if best is None or fit[0] < best[0][0]:
+                best = (fit, cx, cy)
+    (err, coef, t_end, a0), cx, cy = best
+    n = max(8, int(abs(t_end) / math.radians(8)))
+    rr = lambda t: coef[0] + coef[1] * t + coef[2] * t * t + coef[3] * t ** 3
+    q = [(cx + rr(t_end * k / n) * math.cos(a0 + t_end * k / n), cy + rr(t_end * k / n) * math.sin(a0 + t_end * k / n))
+         for k in range(n + 1)]
+    return _catmull_rom(q)
 
 
 def build(g):
@@ -217,9 +263,10 @@ def build(g):
 
     # Debian: the swirl's centre line (the logo's tiny satellite fragments are dropped).
     swirl = max(_paths("debian"), key=len)
-    # The swirl is a brush stroke, so it is drawn as one TERM line along the original band's centre.
+    # The swirl is a brush stroke, so it is drawn as one TERM line along the original band's centre,
+    # refitted as a smooth spiral so the line has none of the hand-drawn wobble.
     debian = smooth_closed(absolute(swirl, 0.2, 16.4795 * 0.2, 5.7775 * 0.2))
-    marks["debian"] = ([band_centreline(debian)], [])
+    marks["debian"] = ([smooth_spiral(band_centreline_points(debian))], [])
 
     # Ubuntu: the three heads traced as rings; the arcs between them follow the ring through the
     # heads' centres and stop clear of each head's ring.
