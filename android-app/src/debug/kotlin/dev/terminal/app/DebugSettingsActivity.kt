@@ -162,6 +162,26 @@ class DebugSettingsActivity : TerminalActivity() {
                         }
                     }
                     item {
+                        // Each update state on the redesigned screen, without touching the real update flow.
+                        Section(R.string.debug_update_preview) {
+                            listOf(
+                                AppUpdatesActivity.PREVIEW_IDLE to R.string.update_idle_title,
+                                AppUpdatesActivity.PREVIEW_CHECKING to R.string.update_checking_title,
+                                AppUpdatesActivity.PREVIEW_NO_RELEASE to R.string.update_no_release_title,
+                                AppUpdatesActivity.PREVIEW_CURRENT to R.string.update_current_title,
+                                AppUpdatesActivity.PREVIEW_AVAILABLE to R.string.update_available_title,
+                                AppUpdatesActivity.PREVIEW_DOWNLOADING to R.string.update_downloading_title,
+                                AppUpdatesActivity.PREVIEW_READY to R.string.update_ready_title,
+                                AppUpdatesActivity.PREVIEW_FAILED to R.string.update_failed_title,
+                            ).forEach { (state, title) ->
+                                NavigationRow(title, R.string.debug_update_preview_summary) {
+                                    startActivity(Intent(this@DebugSettingsActivity, AppUpdatesActivity::class.java)
+                                        .putExtra(AppUpdatesActivity.EXTRA_PREVIEW_STATE, state))
+                                }
+                            }
+                        }
+                    }
+                    item {
                         Section(R.string.debug_avf_experiments) {
                             var experiments by remember { mutableStateOf(AvfBootExperiments.read(filesDir)) }
                             fun save(next: AvfBootExperiments.Settings) {

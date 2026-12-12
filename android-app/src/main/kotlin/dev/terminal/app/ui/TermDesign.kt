@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -240,6 +241,82 @@ internal fun Modifier.termFormingGlow(light: TermGlowLight = TermGlowLight.Brand
         infiniteRepeatable(tween(28_000, easing = LinearEasing)), label = "glowSweepPhase") else null
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return drawBehind { drawTermGlow(light, key.value, sweep?.value ?: start, dark) }
+}
+
+/**
+ * Lights of the update screen, one per outcome so the result reads before any text: brand blue
+ * while idle or checking, green when up to date, violet when a new version is available (and while
+ * it downloads), aqua when it is verified and ready to install, a quiet neutral when nothing is
+ * published, and the error hue on failure.
+ */
+internal object UpdateGlow {
+    val Idle = TermGlowLight.Brand
+    val Current = TermGlowLight(150.0, 52.0, 0.26f)
+    val Available = TermGlowLight(300.0, 62.0, 0.30f)
+    val Ready = TermGlowLight(190.0, 54.0, 0.28f)
+    val NoRelease = TermGlowLight(266.0, 14.0, 0.20f)
+    val Failed = TermGlowLight(25.0, 72.0, 0.26f)
+}
+
+/**
+ * Light rising from the bottom edge, laid flat and stretched along it (the update screen). [sway]
+ * (0..1 phase) and [amount] (0..1) move it while work is in progress: it drifts left and right along
+ * the bottom and breathes, never climbing up the screen.
+ */
+internal fun DrawScope.drawTermUnderGlow(light: TermGlowLight, dark: Boolean, strength: Float = 1f,
+    sway: Float = 0f, amount: Float = 0f) {
+    if (strength <= 0.001f) return
+    val d = max(size.width, size.height)
+    val phase = 2.0 * PI * sway
+    val drift = (kotlin.math.sin(phase) * amount).toFloat()
+    val breath = (kotlin.math.sin(2.0 * phase) * amount).toFloat()
+    // Half of a light centred on the bottom edge falls off screen, so it runs larger and brighter
+    // than the corner light to read with the same presence.
+    drawLight(Offset(size.width * (0.5f + 0.24f * drift), size.height), d * 0.74f * (1f + 0.08f * breath), light,
+        strength * 1.4f * (1f + 0.12f * breath), dark, stretch = 1.9f, angle = 0f)
+    val grain = (if (dark) 0.035f else 0.025f) * strength.coerceAtMost(1f)
+    drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
+}
+
+/**
+ * Update-screen background: [target]'s light from the bottom. A new target cross-fades hue, chroma
+ * and opacity (hue along the shorter way round); [moving] starts a slow sway that eases in and out.
+ * With animations removed in system settings the light changes colour at once and stays still.
+ */
+@Composable
+internal fun Modifier.termUpdateGlow(target: TermGlowLight, moving: Boolean): Modifier {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val animate = remember {
+        android.provider.Settings.Global.getFloat(context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    }
+    val hue = remember { Animatable(target.hue.toFloat()) }
+    val chroma = remember { Animatable(target.chroma.toFloat()) }
+    val opacity = remember { Animatable(target.intensity) }
+    val rise = remember { Animatable(0f) }
+    val sway = remember { Animatable(0f) }
+    val amount = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { if (animate) rise.animateTo(1f, spring(dampingRatio = 1f, stiffness = 40f)) else rise.snapTo(1f) }
+    LaunchedEffect(target) {
+        var h = target.hue.toFloat()
+        while (h - hue.value > 180f) h -= 360f
+        while (h - hue.value < -180f) h += 360f
+        if (!animate) { hue.snapTo(h); chroma.snapTo(target.chroma.toFloat()); opacity.snapTo(target.intensity); return@LaunchedEffect }
+        val spec = tween<Float>(900, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+        launch { hue.animateTo(h, spec) }
+        launch { chroma.animateTo(target.chroma.toFloat(), spec) }
+        launch { opacity.animateTo(target.intensity, spec) }
+    }
+    LaunchedEffect(moving, animate) {
+        if (!animate) return@LaunchedEffect
+        launch { amount.animateTo(if (moving) 1f else 0f, spring(dampingRatio = 1f, stiffness = 30f)) }
+        while (moving) sway.animateTo(sway.value + 1f, tween(7_000, easing = LinearEasing))
+    }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return drawBehind {
+        val light = TermGlowLight(hue.value.toDouble(), chroma.value.toDouble(), opacity.value)
+        drawTermUnderGlow(light, dark, rise.value, sway.value, amount.value)
+    }
 }
 
 // ---------------------------------------------------------------- cells and loading

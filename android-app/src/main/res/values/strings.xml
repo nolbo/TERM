@@ -253,6 +253,7 @@
     <string name="settings_labs_description">Experimental features that may change or be removed.</string>
     <string name="labs_ue2_engine">Use the new Userspace Linux engine (ue2)</string>
     <string name="labs_ue2_engine_support">Offer Userspace Linux with the new engine (ue2) for new environments. Older app versions can\'t restore their backups.</string>
+    <string name="debug_update_preview">Update screen preview</string><string name="debug_update_preview_summary">Open the update screen in this state</string>
     <string name="debug_avf_experiments">AVF boot experiments</string>
     <string name="debug_avf_debug_full">VM debug level FULL</string>
     <string name="debug_avf_debug_full_summary">Boot with the platform Linux Terminal\'s debug level. New AVF environments only.</string>
