@@ -30,7 +30,7 @@ def syncBundledFonts = tasks.register('syncBundledFonts', SyncBundledFonts) {
     def fontDir = rootProject.file('android-app/src/main/res/font')
     fonts.from(new File(fontDir, 'google_sans_regular.ttf'),
         new File(fontDir, 'google_sans_code_regular.ttf'),
-        new File(fontDir, 'pretendard_variable.ttf'))
+        new File(fontDir, 'noto_sans_kr_variable.ttf'))
     outputDir = layout.buildDirectory.dir('generated/bundledFonts')
 }
 

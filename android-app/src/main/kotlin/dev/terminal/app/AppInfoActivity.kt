@@ -150,7 +150,7 @@ class AppInfoActivity : TerminalActivity() {
         "licenses/java-resources" -> stringResource(R.string.license_java_resources)
         "licenses/GoogleSans-OFL.txt" -> "Google Sans"
         "licenses/GoogleSansCode-OFL.txt" -> "Google Sans Code"
-        "licenses/Pretendard-OFL.txt" -> "Pretendard"
+        "licenses/NotoSansKR-OFL.txt" -> "Noto Sans KR"
         "licenses/AndroidX-Kotlin-Apache-2.0.txt" -> "AndroidX · Kotlin · kotlinx.coroutines"
         "licenses/TERM-GPL-3.0.txt" -> stringResource(R.string.app_name)
         "licenses/Termux-terminal-Apache-2.0.txt" -> "Termux terminal-view · terminal-emulator"

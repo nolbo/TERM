@@ -63,10 +63,10 @@ class AppInfoUiTest {
                 waitFor { it.text?.toString() == value }
             }
             click(waitFor(scroll = true) { it.text?.toString() == context.getString(R.string.open_source_licenses) })
-            click(waitFor(scroll = true) { it.text?.toString() == "Pretendard" })
+            click(waitFor(scroll = true) { it.text?.toString() == "Noto Sans KR" })
             waitFor { it.text?.toString()?.contains("SIL OPEN FONT LICENSE") == true }
             click(waitFor { it.contentDescription?.toString() == context.getString(R.string.back) })
-            waitFor { it.text?.toString() == "Pretendard" }
+            waitFor { it.text?.toString() == "Noto Sans KR" }
             click(waitFor(scroll = true) { it.text?.toString() == context.getString(R.string.license_iphone_runtime) })
             waitFor { it.text?.toString()?.contains("COPYING") == true }
         }
@@ -86,7 +86,7 @@ class AppInfoUiTest {
         assertEquals(paths.size, paths.toSet().size)
         for (name in listOf("TERM-GPL-3.0.txt", "AndroidX-Kotlin-Apache-2.0.txt", "Markwon-Apache-2.0.txt",
             "CommonMark-BSD-2-Clause.txt", "Commons-Compress-Apache-2.0.txt", "XZ-for-Java-0BSD.txt",
-            "GoogleSans-OFL.txt", "GoogleSansCode-OFL.txt", "Pretendard-OFL.txt",
+            "GoogleSans-OFL.txt", "GoogleSansCode-OFL.txt", "NotoSansKR-OFL.txt",
             "proot-GPL-2.0-or-later.txt", "runtime-logos-NOTICE.txt")) {
             assertTrue("Missing bundled license: $name", "licenses/$name" in paths)
         }
@@ -98,7 +98,7 @@ class AppInfoUiTest {
     @Test fun sharedDocumentsAndSeparateNoticesOpenUnderEachOriginalComponentPath() {
         val catalog = LicenseCatalog.load { context.assets.open(it) }
         val shared = catalog.documentPaths.groupBy { catalog.readText(it) }.values.first { it.size > 1 }.take(2)
-        val examples = shared + listOf("licenses/Pretendard-OFL.txt", "licenses/Commons-Compress-NOTICE.txt",
+        val examples = shared + listOf("licenses/NotoSansKR-OFL.txt", "licenses/Commons-Compress-NOTICE.txt",
             catalog.documentPaths.first { it.startsWith("licenses/java-resources/") })
         for (path in examples) {
             val intent = Intent(context, AppInfoActivity::class.java).putExtra(AppInfoActivity.EXTRA_LICENSE_PATH, path)

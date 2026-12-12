@@ -170,7 +170,7 @@ private object LabFonts {
             return PlatformFontFamily.Builder(fonts.first()).apply { fonts.drop(1).forEach(::addFont) }.build()
         }
         Typeface.CustomFallbackBuilder(family(R.font.google_sans_regular, 400..700 step 100))
-            .addCustomFallback(family(R.font.pretendard_variable, 400..700 step 100))
+            .addCustomFallback(family(R.font.noto_sans_kr_variable, 400..700 step 100))
             .setStyle(PlatformFontStyle(400, PlatformFontStyle.FONT_SLANT_UPRIGHT))
             .setSystemFallback("sans-serif")
             .build().also { sans = it }

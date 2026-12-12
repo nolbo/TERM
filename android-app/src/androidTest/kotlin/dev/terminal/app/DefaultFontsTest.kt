@@ -61,34 +61,22 @@ class DefaultFontsTest {
         assertArrayEquals(glyphPixels(expected), glyphPixels(actual))
     }
 
-    private val pretendardFont by lazy {
-        Font.Builder(instrumentation.targetContext.resources, R.font.pretendard_variable).build()
+    private val koreanFont by lazy {
+        Font.Builder(instrumentation.targetContext.resources, R.font.noto_sans_kr_variable).build()
     }
 
-    private fun assertPretendardFallback(face: Typeface) {
+    private fun assertKoreanFallback(face: Typeface) {
         fun header(font: Font) = ByteArray(64).also { font.buffer.duplicate().apply { position(0) }.get(it) }
-        val text = "한글かなカナ"
+        val text = "한글かなカナ漢"
         val paint = Paint().apply { typeface = face; textSize = 32f }
         val glyphs = TextRunShaper.shapeTextRun(text, 0, text.length, 0, text.length, 0f, 0f, false, paint)
         assertTrue(glyphs.glyphCount() > 0)
         for (index in 0 until glyphs.glyphCount()) {
             assertNotEquals("Korean and kana glyphs must be present", 0, glyphs.getGlyphId(index))
             val actual = glyphs.getFont(index)
-            assertEquals("Must use bundled Pretendard rather than an OEM fallback", pretendardFont.buffer.capacity(), actual.buffer.capacity())
-            assertArrayEquals(header(pretendardFont), header(actual))
-            assertEquals("Pretendard must retain the requested UI weight", face.weight, actual.style.weight)
-        }
-    }
-
-    private fun assertUnsupportedHanUsesSystemFallback(face: Typeface) {
-        val text = "漢"
-        val paint = Paint().apply { typeface = face; textSize = 32f }
-        assertTrue("System fallback must retain unsupported Han glyphs", paint.hasGlyph(text))
-        val glyphs = TextRunShaper.shapeTextRun(text, 0, text.length, 0, text.length, 0f, 0f, false, paint)
-        assertTrue(glyphs.glyphCount() > 0)
-        for (index in 0 until glyphs.glyphCount()) {
-            assertNotEquals(0, glyphs.getGlyphId(index))
-            assertNotEquals("Unsupported Han must reach the system fallback", pretendardFont.buffer.capacity(), glyphs.getFont(index).buffer.capacity())
+            assertEquals("Must use bundled Noto Sans KR rather than an OEM fallback", koreanFont.buffer.capacity(), actual.buffer.capacity())
+            assertArrayEquals(header(koreanFont), header(actual))
+            assertEquals("Noto Sans KR must retain the requested UI weight", face.weight, actual.style.weight)
         }
     }
 
@@ -105,8 +93,7 @@ class DefaultFontsTest {
                     val paint = Paint().apply { typeface = face; textSize = 32f }
                     assertTrue("Korean fallback missing", paint.hasGlyph("한"))
                     if (family === sans) {
-                        assertPretendardFallback(face)
-                        assertUnsupportedHanUsesSystemFallback(face)
+                        assertKoreanFallback(face)
                     }
                     if (family === code) {
                         val width = paint.measureText("i")
@@ -164,8 +151,7 @@ class DefaultFontsTest {
             assertNotNull("Theme fixture must compose", resolvedFaces.get())
             resolvedFaces.get()!!.forEach { (expected, actual) -> assertSameFace(expected, actual) }
             resolvedFaces.get()!!.dropLast(1).forEach { (_, actual) ->
-                assertPretendardFallback(actual)
-                assertUnsupportedHanUsesSystemFallback(actual)
+                assertKoreanFallback(actual)
             }
         }
         val preferences = context.getSharedPreferences("default-font-test-${java.util.UUID.randomUUID()}", Context.MODE_PRIVATE)
