@@ -263,3 +263,19 @@ internal fun TermLoadingIndicator(modifier: Modifier = Modifier, color: Color = 
         drawPath(cp.path, color)
     }
 }
+
+
+/**
+ * Material 3 Expressive menus paint a selected item with the tertiary roles, and TERM's tertiary is
+ * the aqua accent. Selection belongs to the blue primary family everywhere (the terminal-derived
+ * session scheme already maps tertiary to primary), so selectable menus run their content in a
+ * scheme whose tertiary roles are the primary ones.
+ */
+@Composable
+internal fun PrimarySelectionColors(content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    MaterialTheme(colorScheme = scheme.copy(
+        tertiary = scheme.primary, onTertiary = scheme.onPrimary,
+        tertiaryContainer = scheme.primaryContainer, onTertiaryContainer = scheme.onPrimaryContainer,
+    ), content = content)
+}

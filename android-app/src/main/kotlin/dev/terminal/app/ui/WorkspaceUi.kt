@@ -90,7 +90,7 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
                     stringResource(R.string.workspace_selector, title), tint = tint)
             }
             DropdownMenuPopup(expanded && enabled, { expanded = false },
-                popupPositionProvider = menuPosition) {
+                popupPositionProvider = menuPosition) { PrimarySelectionColors {
                 Column(Modifier.widthIn(min = minOf(240.dp, menuMaxWidth), max = menuMaxWidth)
                     .width(IntrinsicSize.Max).verticalScroll(rememberScrollState())) {
                     DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 2), modifier = Modifier.fillMaxWidth()) {
@@ -122,7 +122,7 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
                             onClick = { expanded = false; creating = true })
                     }
                 }
-            }
+            } }
         }
     }
     if (creating) WorkspaceNameDialog(R.string.workspace_create_temporary, onSave = { creating = false; create(it) }, onDismiss = { creating = false })

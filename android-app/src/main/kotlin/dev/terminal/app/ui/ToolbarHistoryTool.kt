@@ -266,7 +266,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                             }
                         }
                     })
-                DropdownMenuPopup(expanded = menu && active, onDismissRequest = { menu = false }) {
+                DropdownMenuPopup(expanded = menu && active, onDismissRequest = { menu = false }) { PrimarySelectionColors {
                     DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1),
                         modifier = Modifier.verticalScroll(rememberScrollState())) {
                         HistorySearchScope.entries.forEachIndexed { index, scope ->
@@ -279,7 +279,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                                     modifier = Modifier.size(MenuDefaults.TrailingIconSize)) })
                         }
                     }
-                }
+                } }
             }
         }
         summaryTransition.AnimatedContent(
