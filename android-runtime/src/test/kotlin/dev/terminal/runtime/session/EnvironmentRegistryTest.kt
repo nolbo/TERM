@@ -346,6 +346,29 @@ class EnvironmentRegistryTest {
         registry.transaction { assertTrue(all().isEmpty()) }
     }
 
+    @Test fun deletionRemovesOnlyConfirmedLinkedProfilesInTheSameCommit() {
+        val registry = EnvironmentRegistry(temporary.newFolder())
+        val environment = Environment.create(SessionRuntime.NATIVE, "Native")
+        val other = Environment.create(SessionRuntime.NATIVE, "Other")
+        val first = registry.transaction { save(profile(runtime = SessionRuntime.NATIVE), environment) }
+        val second = registry.transaction { save(duplicate(first, shareEnvironment = true)) }
+        val elsewhere = registry.transaction { save(profile(runtime = SessionRuntime.NATIVE), other) }
+        // A linked profile the user did not confirm (saved after the dialog opened) still blocks deletion.
+        assertTrue(runCatching { registry.transaction { delete(environment.id, setOf(first.id)) } }.isFailure)
+        // A failed deletion keeps the Environment and every profile.
+        assertTrue(runCatching { registry.transaction { delete(environment.id, setOf(first.id, second.id)) { error("owner busy") } } }.isFailure)
+        registry.transaction {
+            assertNotNull(find(environment.id))
+            assertEquals(setOf(first.id, second.id, elsewhere.id), profiles().map { it.id }.toSet())
+        }
+        // A confirmed profile that uses another Environment is kept.
+        registry.transaction { delete(environment.id, setOf(first.id, second.id, elsewhere.id)) }
+        EnvironmentRegistry(registry.storage).transaction {
+            assertNull(find(environment.id))
+            assertEquals(listOf(elsewhere.id), profiles().map { it.id })
+        }
+    }
+
     @Test fun deletingOneEnvironmentPreservesSiblingDataAndSymlinkTargets() {
         val files = temporary.newFolder()
         val registry = EnvironmentRegistry(files)

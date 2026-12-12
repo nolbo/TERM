@@ -607,11 +607,14 @@ class VmRuntimeService : Service() {
                 ""
             }.exceptionOrNull()?.userMessage().orEmpty()
         }
-        override fun deleteEnvironment(environmentId: String): String {
-            return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                trackedEnvironmentOperation { removeEnvironment(EnvironmentId(environmentId)) }
-            }; "" }
-                .exceptionOrNull()?.userMessage().orEmpty()
+        override fun deleteEnvironment(environmentId: String): String = deleteEnvironmentWithProfiles(environmentId, "[]")
+        override fun deleteEnvironmentWithProfiles(environmentId: String, profileIdsJson: String): String {
+            return runCatching {
+                val profiles = JSONArray(profileIdsJson).let { ids -> List(ids.length()) { ids.getString(it) } }.toSet()
+                kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                    trackedEnvironmentOperation { removeEnvironment(EnvironmentId(environmentId), profiles) }
+                }; ""
+            }.exceptionOrNull()?.userMessage().orEmpty()
         }
         override fun operateEnvironment(environmentId: String, operation: String): String {
             return runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) {
@@ -1584,7 +1587,8 @@ class VmRuntimeService : Service() {
             val usage = storageRegistry.cachedUsage(environment.storageKey)
             environment.toJson().put("environmentId", environment.id.value).put("sessionRuntime", environment.sessionRuntime.wireName)
                 .put("runtimeState", if (state == null) "UNKNOWN" else if (active.isNotEmpty()) "ACTIVE" else state.wireName)
-                .put("canDelete", linked.isEmpty() && active.isEmpty() && !busy &&
+                // Linked profiles do not block: the UI offers deleting them with the Environment.
+                .put("canDelete", active.isEmpty() && !busy &&
                     (removableState || canVerifyPersistedAvfRemoval(environment, client) || hasNoAvfInstance(environment, client)) &&
                     environment.storage.id != "legacy")
                 .put("bytes", usage?.bytes ?: JSONObject.NULL).put("incomplete", usage?.incomplete ?: false)
@@ -1770,7 +1774,8 @@ class VmRuntimeService : Service() {
         clearEnvironmentStart(environment.id)
     }
 
-    private suspend fun removeEnvironment(id: EnvironmentId) {
+    /** [confirmedProfiles]: linked profile IDs the user chose to delete with the Environment. */
+    private suspend fun removeEnvironment(id: EnvironmentId, confirmedProfiles: Set<String> = emptySet()) {
         val client = ensureSessionRegistry()
         val environment = environmentRegistry.transaction(storageDefaults()) { requireEnvironment(id) }
         preparationLocks.withAll {
@@ -1785,7 +1790,7 @@ class VmRuntimeService : Service() {
             val remove: suspend (suspend () -> Unit) -> Unit = { release ->
                 environmentRegistry.transaction(storageDefaults()) {
                     // Hold the process-shared lock through the final reference check and removal.
-                    delete(id) { current ->
+                    delete(id, confirmedProfiles) { current ->
                         val oldWorkspace = java.io.File(dev.terminal.runtime.session.SessionStorage.root(filesDir.canonicalFile, current.sessionRuntime, current.storage.id), "workspace")
                         if (oldWorkspace.exists()) dev.terminal.runtime.backup.EnvironmentWriterProbe(android.os.Process.myUid(), android.os.Process.myPid()).verify(listOf(oldWorkspace.toPath()))
                         dev.terminal.runtime.storage.LegacyWorkspaces.preserveBeforeDelete(filesDir, current.storageKey)

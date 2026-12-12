@@ -9,6 +9,10 @@
     <string name="env_image_install_failed">이미지 설치를 시작하지 못했습니다.</string>
     <string name="env_cancel_install_failed">설치를 취소하지 못했습니다.</string>
     <string name="env_delete_title">실행환경을 삭제할까요?</string>
+    <plurals name="env_delete_profiles">
+        <item quantity="other">연결된 프로필 %1$d개도 함께 삭제</item>
+    </plurals>
+    <string name="env_delete_profiles_required">선택해야 삭제할 수 있습니다. 프로필을 유지하려면 먼저 다른 실행환경으로 변경하세요.</string>
     <string name="env_remove_software_title">배포판을 제거할까요?</string>
     <string name="env_remove_software_confirm">제거</string>
     <string name="env_name_empty">이름을 입력하세요.</string>

@@ -248,12 +248,18 @@ class StorageRegistry(files: File, private val onCommit: () -> Unit = {},
         fun deleteProfile(id: String, builtIn: Boolean) {
             // Remember even never-launched environments when their last reference disappears.
             state.put("storages", JSONArray(keys().map { it.json() }))
-            if (builtIn) state.getJSONObject("profiles").put(id, "") else state.getJSONObject("profiles").remove(id)
+            removeProfile(id, builtIn)
             persist()
         }
-        fun requireOrphan(key: Key, defaults: List<SessionProfile>) {
+        /** Unpersisted: the caller commits it together with the change that needs it. */
+        internal fun removeProfile(id: String, builtIn: Boolean) {
+            if (builtIn) state.getJSONObject("profiles").put(id, "") else state.getJSONObject("profiles").remove(id)
+            state.optJSONObject(BUILT_IN_ENVIRONMENTS)?.remove(id)
+        }
+        /** Profiles in [deleting] are removed in the same commit as the storage, so they do not count. */
+        fun requireOrphan(key: Key, defaults: List<SessionProfile>, deleting: Set<String> = emptySet()) {
             check(key.storageId != "legacy") { "Legacy storage cannot be deleted" }
-            check(profiles(defaults).none { it.runtime == key.runtime && it.storageId == key.storageId }) { "Storage is referenced by a profile" }
+            check(profiles(defaults).none { it.id !in deleting && it.runtime == key.runtime && it.storageId == key.storageId }) { "Storage is referenced by a profile" }
             check(key in keys()) { "Storage not found" }
         }
         /** Persisted activation token; old worker requests default to generation zero. */

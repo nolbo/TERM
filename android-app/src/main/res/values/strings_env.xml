@@ -9,6 +9,11 @@
     <string name="env_image_install_failed">Couldn’t start the image installation.</string>
     <string name="env_cancel_install_failed">Couldn’t cancel the installation.</string>
     <string name="env_delete_title">Delete this environment?</string>
+    <plurals name="env_delete_profiles">
+        <item quantity="one">Also delete the linked profile</item>
+        <item quantity="other">Also delete %1$d linked profiles</item>
+    </plurals>
+    <string name="env_delete_profiles_required">Required to delete. To keep a profile, switch it to another environment first.</string>
     <string name="env_remove_software_title">Remove the distribution?</string>
     <string name="env_remove_software_confirm">Remove</string>
     <string name="env_name_empty">Enter a name.</string>

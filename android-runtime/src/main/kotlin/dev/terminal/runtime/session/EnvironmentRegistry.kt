@@ -229,12 +229,14 @@ class EnvironmentRegistry(
             persistence.persist()
         }
 
-        fun requireDeletable(id: EnvironmentId, activeEnvironmentIds: Set<EnvironmentId> = emptySet(), runtimeKnown: Boolean = true): Environment {
+        /** [deletingProfiles] are profile IDs the caller deletes together with the Environment. */
+        fun requireDeletable(id: EnvironmentId, activeEnvironmentIds: Set<EnvironmentId> = emptySet(), runtimeKnown: Boolean = true,
+            deletingProfiles: Set<String> = emptySet()): Environment {
             dev.terminal.runtime.checkUser(runtimeKnown, dev.terminal.runtime.R.string.l10n_rt_environment_state_unknown)
             dev.terminal.runtime.checkUser(id !in activeEnvironmentIds, dev.terminal.runtime.R.string.l10n_rt_environment_has_sessions)
             val environment = requireEnvironment(id)
             check(all().none { it.id != id && it.storageKey == environment.storageKey }) { "Storage is owned by another environment" }
-            persistence.requireOrphan(environment.storageKey, defaults)
+            persistence.requireOrphan(environment.storageKey, defaults, deletingProfiles)
             return environment
         }
         /** The service has excluded creation and proved the actual runtime owner idle. */
@@ -252,9 +254,15 @@ class EnvironmentRegistry(
             // Environment identity, storage handle and connected profiles remain available for reinstall.
         }
 
-        /** The service has excluded creation and proved the actual runtime owner idle. */
-        fun delete(id: EnvironmentId, beforeRemove: (Environment) -> Unit = {}) {
-            val environment = requireDeletable(id)
+        /**
+         * The service has excluded creation and proved the actual runtime owner idle. Linked profiles
+         * listed in [confirmedProfiles] are deleted in the Environment's final manifest commit, so a
+         * failure keeps both; any other linked profile, such as one saved after the user confirmed,
+         * still blocks deletion. Listed profiles that no longer use this Environment are kept.
+         */
+        fun delete(id: EnvironmentId, confirmedProfiles: Set<String> = emptySet(), beforeRemove: (Environment) -> Unit = {}) {
+            val linked = profiles().filter { it.environmentId == id && it.id in confirmedProfiles }
+            val environment = requireDeletable(id, deletingProfiles = linked.mapTo(mutableSetOf()) { it.id })
             // A workspace link can depend on rootfs/home. Fail before either is removed.
             persistence.validateLegacyWorkspaceDeletion(environment.storageKey)
             beforeRemove(environment)
@@ -262,6 +270,7 @@ class EnvironmentRegistry(
                 persistence.removeSoftware(environment.storageKey, removeHome = environment.runtime == EnvironmentRuntime.ROOTLESS)
             }
             persistence.delete(environment.storageKey) {
+                linked.forEach { profile -> persistence.removeProfile(profile.id, defaults.any { it.id == profile.id }) }
                 records.remove(id.value)
                 tombstone(id)
             }

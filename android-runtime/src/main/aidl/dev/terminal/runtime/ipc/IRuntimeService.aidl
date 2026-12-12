@@ -84,4 +84,6 @@ interface IRuntimeService {
     void acknowledgeSessionTaskCompletion(long completionId);
     void registerChangeListener(int topics, IRuntimeChangeListener listener);
     void unregisterChangeListener(IRuntimeChangeListener listener);
+    /** Deletes the Environment and, in the same commit, its linked profiles listed in the JSON ID array. */
+    String deleteEnvironmentWithProfiles(String environmentId, String profileIdsJson);
 }

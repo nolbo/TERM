@@ -260,6 +260,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
         var removeSoftwareTargetId by rememberSaveable { mutableStateOf<String?>(null) }
         var installRootlessTargetId by rememberSaveable { mutableStateOf<String?>(null) }
         var removeHome by rememberSaveable { mutableStateOf(false) }
+        var deleteProfiles by rememberSaveable { mutableStateOf(false) }
         var imageInstallTargetId by rememberSaveable { mutableStateOf<String?>(null) }
         val imageInstallTarget = entries?.firstOrNull { it.id == imageInstallTargetId }
         var requestImageConfirmation by rememberSaveable { mutableStateOf(intent.getBooleanExtra(ProfileEditActivity.EXTRA_CONFIRM_IMAGE_INSTALL, false)) }
@@ -325,6 +326,8 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
             val message = runtimeResultMessage(result, R.string.env_delete_failed)
             if (message == null) {
                 EnvironmentListCache.invalidate()
+                // Deleted profiles may have been the last users of an imported SSH key.
+                withContext(Dispatchers.IO) { SshKeyCleanup.run(applicationContext) }
                 finish()
             } else {
                 // The dialog stayed open with progress; a failure closes it and shows the reason.
@@ -415,7 +418,7 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                         canStart = row.canStart, canStop = row.canStop, starting = detailStarting,
                         onStart = { mutations.operate(runtime, row.id, "START") }, onStop = { mutations.operate(runtime, row.id, "STOP") },
                         canDelete = row.canDelete,
-                        onDelete = { confirmDeleteId = row.id },
+                        onDelete = { deleteProfiles = false; confirmDeleteId = row.id },
                     )
                 }
             }) { padding ->
@@ -611,8 +614,9 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 onDismiss = { removeSoftwareTargetId = null })
         }
         entries?.firstOrNull { it.id == confirmDeleteId }?.let { row ->
-            DeleteEnvironmentDialog(row, inProgress = deleting == row.id,
-                onDelete = { if (ready) mutations.delete(runtime, row.id) }, onDismiss = { confirmDeleteId = null })
+            DeleteEnvironmentDialog(row, deleteProfiles, { deleteProfiles = it }, inProgress = deleting == row.id,
+                onDelete = { if (ready) mutations.delete(runtime, row.id, if (deleteProfiles) row.profiles.map { it.first } else emptyList()) },
+                onDismiss = { confirmDeleteId = null })
         }
     }
     @Composable private fun RenameEnvironmentDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
@@ -649,7 +653,13 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 }
             } } else null)
     }
-    @Composable private fun DeleteEnvironmentDialog(row: EnvironmentItem, inProgress: Boolean, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    /**
+     * A profile cannot exist without its Environment, so linked profiles must be deleted with it:
+     * the checkbox lists them and Delete stays disabled until it is checked.
+     */
+    @Composable private fun DeleteEnvironmentDialog(row: EnvironmentItem, deleteProfiles: Boolean, onDeleteProfiles: (Boolean) -> Unit,
+        inProgress: Boolean, onDelete: () -> Unit, onDismiss: () -> Unit) {
+        val linked = row.profiles.isNotEmpty()
         DestructiveConfirmDialog(
             title = stringResource(R.string.env_delete_title),
             message = stringResource(when (row.environment.runtime) {
@@ -658,7 +668,22 @@ abstract class EnvironmentScreenActivity : TerminalActivity() {
                 EnvironmentRuntime.NATIVE -> R.string.storage_delete_confirm
             }, row.name),
             confirmLabel = stringResource(R.string.delete),
-            onConfirm = onDelete, onDismiss = onDismiss, inProgress = inProgress)
+            onConfirm = onDelete, onDismiss = onDismiss, inProgress = inProgress, confirmEnabled = !linked || deleteProfiles,
+            content = if (linked) { {
+                // The whole row toggles the option, not only the checkbox.
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = deleteProfiles, enabled = !inProgress,
+                    role = Role.Checkbox, onValueChange = onDeleteProfiles), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = deleteProfiles, onCheckedChange = null, enabled = !inProgress)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(pluralStringResource(R.plurals.env_delete_profiles, row.profiles.size, row.profiles.size))
+                        Text(row.profiles.joinToString { it.second }, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (!deleteProfiles) Text(stringResource(R.string.env_delete_profiles_required), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } } else null)
     }
     /** The list could not be read: a persistent state with its reason and a way to try again. */
     @Composable private fun EnvironmentLoadError(message: String, onRetry: () -> Unit) {
@@ -794,11 +819,14 @@ internal class EnvironmentMutations : ViewModel() {
     /** Operation name and its result. */
     var operationResult by mutableStateOf<Pair<String, Result<String?>>?>(null)
 
-    fun delete(service: IRuntimeService?, id: String) {
+    /** [profileIds]: linked profiles the user chose to delete with the Environment. */
+    fun delete(service: IRuntimeService?, id: String, profileIds: List<String> = emptyList()) {
         if (deletingId != null) return
         deletingId = id
         viewModelScope.launch {
-            val result = runStorageOperation { withContext(Dispatchers.IO) { requireRuntime(service).deleteEnvironment(id) } }
+            val result = runStorageOperation { withContext(Dispatchers.IO) {
+                requireRuntime(service).deleteEnvironmentWithProfiles(id, JSONArray(profileIds).toString())
+            } }
             deletingId = null
             deleteResult = result
         }
