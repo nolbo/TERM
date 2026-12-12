@@ -2,8 +2,8 @@
 <resources>
     <string name="delete">Delete</string>
     <string name="workspaces_title">Workspaces</string>
-    <string name="workspaces_summary">Session groups independent of files. Switching or deleting keeps sessions and environments running.</string>
-    <string name="workspaces_edit_summary">Drag handles to reorder. Saves immediately and updates the selector and move dialog.</string>
+    <string name="workspaces_summary">Session groups. Switching or deleting keeps sessions running.</string>
+    <string name="workspaces_edit_summary">Drag handles to reorder. Saved immediately.</string>
     <string name="workspace_all">All sessions</string>
     <string name="workspace_unassigned">Unassigned sessions</string>
     <string name="workspace_selector">Select workspace: %1$s</string>
@@ -21,10 +21,10 @@
     <string name="workspace_launch_name">Name (optional)</string>
     <string name="workspace_launch_name_summary">Leave empty to show the profile name in lists and use the default session title.</string>
     <string name="workspace_launch_default_name">Launch configuration</string>
-    <string name="workspace_edit_summary">Edit the name, icon and launch configurations. Apply with Save.</string>
-    <string name="workspace_launches_edit_summary">Drag handles to reorder launch configurations. Apply with Save.</string>
-    <string name="workspace_edit_summary_immediate">Edit the name, icon and launch configurations. Changes are saved right away.</string>
-    <string name="workspace_launches_edit_summary_immediate">Drag handles to reorder launch configurations. Changes are saved right away.</string>
+    <string name="workspace_edit_summary">Changes apply when you save.</string>
+    <string name="workspace_launches_edit_summary">Drag handles to reorder. Applied when you save.</string>
+    <string name="workspace_edit_summary_immediate">Changes are saved immediately.</string>
+    <string name="workspace_launches_edit_summary_immediate">Drag handles to reorder. Saved immediately.</string>
     <string name="workspace_promote">Any change makes this workspace permanent.</string>
     <string name="workspace_launches">Launch configurations</string>
     <string name="workspace_launch_list">Launch configuration list</string>
@@ -40,11 +40,11 @@
     <string name="workspace_add_launch">Add launch configuration</string>
     <string name="workspace_run">Run %1$s</string>
     <string name="workspace_directory">Working directory (optional)</string>
-    <string name="workspace_directory_summary">Enter an absolute path or leave empty for the profile setting. The original profile stays unchanged.</string>
+    <string name="workspace_directory_summary">An absolute path, or empty to use the profile\'s.</string>
     <string name="workspace_profile_missing">The referenced profile was removed. Edit this launch configuration.</string>
     <string name="workspace_delete_summary">Sessions become unassigned. Session processes, execution environments and files are preserved.</string>
     <string name="shared_folders_title">Shared directories</string>
-    <string name="shared_folders_summary">Shared directories for Native and Userspace Linux. Native uses host paths; Userspace Linux uses /mnt/term-shares/&lt;name&gt;. AVF is not supported.</string>
+    <string name="shared_folders_summary">Shared directories for Native and Userspace Linux. AVF is not supported.</string>
     <string name="shared_folders_edit_summary">Drag handles to reorder. Saves immediately.</string>
     <string name="shared_folders_security">Connections do not isolate access. Native and Userspace Linux share an Android UID.</string>
     <string name="shared_folder_android_storage">Move into app-private storage</string>
@@ -53,7 +53,7 @@
     <string name="shared_folder_android_conversion_summary">This shared directory uses the previous shared-storage method. Converting verifies and copies the latest shared-storage data into app-private storage; all connected environments then use that copy. Close all sessions, VMs using this directory, and file operations first. All-files access is required only for this copy. The public source and previous private original are retained, not automatically deleted. Conversion supports regular files/directories up to 2 GiB and 100,000 entries. Subsequent AVF sharing does not require this permission.</string>
     <string name="shared_folder_create">Create shared directory</string>
     <string name="shared_folder_missing">The shared directory was deleted or does not exist.</string>
-    <string name="shared_folder_connections_summary">Saved connections apply to new Native and Userspace Linux sessions. Running sessions keep running.</string>
+    <string name="shared_folder_connections_summary">Applies to new Native and Userspace Linux sessions.</string>
     <string name="shared_folder_name_rules">Use 1–64 ASCII letters, digits, underscores or hyphens, starting with a letter.</string>
     <string name="shared_folder_delete_summary">Delete shared-directory files independently of environments and workspaces. Finish all sessions and file operations first.</string>
     <string name="shared_to_vm">Copy shared-directory file into AVF</string>

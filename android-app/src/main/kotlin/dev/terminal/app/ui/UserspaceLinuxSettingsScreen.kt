@@ -82,7 +82,7 @@ private fun EngineLink(@StringRes title: Int, summary: String? = null, onClick: 
 @Composable
 private fun Guidance(@StringRes text: Int) {
     Text(stringResource(text), Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyLarge)
+        style = MaterialTheme.typography.bodyMedium)
 }
 
 /**

@@ -677,7 +677,7 @@ internal fun CrashScreen(onBack: () -> Unit, report: String, onCopy: (PageSnackb
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(stringResource(if (installFailure) R.string.install_report_intro else R.string.crash_report_intro), modifier = Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SelectionContainer(Modifier.fillMaxWidth()) {
                 Text(report, fontFamily = LocalTerminalMonospaceFontFamily.current,
                     style = MaterialTheme.typography.bodySmall)

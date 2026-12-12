@@ -4,7 +4,7 @@
     <string name="backup_create">Create backup</string>
     <string name="backup_import">Import backup</string>
     <string name="backup_import_summary">Create a new environment from a backup file</string>
-    <string name="backup_sensitive">May contain passwords, SSH keys, tokens and private files. Store securely; import trusted backups only.</string>
+    <string name="backup_sensitive">May contain passwords and keys. Import only trusted backups.</string>
     <string name="backup_contents">Included data</string>
     <string name="backup_type">Backup type</string>
     <string name="backup_data">Data backup</string>

@@ -331,7 +331,7 @@ class ProfileEditActivity : TerminalActivity() {
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(R.string.profile_future_only), modifier = Modifier.padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ProfileSection(R.string.profile_identity) {
                         ProfileField(R.string.profile_name, name, anchor(ProfileInputField.NAME),
                             invalid = fieldError(ProfileInputField.NAME),

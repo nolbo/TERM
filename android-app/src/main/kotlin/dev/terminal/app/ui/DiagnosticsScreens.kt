@@ -58,7 +58,7 @@ internal fun DiagnosticsMenuScreen(onBack: () -> Unit, onOpen: (String) -> Unit)
 
 @Composable
 private fun Guidance(text: Int) = Text(stringResource(text), Modifier.padding(horizontal = 4.dp),
-    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** The refresh action shared by diagnostic pages (runtime checks, crash reports, memory). */
 @Composable

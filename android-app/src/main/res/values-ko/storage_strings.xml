@@ -17,8 +17,8 @@
         <item quantity="other">%1$d개</item>
     </plurals>
     <string name="storage_name_hint">실행환경 이름을 변경해도 프로필, 세션 및 데이터의 정체성은 유지됩니다.</string>
-    <string name="storage_summary">파일·패키지·런타임 상태를 보관하며 여러 프로필과 세션이 함께 사용할 수 있습니다.</string>
-    <string name="environments_edit_summary">핸들을 드래그해 그룹 안의 순서를 바꾸세요. 즉시 저장됩니다.</string>
+    <string name="storage_summary">파일·패키지·런타임 상태를 보관하고 프로필이 함께 씁니다.</string>
+    <string name="environments_edit_summary">핸들을 드래그해 순서를 바꾸세요. 즉시 저장됩니다.</string>
     <string name="storage_loading">실행환경 정보를 불러오는 중…</string>
     <string name="storage_used">사용 중인 실행환경</string>
     <string name="storage_unused">연결된 프로필이 없는 실행환경</string>

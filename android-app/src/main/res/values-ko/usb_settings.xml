@@ -1,7 +1,7 @@
 <resources>
     <string name="usb_expanded">펼쳐짐</string>
     <string name="usb_collapsed">접힘</string>
-    <string name="usb_screen_intro">연결된 기기를 확인하고 터미널 세션별 접근을 승인하세요.</string>
+    <string name="usb_screen_intro">연결된 기기와 세션별 접근을 관리합니다.</string>
     <string name="usb_section_devices">연결된 기기</string>
     <string name="usb_section_requests">접근 요청</string>
     <string name="usb_section_grants">허용된 접근</string>

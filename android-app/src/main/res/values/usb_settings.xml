@@ -1,7 +1,7 @@
 <resources>
     <string name="usb_expanded">Expanded</string>
     <string name="usb_collapsed">Collapsed</string>
-    <string name="usb_screen_intro">Manage connected devices and approve access for each terminal session.</string>
+    <string name="usb_screen_intro">Connected devices and per-session access.</string>
     <string name="usb_section_devices">Connected devices</string>
     <string name="usb_section_requests">Access requests</string>
     <string name="usb_section_grants">Allowed access</string>

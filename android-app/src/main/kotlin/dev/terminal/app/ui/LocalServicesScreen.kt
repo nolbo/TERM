@@ -57,7 +57,7 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
                 Text(stringResource(R.string.local_services_description), Modifier.padding(horizontal = 4.dp),
-                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(20.dp))
                 SettingsGroup {
                     ListItem(onClick = onRefresh, enabled = !loading,

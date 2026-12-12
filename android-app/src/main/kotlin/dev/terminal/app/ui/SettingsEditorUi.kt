@@ -142,7 +142,7 @@ internal fun SettingsDescription(text: String) {
     AnimatedContent(text, Modifier.fillMaxWidth(), transitionSpec = {
         fadeIn(effects) togetherWith fadeOut(effects) using SizeTransform(clip = false) { _, _ -> spatial }
     }, contentAlignment = Alignment.TopStart, label = "settingsDescription") { value ->
-        Text(value, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge,
+        Text(value, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

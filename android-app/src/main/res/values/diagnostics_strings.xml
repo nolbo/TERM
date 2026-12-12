@@ -2,7 +2,7 @@
 <resources>
     <string name="avf_logs_title">AVF diagnostic logs</string>
     <string name="avf_logs_summary">Manage AVF event logs and investigate errors.</string>
-    <string name="avf_logs_description">Read chronological text for VMs, sessions, connection recovery, sharing, image operations, and runtime and power state. Each line starts with [time]. Scroll horizontally or vertically, select multiple lines, or copy the text.</string>
+    <string name="avf_logs_description">Timestamped VM, session and runtime events. Select or copy the text.</string>
     <string name="avf_logs_recording">Record diagnostic logs</string>
     <string name="avf_logs_recording_support">On by default. Changes apply immediately; turning it off keeps existing logs.</string>
     <plurals name="avf_logs_retention">
@@ -19,13 +19,13 @@
     <string name="avf_logs_change_failed">Could not change recording or delete the logs. Try again.</string>
     <string name="settings_diagnostics_title">Diagnostics and reports</string>
     <string name="settings_diagnostics_summary">Compatibility, memory, AVF logs and crash records</string>
-    <string name="settings_diagnostics_description">Inspect runtime compatibility, device and app memory, AVF diagnostic logs, and crash reports.</string>
+    <string name="settings_diagnostics_description">Runtime checks, memory, logs and reports.</string>
     <string name="diagnostics_category_runtime">Runtimes</string>
     <string name="diagnostics_category_system">System</string>
     <string name="diagnostics_category_reports">Reports</string>
     <string name="diagnostics_refreshing">Refreshing…</string>
     <string name="crash_reports_title">Error reports</string>
-    <string name="crash_reports_summary">View saved app crashes and failed AVF image or Userspace Linux installations.</string>
+    <string name="crash_reports_summary">Saved crashes and failed installations.</string>
     <plurals name="crash_reports_retention">
         <item quantity="one">Up to %1$d recent report is kept. Closing a report preserves its history.</item>
         <item quantity="other">Up to %1$d recent reports are kept. Closing a report preserves its history.</item>
@@ -37,24 +37,24 @@
     <string name="crash_report_delete_confirmation">Deleted reports cannot be recovered.</string>
     <string name="crash_report_delete_failed">Could not delete the report. Try again.</string>
     <string name="install_report_title">Installation error report</string>
-    <string name="install_report_intro">The installation failed. The report records where it stopped, the full error and the device, network and storage state. Copy it to diagnose the cause.</string>
+    <string name="install_report_intro">Installation failed. Copy the report to diagnose it.</string>
     <string name="install_report_open">View error report</string>
     <string name="diagnostics_satisfied">Satisfied</string>
     <string name="diagnostics_unsatisfied">Unsatisfied</string>
     <string name="diagnostics_unknown">Unknown</string>
     <string name="diagnostics_compatibility">Compatibility and configuration</string>
     <string name="diagnostics_engine_details">Engine details</string>
-    <string name="native_diagnostics_description">Run the system shell and bundled tools in a temporary diagnostic HOME. User settings, files and running sessions stay unchanged.</string>
+    <string name="native_diagnostics_description">Runs in a temporary HOME; your files and sessions stay unchanged.</string>
     <string name="native_tools_checks">Bundled tools and environment checks</string>
     <string name="native_backend_available">Native backend availability</string>
     <string name="native_shell_executable">System shell execution</string>
     <string name="native_default_shell">Default shell path</string>
     <string name="userspace_diagnostics_title">Userspace Linux diagnostics</string>
-    <string name="userspace_diagnostics_description">Inspect the Userspace Linux engine bundled with the app and its acceleration settings. Distributions are managed in Execution Environments.</string>
+    <string name="userspace_diagnostics_description">The bundled Userspace Linux engine and its acceleration.</string>
     <string name="userspace_proot_version">PRoot version</string>
     <string name="userspace_storage_bind">Directory binding · links chosen per environment</string>
     <string name="avf_diagnostics_title">AVF Linux diagnostics</string>
-    <string name="avf_diagnostics_description">Check each requirement for AVF Linux on this device and app.</string>
+    <string name="avf_diagnostics_description">Checks each AVF Linux requirement on this device.</string>
     <string name="avf_prerequisites">AVF prerequisites</string>
     <string name="avf_overall">Overall result</string>
     <string name="avf_check_sharing_api">SharedPath API access and compatibility</string>
@@ -76,7 +76,7 @@
     <string name="avf_reason_driver">The TERM AVF platform driver was not found in this app. Use a TERM build that includes it.</string>
     <string name="avf_diagnostics_caveat">Satisfied describes inspected prerequisites and API signatures, and does not certify a successful VM boot. This inspection does not create or run a VM, install an image, or change an existing VM.</string>
     <string name="memory_diagnostics_title">Memory</string>
-    <string name="memory_diagnostics_description">Refreshes every 5 seconds while this screen is active.</string>
+    <string name="memory_diagnostics_description">Refreshes every 5 seconds.</string>
     <string name="memory_app_title">App memory</string>
     <string name="memory_composition_title">%1$s · Memory composition</string>
     <string name="memory_composition_basis">Total PSS: %1$s · Reference for component percentages</string>
@@ -110,6 +110,6 @@
     <string name="session_info_title">Session information</string>
     <string name="session_info_name">Session name</string>
     <string name="session_memory_rss">Session memory (RSS)</string>
-    <string name="session_memory_description">Measure the selected session shell and readable descendant process memory.</string>
+    <string name="session_memory_description">Memory used by the selected session\'s processes.</string>
     <string name="session_memory_caveat">RSS is an estimate that may count shared pages twice or omit detached daemons. AVF sessions, exited sessions and restricted environments show unknown. RSS is not added to app PSS.</string>
 </resources>

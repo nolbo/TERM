@@ -261,7 +261,7 @@ class SettingsDetailActivity : TerminalActivity() {
                         description,
                         modifier = Modifier.padding(horizontal = 4.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
                 when (category) {

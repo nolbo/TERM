@@ -48,11 +48,11 @@
     <string name="runtime_avf_title">AVF Linux</string>    <string name="new_session">New session</string><string name="empty_terminal_title">No open sessions</string><string name="settings">Settings</string>
     <string name="settings_environments_summary">Files, packages, and status</string>
     <string name="settings_profiles_summary">Execution Environment and startup</string>
-    <string name="settings_language_title">App language</string><string name="settings_language_summary">한국어 · English</string><string name="settings_language_description">Choose the app language. Applies to open screens immediately.</string><string name="settings_language">Language</string><string name="settings_language_support">This app supports Korean and English.</string><string name="language_korean">한국어</string><string name="language_english">English</string>
+    <string name="settings_language_title">App language</string><string name="settings_language_summary">한국어 · English</string><string name="settings_language_description">Choose the app language.</string><string name="settings_language">Language</string><string name="settings_language_support">This app supports Korean and English.</string><string name="language_korean">한국어</string><string name="language_english">English</string>
 <string name="terminate_session_description">Terminate %1$s session</string><string name="terminate_session_title">Terminate session?</string><string name="terminate_session_message">Work running in %1$s will stop. This is different from closing or switching screens.</string><string name="terminate">Terminate session</string><string name="rename_session_title">Rename session</string><string name="rename_session_label">Tab name</string><string name="rename_session_action">Rename</string><string name="rename_session_error">Enter a name of 1–64 characters without newlines or control characters.</string><string name="operation_failed">%1$s failed: %2$s</string><string name="operation_session_create">Session creation</string><string name="avf_unavailable_default">A supported device and privileged AVF product build are required.</string>
     <string name="rootless_setup_description">Install the selected Linux distribution without additional permissions or separate files.</string><string name="rootless_setup_initial">Checking installation status.</string><string name="rootless_installing">Preparing %1$s</string><string name="rootless_install_detail">Preparing the image and the distribution’s official base configuration. Existing images are retained while required packages and settings are completed.</string><string name="rootless_install_note">Free space: Debian/Arch Linux ARM 2 GiB, Ubuntu 4 GiB minimum. Internet required; installation continues after closing.</string><string name="rootless_install_failed">Could not prepare the execution environment</string>
     <string name="settings_search_hint">Search settings</string><string name="settings_search_clear">Clear search</string><string name="settings_search_no_results">No matching settings.</string>
-    <string name="settings_appearance_title">Terminal appearance</string><string name="settings_appearance_summary">Font, palette, and background</string><string name="settings_rootless_summary">Global Userspace Linux DNS policy</string><string name="settings_avf_title">AVF Linux</string><string name="settings_avf_summary">Memory, CPU, and policies</string><string name="settings_terminal_title">Terminal settings</string><string name="settings_terminal_summary">Appearance and controls</string><string name="settings_terminal_description">Shared settings; scope and timing vary by item.</string><string name="settings_appearance_description">Saved fonts and palette are applied when you return to the terminal.</string><string name="settings_avf_description">Global AVF policy. Resources apply at next start; manage images and VMs in Execution Environments.</string><string name="settings_rootless_description">Configure DNS for new Userspace Linux sessions. Engine information is under Diagnostics and reports.</string>
+    <string name="settings_appearance_title">Terminal appearance</string><string name="settings_appearance_summary">Font, palette, and background</string><string name="settings_rootless_summary">Global Userspace Linux DNS policy</string><string name="settings_avf_title">AVF Linux</string><string name="settings_avf_summary">Memory, CPU, and policies</string><string name="settings_terminal_title">Terminal settings</string><string name="settings_terminal_summary">Appearance and controls</string><string name="settings_terminal_description">Shared settings for all environments.</string><string name="settings_appearance_description">Applied when you return to the terminal.</string><string name="settings_avf_description">Global AVF policy. Resources apply at the next start.</string><string name="settings_rootless_description">DNS for new Userspace Linux sessions.</string>
     <string name="section_text">Text</string><string name="section_palette">Palette</string><string name="section_resources">Resources</string><string name="section_execution">Execution</string><string name="section_shell">Shell</string><string name="section_history">Terminal history</string><string name="rootless_installed_distributions">Installed distributions</string>
     <string name="rootless_uninstalled_distributions">Not installed distributions</string>
     <string name="font_size">Font size</string><string name="font_size_support">Terminal text size. Applies when you return to the terminal.</string><string name="section_custom_fonts">Custom fonts</string><string name="add_custom_font">Add font file</string><string name="add_custom_font_support">Add TTF or OTF fonts. Fonts higher in the list take priority.</string><string name="add_italic_font">Add italic font file</string><string name="add_italic_font_support">Add TTF or OTF fonts for italic terminal text.</string><string name="no_custom_fonts">No custom fonts</string><string name="no_custom_fonts_support">Added fonts apply to the terminal in list order.</string><string name="custom_font_priority">%1$s priority %2$d</string><string name="custom_font_style_regular">Regular</string><string name="custom_font_style_italic">Italic</string><string name="remove_custom_font">Delete %1$s font</string>
@@ -73,13 +73,13 @@
     <string name="term_xterm" translatable="false">xterm</string>
     <string name="term_screen_256" translatable="false">screen-256color</string>
 <string name="range_support">Enter a value from %1$d to %2$d.</string><string name="refresh">Refresh</string>
-<string name="crash_report_title">Crash report</string><string name="crash_report_intro">The app stopped because of an unexpected error. Copying the report helps diagnose it.</string><string name="crash_report_empty">No saved crash reports.</string><string name="copy_error">Copy error</string><string name="shell_default_title">Shell</string><string name="session_state_created">Created</string><string name="session_state_running">Running</string><string name="session_state_exited">Exited</string><string name="session_state_unknown">Checking status</string>
+<string name="crash_report_title">Crash report</string><string name="crash_report_intro">The app stopped unexpectedly. Copy the report to diagnose it.</string><string name="crash_report_empty">No saved crash reports.</string><string name="copy_error">Copy error</string><string name="shell_default_title">Shell</string><string name="session_state_created">Created</string><string name="session_state_running">Running</string><string name="session_state_exited">Exited</string><string name="session_state_unknown">Checking status</string>
 <string name="shared_storage_settings_unavailable">All-files access settings are not available on this device.</string>
     <string name="settings_hotkeys_title">Terminal hotkeys</string><string name="settings_hotkeys_summary">Grid placement, key sizes, and shortcuts</string><string name="settings_hotkeys_description">Arrange and resize hotkeys, then save to apply.</string><string name="hotkey_columns">Canvas columns</string><string name="hotkey_font_size">Key text size</string><string name="hotkey_span">Key width (grid cells)</string><string name="hotkey_preview">Layout preview</string><string name="hotkey_edit_description">Edit key %1$d: %2$s, %3$s</string><string name="hotkey_restore_saved">Revert to last saved state</string><string name="hotkey_add">Add hotkey</string><string name="hotkey_edit">Edit hotkey</string><string name="hotkey_name">Button name</string><string name="hotkey_name_support">Choose a name from 1 to 32 characters.</string><string name="hotkey_shortcut">Key or shortcut</string><string name="hotkey_shortcut_hint">For example: CTRL+C, CTRL+SPACE, ALT+SPACE, SHIFT+SPACE</string><string name="hotkey_supported_keys">Supported keys and input</string><string name="hotkey_shortcut_support">Combine CTRL/ALT/SHIFT with letters, numbers or symbols. Space: SPACE (e.g. CTRL+SPACE); plus: PLUS. Special keys: ESC, TAB, ENTER, BACKSPACE, DELETE, INSERT, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT, F1–F12. A modifier alone clears after input; tap again to cancel. Combinations replace selected modifiers.</string><string name="hotkey_remove">Delete hotkey</string><string name="kitty_remote_control">kitty remote control</string><string name="kitty_remote_control_support">Allow programs in new sessions to control tabs in the same environment. Enable only for trusted programs.</string>
     <string name="rootless_remove">Remove</string><string name="rootless_remove_home">Also delete this distribution’s home data</string><string name="rootless_environment_required">Base execution environment needs completion</string><string name="rootless_complete_environment">Complete execution environment</string><string name="rootless_stage_percent">Current stage %1$d%%</string><string name="rootless_elapsed">Elapsed %1$d min %2$d sec</string><string name="rootless_last_progress">Last progress report: %1$d sec ago</string><string name="rootless_progress_disconnected">Runtime connection was lost; installation progress cannot be checked. Reconnect and retry.</string>
     <string name="rootless_complete_environment_support">Complete base packages and essential settings, then verify the distribution.</string>
     <string name="palette_ansi_black">Black</string>
-    <string name="palette_editor_hint">Tap a swatch to adjust it. Save to apply the palette to the terminal.</string>
+    <string name="palette_editor_hint">Tap a swatch to adjust it.</string>
     <string name="palette_preview">Terminal preview</string>
     <string name="palette_main_colors">Main colors</string>
     <string name="palette_standard_colors">Standard ANSI colors</string>
@@ -107,8 +107,8 @@
     <string name="palette_ansi_bright_cyan">Bright cyan</string>
     <string name="palette_ansi_bright_white">Bright white</string>
     <string name="profiles">Profiles</string>
-    <string name="profiles_summary">Manage settings for new terminal sessions.</string>
-    <string name="profiles_edit_summary">Drag handles to reorder. Saves immediately and updates the new session list.</string>
+    <string name="profiles_summary">Profiles for new sessions.</string>
+    <string name="profiles_edit_summary">Drag handles to reorder. Saved immediately.</string>
     <string name="profile_distribution">Linux distribution</string>
     <string name="profile_storage">Execution Environment</string>
     <string name="profile_storage_new">Create new execution environment</string>
@@ -125,7 +125,7 @@
     <string name="profile_duplicate_save_first">Save your changes before duplicating this profile.</string>
     <string name="profile_delete">Delete</string>
     <string name="profile_delete_message">%1$s will be deleted. Running sessions and the files in its environment are kept.</string>
-    <string name="profile_future_only">Palettes also apply to running sessions; other changes affect new sessions only.</string>
+    <string name="profile_future_only">Palettes apply now; other changes apply to new sessions.</string>
     <string name="profile_name">Profile name</string>
     <string name="profile_icon">Profile icon</string>
     <string name="profile_icon_import">Add image</string>
@@ -248,7 +248,7 @@
     <string name="settings_debug_summary">Test screen behavior and inspect build and device information. Available only in debug APKs.</string>
     <string name="settings_labs_title">Labs</string>
     <string name="settings_labs_summary">Try features that are still in development.</string>
-    <string name="settings_labs_description">These features are experimental and may change or be removed without notice.</string>
+    <string name="settings_labs_description">Experimental features that may change or be removed.</string>
     <string name="labs_ue2_engine">Use the new Userspace Linux engine (ue2)</string>
     <string name="labs_ue2_engine_support">When you create an execution environment, you can choose Userspace Linux with the new engine (ue2). Older app versions can\'t restore backups of environments that use it.</string>
     <string name="debug_avf_experiments">AVF boot experiments</string>
@@ -298,7 +298,7 @@
     <string name="license_document_summary">License text and notices</string>
     <string name="license_rootless_notices">Userspace Linux runtime notices</string>
     <string name="license_runtime_logos">Distribution logo notices</string>
-    <string name="avf_image_settings_description">View installation status and progress in AVF execution environment details.</string>
+    <string name="avf_image_settings_description">Installation status is in the AVF environment details.</string>
     <string name="avf_image_profile_support">Open an AVF execution environment to view image installation status and progress.</string>
     <string name="avf_image_installation_status">Image installation status</string>
     <string name="avf_image_installed">Installed</string>
@@ -386,7 +386,7 @@
     <string name="hotkey_taller">Increase key height by one cell</string>
     <string name="hotkey_shorter">Decrease key height by one cell</string>
     <string name="toolbar_history">Command history</string>
-    <string name="toolbar_history_description">Search commands/output; use arrows to move between matches or commands. Expand for the command list and output. Copy commands with the copy button; long press output to copy. Command boundaries need shell integration; ordinary output does not. Trimmed entries disappear; TUI control disables search navigation.</string>
+    <string name="toolbar_history_description">Search commands and output and jump between results. Commands need shell integration.</string>
     <string name="history_scope_commands">Commands</string>
     <string name="history_scope_output">Output</string>
     <string name="history_scope_all">Both</string>

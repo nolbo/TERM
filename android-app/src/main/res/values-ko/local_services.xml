@@ -4,7 +4,7 @@
     <string name="local_services_avf_links">AVF 에이전트: 연결됨 %1$d · 연결 중 %2$d · 끊김 %3$d</string>
     <string name="local_services_title">로컬 서비스</string>
     <string name="local_services_summary">AVF Linux 서비스의 접속 주소와 포트 전달</string>
-    <string name="local_services_description">AVF Linux 서비스의 접속 주소·포트 전달을 관리합니다.</string>
+    <string name="local_services_description">AVF Linux 서비스 주소와 포트 전달을 관리합니다.</string>
     <string name="local_services_loading">서비스 정보 갱신 중</string>
     <string name="local_services_unavailable">서비스 정보를 조회할 수 없습니다. 런타임 연결 후 새로고침하세요.</string>
     <string name="local_services_empty">서비스 없음</string>

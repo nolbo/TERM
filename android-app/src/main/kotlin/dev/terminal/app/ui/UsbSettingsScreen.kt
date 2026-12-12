@@ -59,7 +59,7 @@ internal fun UsbSettingsScreen(
         snackbarMessage = error.takeIf { it.isNotEmpty() }, onSnackbarMessageShown = onDismissError) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            item(key = UsbSectionKeys.INTRO) { Text(stringResource(R.string.usb_screen_intro), style = MaterialTheme.typography.bodyLarge,
+            item(key = UsbSectionKeys.INTRO) { Text(stringResource(R.string.usb_screen_intro), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (state == null) item(key = UsbSectionKeys.DEVICES) {
                 UsbSection(R.string.usb_section_devices) {

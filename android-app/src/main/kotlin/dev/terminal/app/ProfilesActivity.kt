@@ -57,7 +57,7 @@ class ProfilesActivity : TerminalActivity() {
                     .verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(if (editing) R.string.profiles_edit_summary else R.string.profiles_summary), modifier = Modifier.padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ProfileSection(R.string.profiles) {
                         ListItem(onClick = { startActivity(Intent(this@ProfilesActivity, ProfileEditActivity::class.java)) },
                             leadingContent = { Icon(painterResource(R.drawable.ic_term_add), null) },

@@ -59,7 +59,7 @@
     <string name="settings_profiles_summary">실행환경과 시작 설정</string>
     <string name="settings_language_title">앱 언어</string>
     <string name="settings_language_summary">한국어 · English</string>
-    <string name="settings_language_description">앱 언어를 선택합니다. 열린 화면에 즉시 적용됩니다.</string>
+    <string name="settings_language_description">앱 언어를 선택합니다.</string>
     <string name="settings_language">언어</string>
     <string name="settings_language_support">이 앱은 한국어와 영어를 지원합니다.</string>
     <string name="language_korean">한국어</string>
@@ -101,10 +101,10 @@
     <string name="settings_avf_summary">메모리, CPU와 실행 정책</string>
     <string name="settings_terminal_title">터미널 설정</string>
     <string name="settings_terminal_summary">모양, 툴바와 동작</string>
-    <string name="settings_terminal_description">실행환경 공통 설정입니다. 적용 범위·시점은 항목별로 다릅니다.</string>
-    <string name="settings_appearance_description">터미널로 돌아가면 저장된 글꼴과 팔레트가 적용됩니다.</string>
-    <string name="settings_avf_description">AVF 전역 정책입니다. 리소스는 다음 시작부터 적용되며 이미지·개별 VM은 실행환경에서 관리합니다.</string>
-    <string name="settings_rootless_description">새 Userspace Linux 세션의 DNS 정책을 설정합니다. 엔진 정보는 진단 및 리포트에서 확인하세요.</string>
+    <string name="settings_terminal_description">실행환경 공통 설정입니다.</string>
+    <string name="settings_appearance_description">터미널로 돌아가면 적용됩니다.</string>
+    <string name="settings_avf_description">AVF 전역 정책입니다. 리소스는 다음 시작부터 적용됩니다.</string>
+    <string name="settings_rootless_description">새 Userspace Linux 세션의 DNS를 설정합니다.</string>
     <string name="section_text">글자</string>
     <string name="section_palette">팔레트</string>
     <string name="section_resources">리소스</string>
@@ -156,7 +156,7 @@
     <string name="palette_ansi_bright_cyan">밝은 시안</string>
     <string name="palette_ansi_bright_white">밝은 흰색</string>
     <string name="palette_hex_support">예: #F1F3F5</string>
-    <string name="palette_editor_hint">색상 견본을 눌러 조정하세요. 저장하면 터미널에 적용됩니다.</string>
+    <string name="palette_editor_hint">색상 견본을 눌러 조정하세요.</string>
     <string name="palette_preview">터미널 미리보기</string>
     <string name="palette_main_colors">기본 색상</string>
     <string name="palette_standard_colors">표준 ANSI 색상</string>
@@ -185,7 +185,7 @@
     <string name="battery_optimization_allowed">허용됨 · 화면이 꺼져도 연결과 작업을 유지할 수 있습니다.</string>
     <string name="battery_optimization_required">허용 필요 · 눌러 절전으로 인한 SSH 연결 끊김을 줄이세요.</string>
     <string name="battery_optimization_settings_unavailable">이 기기에서 배터리 최적화 설정을 열 수 없습니다.</string>
-    <string name="avf_image_settings_description">설치 여부와 진행 상황은 AVF 실행환경 상세에서 확인할 수 있습니다.</string>
+    <string name="avf_image_settings_description">설치 상태는 AVF 실행환경 상세에서 확인합니다.</string>
     <string name="avf_image_profile_support">AVF 실행환경에서 이미지 설치 여부와 진행 상황을 확인합니다.</string>
     <string name="avf_image_installation_status">이미지 설치 여부</string>
     <string name="avf_image_installed">설치됨</string>
@@ -269,7 +269,7 @@
     <string name="range_support">%1$d~%2$d 범위로 입력하세요.</string>
     <string name="refresh">새로고침</string>
     <string name="crash_report_title">크래시 리포트</string>
-    <string name="crash_report_intro">예기치 않은 오류로 종료되었습니다. 보고서를 복사하면 원인 분석에 도움이 됩니다.</string>
+    <string name="crash_report_intro">예기치 않게 종료되었습니다. 보고서를 복사해 원인을 확인하세요.</string>
     <string name="crash_report_empty">저장된 크래시 보고서가 없습니다.</string>
     <string name="copy_error">오류 복사</string>
     <string name="shell_default_title">셸</string>
@@ -308,8 +308,8 @@
     <string name="rootless_last_progress">최근 진행 보고: %1$d초 전</string>
     <string name="rootless_progress_disconnected">런타임 연결이 끊겨 설치 진행 상태를 확인할 수 없습니다. 다시 연결한 뒤 재시도하세요.</string>
     <string name="profiles">프로필</string>
-    <string name="profiles_summary">세션 생성에 사용할 프로필을 관리합니다.</string>
-    <string name="profiles_edit_summary">핸들을 드래그해 순서를 바꾸세요. 즉시 저장되어 새 세션 목록에 반영됩니다.</string>
+    <string name="profiles_summary">새 세션에 사용할 프로필입니다.</string>
+    <string name="profiles_edit_summary">핸들을 드래그해 순서를 바꾸세요. 즉시 저장됩니다.</string>
     <string name="profiles_empty">등록된 프로필이 없습니다. 프로필을 추가해 새 세션을 시작하세요.</string>
     <string name="profile_settings">프로필 설정</string>
     <string name="profile_identity">이름 및 실행환경</string>
@@ -319,7 +319,7 @@
     <string name="profile_duplicate_save_first">변경 사항을 저장한 뒤 복제할 수 있습니다.</string>
     <string name="profile_delete">삭제</string>
     <string name="profile_delete_message">%1$s 프로필을 삭제합니다. 실행 중인 세션과 실행환경의 파일은 유지됩니다.</string>
-    <string name="profile_future_only">팔레트는 실행 중인 세션에도, 나머지 변경은 새 세션에만 적용됩니다.</string>
+    <string name="profile_future_only">팔레트는 즉시, 나머지는 새 세션부터 적용됩니다.</string>
     <string name="profile_name">프로필 이름</string>
     <string name="profile_icon">프로필 아이콘</string>
     <string name="profile_icon_import">이미지 추가</string>
@@ -445,7 +445,7 @@
     <string name="settings_debug_summary">화면 동작을 테스트하고 빌드·기기 정보를 확인합니다. 디버그 APK에서만 제공됩니다.</string>
     <string name="settings_labs_title">실험실</string>
     <string name="settings_labs_summary">개발 중인 기능을 미리 사용합니다.</string>
-    <string name="settings_labs_description">실험 중인 기능입니다. 예고 없이 바뀌거나 제거될 수 있습니다.</string>
+    <string name="settings_labs_description">바뀌거나 제거될 수 있는 실험 기능입니다.</string>
     <string name="labs_ue2_engine">새 Userspace Linux 엔진(ue2) 사용</string>
     <string name="labs_ue2_engine_support">실행환경을 만들 때 새 엔진(ue2)을 쓰는 Userspace Linux를 실행 방식으로 고를 수 있습니다. 이 엔진으로 만든 실행환경의 백업은 이전 앱 버전에서 복원할 수 없습니다.</string>
     <string name="debug_avf_experiments">AVF 부팅 실험</string>
@@ -510,7 +510,7 @@
     <string name="hotkey_taller">키 높이 한 칸 늘리기</string>
     <string name="hotkey_shorter">키 높이 한 칸 줄이기</string>
     <string name="toolbar_history">명령 기록</string>
-    <string name="toolbar_history_description">명령·출력을 검색하고 위·아래 버튼으로 결과나 명령 사이를 이동합니다. 툴바를 펼쳐 명령 목록·출력을 확인하고 명령 복사 버튼이나 출력 길게 누르기로 복사하세요. 명령 구분에는 셸 통합이 필요하며 일반 출력은 바로 검색합니다. 삭제된 기록은 목록에서도 사라지고 TUI 실행 중에는 검색 이동이 제한됩니다.</string>
+    <string name="toolbar_history_description">명령·출력을 검색하고 결과 사이를 이동합니다. 명령 구분에는 셸 통합이 필요합니다.</string>
     <string name="history_scope_commands">명령</string>
     <string name="history_scope_output">출력</string>
     <string name="history_scope_all">명령과 출력</string>

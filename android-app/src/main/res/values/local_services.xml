@@ -4,7 +4,7 @@
     <string name="local_services_avf_links">AVF agents: %1$d connected · %2$d connecting · %3$d disconnected</string>
     <string name="local_services_title">Local Services</string>
     <string name="local_services_summary">AVF Linux service addresses and port forwarding</string>
-    <string name="local_services_description">Manage AVF Linux service addresses and port forwarding.</string>
+    <string name="local_services_description">AVF Linux service addresses and port forwarding.</string>
     <string name="local_services_loading">Refreshing services</string>
     <string name="local_services_unavailable">Service information is unavailable. Refresh after the runtime reconnects.</string>
     <string name="local_services_empty">No services</string>

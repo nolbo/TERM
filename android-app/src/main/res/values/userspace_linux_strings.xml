@@ -7,7 +7,7 @@
     <string name="userspace_dns_android">Use Android network settings</string>
     <string name="userspace_dns_custom">Custom</string>
     <string name="userspace_dns_servers">DNS servers</string>
-    <string name="userspace_dns_support">Applies to all new Userspace Linux sessions and install/repair work. Android mode uses network DNS at launch; Private DNS encryption does not apply.</string>
+    <string name="userspace_dns_support">Applies to new Userspace Linux sessions and installs. Private DNS encryption does not apply.</string>
     <string name="userspace_dns_input_help">Add IPv4 or IPv6 addresses one at a time, up to 3 servers.</string>
     <string name="userspace_dns_add_server">Add DNS server</string>
     <string name="userspace_dns_add">Add</string>

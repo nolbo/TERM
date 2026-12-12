@@ -176,7 +176,7 @@ class EnvironmentBackupActivity : TerminalActivity() {
                 Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(R.string.backup_sensitive), Modifier.padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (environmentId != null) {
                         if (row == null) {
                             val loadError = environmentLoadError

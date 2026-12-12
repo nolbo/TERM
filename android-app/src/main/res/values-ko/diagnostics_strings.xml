@@ -2,10 +2,10 @@
 <resources>
     <string name="settings_diagnostics_title">진단 및 리포트</string>
     <string name="settings_diagnostics_summary">호환성, 메모리, AVF 로그와 크래시 기록</string>
-    <string name="settings_diagnostics_description">런타임 호환성, 장치·앱 메모리, AVF 진단 로그와 크래시 리포트를 확인합니다.</string>
+    <string name="settings_diagnostics_description">런타임 점검, 메모리, 로그와 리포트를 확인합니다.</string>
     <string name="avf_logs_title">AVF 진단 로그</string>
     <string name="avf_logs_summary">AVF 동작 기록을 관리하고 오류를 확인합니다.</string>
-    <string name="avf_logs_description">VM·세션·연결 복구·공유·이미지 작업과 런타임·전원 상태를 시간순 텍스트로 확인합니다. 각 줄은 [시간]으로 시작하며 가로·세로로 스크롤하고 여러 줄을 함께 선택하거나 복사할 수 있습니다.</string>
+    <string name="avf_logs_description">VM·세션·런타임 기록을 시간순으로 보고 복사할 수 있습니다.</string>
     <string name="avf_logs_recording">진단 로그 기록</string>
     <string name="avf_logs_recording_support">기본적으로 켜져 있으며 변경 즉시 적용합니다. 꺼도 저장된 로그는 유지됩니다.</string>
     <plurals name="avf_logs_retention">
@@ -24,7 +24,7 @@
     <string name="diagnostics_category_reports">리포트</string>
     <string name="diagnostics_refreshing">새로고침 중…</string>
     <string name="crash_reports_title">오류 리포트</string>
-    <string name="crash_reports_summary">앱 비정상 종료와 AVF 이미지·Userspace Linux 설치 실패 기록을 확인합니다.</string>
+    <string name="crash_reports_summary">저장된 비정상 종료와 설치 실패 기록입니다.</string>
     <plurals name="crash_reports_retention">
         <item quantity="other">최근 %1$d개까지 보관합니다. 리포트를 닫아도 기록은 유지됩니다.</item>
     </plurals>
@@ -35,24 +35,24 @@
     <string name="crash_report_delete_confirmation">삭제한 리포트는 복구할 수 없습니다.</string>
     <string name="crash_report_delete_failed">리포트를 삭제할 수 없습니다. 다시 시도하세요.</string>
     <string name="install_report_title">설치 오류 리포트</string>
-    <string name="install_report_intro">설치에 실패했습니다. 리포트에는 멈춘 단계, 전체 오류, 기기·네트워크·저장공간 상태가 기록되어 있습니다. 복사해 전달하면 원인 분석에 도움이 됩니다.</string>
+    <string name="install_report_intro">설치에 실패했습니다. 리포트를 복사해 원인을 확인하세요.</string>
     <string name="install_report_open">오류 리포트 보기</string>
     <string name="diagnostics_satisfied">충족</string>
     <string name="diagnostics_unsatisfied">미충족</string>
     <string name="diagnostics_unknown">확인 불가</string>
     <string name="diagnostics_compatibility">호환성 및 기본 구성</string>
     <string name="diagnostics_engine_details">엔진 상세</string>
-    <string name="native_diagnostics_description">시스템 셸과 내장 CLI를 임시 진단 HOME에서 실행합니다. 사용자 설정·파일과 실행 중인 세션은 변경하지 않습니다.</string>
+    <string name="native_diagnostics_description">임시 HOME에서 실행하며 파일과 세션은 바꾸지 않습니다.</string>
     <string name="native_tools_checks">내장 도구 및 환경 검사</string>
     <string name="native_backend_available">Native 백엔드 제공</string>
     <string name="native_shell_executable">시스템 셸 실행 가능</string>
     <string name="native_default_shell">기본 셸 경로</string>
     <string name="userspace_diagnostics_title">Userspace Linux 진단</string>
-    <string name="userspace_diagnostics_description">앱에 포함된 Userspace Linux 엔진과 가속 구성을 확인합니다. 배포판 설치·관리는 실행환경에서 제공합니다.</string>
+    <string name="userspace_diagnostics_description">내장 Userspace Linux 엔진과 가속 구성을 확인합니다.</string>
     <string name="userspace_proot_version">PRoot 버전</string>
     <string name="userspace_storage_bind">디렉터리 연결 · 환경별 링크 자동 선택</string>
     <string name="avf_diagnostics_title">AVF Linux 진단</string>
-    <string name="avf_diagnostics_description">현재 기기와 앱에서 AVF Linux 실행에 필요한 조건을 개별 검사합니다.</string>
+    <string name="avf_diagnostics_description">이 기기의 AVF Linux 실행 조건을 검사합니다.</string>
     <string name="avf_prerequisites">AVF 필수 조건</string>
     <string name="avf_overall">기본 VM 진단 결과</string>
     <string name="avf_check_sharing_api">SharedPath API 접근·호환성</string>
@@ -74,7 +74,7 @@
     <string name="avf_reason_driver">이 앱에서 TERM AVF 플랫폼 드라이버를 찾을 수 없습니다. 드라이버가 포함된 TERM 빌드가 필요합니다.</string>
     <string name="avf_diagnostics_caveat">충족은 검사한 사전 조건과 API 서명에 대한 결과이며 실제 VM 부팅 성공을 뜻하지 않습니다. VM 생성·실행, 이미지 설치 및 기존 VM 변경은 수행하지 않습니다.</string>
     <string name="memory_diagnostics_title">메모리</string>
-    <string name="memory_diagnostics_description">이 화면이 활성화된 동안 5초마다 갱신합니다.</string>
+    <string name="memory_diagnostics_description">5초마다 갱신합니다.</string>
     <string name="memory_app_title">앱 메모리</string>
     <string name="memory_composition_title">%1$s · 메모리 구성</string>
     <string name="memory_composition_basis">PSS 합계: %1$s · 구성 항목의 비율 기준</string>
@@ -108,6 +108,6 @@
     <string name="session_info_title">세션 정보</string>
     <string name="session_info_name">세션 이름</string>
     <string name="session_memory_rss">세션 메모리 (RSS)</string>
-    <string name="session_memory_description">선택한 세션의 셸과 접근 가능한 하위 프로세스 메모리를 측정합니다.</string>
+    <string name="session_memory_description">선택한 세션의 프로세스 메모리를 측정합니다.</string>
     <string name="session_memory_caveat">RSS는 공유 페이지의 중복 합산·분리된 데몬 누락이 가능한 추정값입니다. AVF 세션, 종료된 세션, 접근 제한 환경에서는 확인 불가로 표시합니다. 앱 PSS와 합산하지 않습니다.</string>
 </resources>
