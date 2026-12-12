@@ -143,7 +143,7 @@ class WorkspaceStartupDeviceTest {
         } finally { assertEquals("", runtime.deleteWorkspace(workspace.id)) }
     }
 
-    @Test fun openingRestoresWorkspaceAndExplicitWorkspaceEntryStartsAndReusesSelectedConfigurations() = withRuntime { runtime ->
+    @Test fun workspaceSelectionNeverStartsAndRunDefaultSessionsStartsSelectedConfigurations() = withRuntime { runtime ->
         val before = state(runtime)
         val workspace = fixture().let { original -> original.copy(launches = original.launches.mapIndexed { index, launch ->
             launch.copy(startWithWorkspace = index != 1)
@@ -181,6 +181,15 @@ class WorkspaceStartupDeviceTest {
                 await("Unassigned filter is explicitly selected") { state(runtime).selected == WorkspaceRegistry.UNASSIGNED }
                 tap { it.contentDescription?.toString() == context.getString(R.string.workspace_selector, context.getString(R.string.workspace_unassigned)) }
                 text(workspace.name)
+                await("Explicitly selecting the empty Workspace offers default sessions") {
+                    state(runtime).selected == workspace.id && node {
+                        it.contentDescription?.toString() == runDescription && it.isEnabled
+                    } != null
+                }
+                instrumentation.waitForIdleSync()
+                assertTrue("Selecting a Workspace must not start its default sessions",
+                    rows(runtime).none { state(runtime).memberships[it.getString("id")] == workspace.id })
+                tap { it.contentDescription?.toString() == runDescription }
                 await("Both selected configurations start in their Workspace") {
                     owned += rows(runtime).filter { state(runtime).memberships[it.getString("id")] == workspace.id }.map { it.getString("id") }
                     owned.size == 2

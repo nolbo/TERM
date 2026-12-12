@@ -308,12 +308,10 @@ class MainActivity : TerminalActivity() {
             }
         }
     }
+    /** Selecting a Workspace never starts its startup launches; only Run default sessions does. */
     private fun selectWorkspaceFilter(filter: String) {
-        val entering = workspaceState.selected != filter
         rememberWorkspaceLayout()
-        workspaceMutation(onSuccess = { state -> if (entering) queueWorkspaceStartups(state) }) { service ->
-            service.selectWorkspace(filter)
-        }
+        workspaceMutation { service -> service.selectWorkspace(filter) }
     }
     private fun selectVisibleWorkspaceSession(preferred: String? = null) {
         if (!workspaceSessionStateKnown) return

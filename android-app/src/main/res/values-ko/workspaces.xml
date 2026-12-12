@@ -25,8 +25,8 @@
     <string name="workspace_promote">저장하면 영구 워크스페이스로 전환됩니다.</string>
     <string name="workspace_launches">실행 구성</string>
     <string name="workspace_launch_list">실행 구성 목록</string>
-    <string name="workspace_startup_launches">시작 시 실행</string>
-    <string name="workspace_startup_launches_summary">빈 워크스페이스를 열면 선택한 구성을 순서대로 실행합니다. 여러 개를 선택할 수 있습니다.</string>
+    <string name="workspace_startup_launches">기본 세션</string>
+    <string name="workspace_startup_launches_summary">세션이 없는 워크스페이스에서 기본 세션 실행 버튼을 누르면 선택한 구성을 순서대로 시작합니다. 여러 개를 선택할 수 있습니다.</string>
     <string name="workspace_startup_none">선택 없음</string>
     <string name="workspace_run_default_sessions">기본 세션 실행</string>
     <plurals name="workspace_startup_count">
