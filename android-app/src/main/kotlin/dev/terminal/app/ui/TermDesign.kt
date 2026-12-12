@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
 import kotlin.math.PI
@@ -124,9 +125,12 @@ internal fun termLightColorScheme(): ColorScheme {
 /** A light derived from one hue/chroma key; halo, inner lift and fringe all come from it. */
 internal data class TermGlowLight(val hue: Double, val chroma: Double, val intensity: Float, val fringeShift: Double = -22.0) {
     private fun c(h: Double, ch: Double, t: Double) = Color(Hct.from(h, ch, t).toInt())
-    val halo get() = c(hue, chroma, 62.0)
-    val lift get() = c(hue, chroma * 0.8, 74.0)
-    val fringe get() = c(hue + fringeShift, chroma, 64.0)
+    // On the near-white light theme a tone-62 light at the dark theme's opacity washes out, so light
+    // mode uses deeper, more saturated tones and more opacity; the hue relationships stay the same.
+    fun halo(dark: Boolean) = if (dark) c(hue, chroma, 62.0) else c(hue, chroma + 10, 52.0)
+    fun lift(dark: Boolean) = if (dark) c(hue, chroma * 0.8, 74.0) else c(hue, chroma, 60.0)
+    fun fringe(dark: Boolean) = if (dark) c(hue + fringeShift, chroma, 64.0) else c(hue + fringeShift, chroma + 10, 56.0)
+    fun opacity(dark: Boolean) = if (dark) intensity else intensity * 1.6f
 
     companion object {
         val Brand = TermGlowLight(TermKeys.Primary.hue, 64.0, 0.28f)
@@ -140,16 +144,16 @@ internal data class TermGlowLight(val hue: Double, val chroma: Double, val inten
  * towards a brighter same-hue tone near the centre and drifting to the neighbouring fringe hue
  * towards the rim.
  */
-private fun glowStops(light: TermGlowLight, scale: Float): Array<Pair<Float, Color>> {
+private fun glowStops(light: TermGlowLight, scale: Float, dark: Boolean): Array<Pair<Float, Color>> {
     val n = 40
-    val halo = light.halo; val lift = light.lift; val fringe = light.fringe
+    val halo = light.halo(dark); val lift = light.lift(dark); val fringe = light.fringe(dark)
     return Array(n + 1) { i ->
         val x = i / n.toFloat()
         val inner = exp(-x * x / 0.09f)
         val drift = smooth(0.2f, 1f, x)
         val color = lerp(lerp(halo, lift, inner * 0.7f), fringe, drift)
         val falloff = (1f - x * x) * (1f - x * x) * exp(-1.5f * x * x)
-        val alpha = light.intensity * scale * falloff * (1f + 0.25f * inner)
+        val alpha = light.opacity(dark) * scale * falloff * (1f + 0.25f * inner)
         x to color.copy(alpha = if (i == n) 0f else alpha.coerceIn(0f, 1f))
     }
 }
@@ -160,11 +164,11 @@ private fun smooth(edge0: Float, edge1: Float, x: Float): Float {
 }
 
 /** An elongated light, stretched along the prompt's 135° flow. */
-private fun DrawScope.drawLight(center: Offset, radius: Float, light: TermGlowLight, scale: Float, stretch: Float = 1.45f,
-    angle: Float = 45f) {
+private fun DrawScope.drawLight(center: Offset, radius: Float, light: TermGlowLight, scale: Float, dark: Boolean,
+    stretch: Float = 1.45f, angle: Float = 45f) {
     if (scale <= 0.001f || radius <= 0f) return
     val r = radius / stretch
-    val brush = Brush.radialGradient(*glowStops(light, scale), center = center, radius = r)
+    val brush = Brush.radialGradient(*glowStops(light, scale, dark), center = center, radius = r)
     withTransform({ rotate(angle, center); scale(stretch, 1f, center) }) { drawCircle(brush, r, center) }
 }
 
@@ -185,13 +189,14 @@ private object TermGrain {
  * Draws the impression-moment light: a single key light at the top-start corner. [key] (0..1) lets
  * it form: the light grows out of the corner while its intensity rises.
  */
-internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, key: Float = 1f, sweep: Float? = null) {
+internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, key: Float = 1f, sweep: Float? = null,
+    dark: Boolean = true) {
     val d = max(size.width, size.height)
     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
     val radius = d * 0.7f * (0.45f + 0.55f * key)
     if (sweep == null) {
         // One light at the top-start corner only; the bottom of the screen stays plain.
-        drawLight(Offset(if (rtl) size.width * 0.96f else size.width * 0.04f, 0f), radius, light, key)
+        drawLight(Offset(if (rtl) size.width * 0.96f else size.width * 0.04f, 0f), radius, light, key, dark)
     } else {
         // The light travels along the top edge: right corner -> spread over the whole top -> left
         // corner -> whole top -> right. cos() eases it into each corner; passing the middle it lies
@@ -200,15 +205,18 @@ internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, 
         val c = cos(phase).toFloat()
         val spread = (1f - c * c)
         drawLight(Offset(size.width * (0.5f + 0.46f * c), 0f), radius * (1f + 0.25f * spread), light,
-            key * (1f - 0.15f * spread), stretch = 1.45f + 1.2f * spread, angle = 180f - 45f * c)
+            key * (1f - 0.15f * spread), dark, stretch = 1.45f + 1.2f * spread, angle = 180f - 45f * c)
     }
-    val grain = 0.035f * key.coerceAtMost(1f)
+    val grain = (if (dark) 0.035f else 0.025f) * key.coerceAtMost(1f)
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
 
 /** Static impression-moment background (onboarding). Draws behind the content of a screen root. */
-internal fun Modifier.termGlowBackground(light: TermGlowLight = TermGlowLight.Brand): Modifier =
-    drawBehind { drawTermGlow(light) }
+@Composable
+internal fun Modifier.termGlowBackground(light: TermGlowLight = TermGlowLight.Brand): Modifier {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return drawBehind { drawTermGlow(light, dark = dark) }
+}
 
 /**
  * The no-session screen's light: when it appears, the key light grows out of the top-start corner,
@@ -230,7 +238,8 @@ internal fun Modifier.termFormingGlow(light: TermGlowLight = TermGlowLight.Brand
     val start = if (rtl) 0f else 0.5f
     val sweep = if (animate) rememberInfiniteTransition(label = "glowSweep").animateFloat(start, start + 1f,
         infiniteRepeatable(tween(28_000, easing = LinearEasing)), label = "glowSweepPhase") else null
-    return drawBehind { drawTermGlow(light, key.value, sweep?.value ?: start) }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return drawBehind { drawTermGlow(light, key.value, sweep?.value ?: start, dark) }
 }
 
 // ---------------------------------------------------------------- cells and loading
