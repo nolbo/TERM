@@ -161,7 +161,8 @@ internal fun TabSwitcherScreen(
     AnimatedVisibility(visible, enter = fadeIn(effects) + scaleIn(effects, initialScale = 0.94f),
         exit = fadeOut(effects) + scaleOut(effects, targetScale = 0.94f)) {
         MaterialTheme(colorScheme = colors.colorScheme ?: MaterialTheme.colorScheme) {
-            // The terminal canvas color, so cards on the lighter sheet surface stand out as in a browser.
+            // The app theme background (the tab screen follows the theme), so cards on the lighter sheet
+            // surface stand out as in a browser.
             Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.foreground) {
                 // Each page applies the insets itself, so the new-session page can run edge to edge.
                 Box(Modifier.fillMaxSize()) {

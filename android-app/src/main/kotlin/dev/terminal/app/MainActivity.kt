@@ -151,6 +151,8 @@ import dev.terminal.app.ui.AvfSessionLaunchPane
 import dev.terminal.app.ui.LocalTerminalHaptics
 import dev.terminal.app.ui.TerminalChromeColors
 import dev.terminal.app.ui.TerminalDarkColors
+import dev.terminal.app.ui.TerminalLightColors
+import androidx.compose.foundation.isSystemInDarkTheme
 import dev.terminal.app.ui.TerminalSheetBackdrop
 import dev.terminal.app.ui.ToolbarTaskCompletion
 import dev.terminal.app.ui.WorkspaceMoveDialog
@@ -903,7 +905,8 @@ class MainActivity : TerminalActivity() {
         )
         savedInstanceState?.let(::restoreTransientState)
         restorePersistedAvfCancellations()
-        compose(systemBarBackground = { if (activeSessionId != null) terminalChromeColors.background else null }) { TerminalScreen() }
+        // The tab screen follows the app theme, so its system bar icons do too (null).
+        compose(systemBarBackground = { if (activeSessionId != null && !tabSwitcherVisible) terminalChromeColors.background else null }) { TerminalScreen() }
         val notificationPreferences = getSharedPreferences("notification-permission", MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -1092,6 +1095,13 @@ class MainActivity : TerminalActivity() {
         val toolbarHeight = remember { mutableIntStateOf(0) }
         val sessionAreaHeight = remember { mutableIntStateOf(0) }
         val chromeColors = if (activeSessionId == null) TerminalChromeColors(screenBackgroundColor) else terminalChromeColors
+        // The tab screen follows the app theme (Settings → Theme), whatever the session palette, its
+        // light mode palette or TUI colors: surfaces derive from the theme background as on a canvas
+        // of that color, and Material components use the theme's scheme.
+        val appScheme = if (isSystemInDarkTheme()) TerminalDarkColors else TerminalLightColors
+        val tabScreenColors = remember(appScheme) {
+            TerminalChromeColors(appScheme.background).copy(colorScheme = appScheme)
+        }
         val bottomToolbar = toolbarConfig.visibleConfig(sessionOpen = activeSessionId != null)
         val sessionBarActionLabel = stringResource(if (sessionBarVisible) R.string.session_area_hide else R.string.session_area_show)
         val openTaskCompletion: (ToolbarTaskCompletion) -> Unit = { completion ->
@@ -1411,7 +1421,7 @@ class MainActivity : TerminalActivity() {
             }
             TabSwitcherScreen(
                 visible = tabSwitcherVisible,
-                colors = chromeColors,
+                colors = tabScreenColors,
                 onClose = { tabSwitcherVisible = false },
                 onBackDismiss = if (sessionProfilePickerVisible) ({ sessionProfilePickerVisible = false }) else null,
             ) {
@@ -1419,7 +1429,7 @@ class MainActivity : TerminalActivity() {
                     sessions = visibleSessions, activeSessionId = activeSessionId,
                     active = toolbarInputActive && tabSwitcherVisible,
                     terminatingSessionIds = terminatingSessionIds,
-                    colors = chromeColors,
+                    colors = tabScreenColors,
                     paneState = paneState,
                     workspaceState = workspaceState,
                     workspaceSessionStateKnown = runtime != null && workspaceSessionStateKnown,
