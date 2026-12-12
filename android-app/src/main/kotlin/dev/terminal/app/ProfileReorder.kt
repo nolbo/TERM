@@ -97,7 +97,7 @@ internal fun SettingsListEditButton(editing: Boolean, onEditingChange: (Boolean)
 }
 
 internal fun settingsEditIcon(editing: Boolean) =
-    if (editing) R.drawable.ic_term_check_circle else R.drawable.ic_term_toolbar_edit
+    if (editing) R.drawable.ic_term_check else R.drawable.ic_term_toolbar_edit
 
 /** Content that appears or disappears with edit mode: it expands and fades instead of popping. */
 @Composable
