@@ -56,7 +56,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -161,17 +161,16 @@ fun LaunchMark(modifier: Modifier, replayKey: Int) {
         launch { delay(60); cap.animateTo(1f, grow) }
         launch { delay(95); extent.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 200f)) }
     }
-    // The light comes on as the cells join: bloom follows the least-grown cell.
-    val light = smoothstep(0.55f, 1f, cells.minOf { it.value })
-    BloomGlyph(
-        modifier,
-        GlyphState(link = 1f, bloom = cells.map { it.value }, barCap = cap.value, barExtent = extent.value),
-        intensity = light, drawScale = scale.value,
-    )
+    Canvas(modifier) {
+        val layout = glyphLayout()
+        withTransform({ scale(scale.value, scale.value, center) }) {
+            drawPromptGlyph(
+                GlyphState(link = 1f, bloom = cells.map { it.value }, barCap = cap.value, barExtent = extent.value),
+                TermGradient.Prompt.brush(layout.size, origin = layout.origin), layout,
+            )
+        }
+    }
 }
-
-/** Aspect ratio of a [BloomGlyph] canvas (glyph plus its 1c bleed margin). */
-const val BloomAspect = (TermCell.GlyphWidth + 2f) / (TermCell.GlyphHeight + 2f)
 
 // ---------------------------------------------------------------- 개요
 
@@ -185,7 +184,7 @@ fun OverviewPage() {
                 .clickable { replay++ },
             contentAlignment = Alignment.Center,
         ) {
-            LaunchMark(Modifier.fillMaxWidth(0.86f).aspectRatio(BloomAspect), replay)
+            LaunchMark(Modifier.fillMaxWidth(0.62f).aspectRatio(TermCell.GlyphWidth / TermCell.GlyphHeight), replay)
             Text("탭하여 다시 재생", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp))
         }
@@ -204,11 +203,11 @@ fun OverviewPage() {
             val b by animateFloatAsState(if (on) 1f else 0f, if (on) TermMotion.bloom() else TermMotion.collapse(), label = "b")
             CellBox(b, 44.dp)
         }
-        Principle("04", "그라데이션은 화면 배경과 브랜드 마크에", "컴포넌트의 채우기·배경·테두리는 단색을 지킨다. 그라데이션은 빛번짐의 형태로, 화면 배경(상태 색 포함)과 로고 자체에만 쓴다.") {
+        Principle("04", "빛은 인상이 필요한 순간에만", "컴포넌트와 일반 화면은 단색을 지킨다. 그라데이션은 빛번짐의 형태로, 실행·완료처럼 인상을 남겨야 하는 순간의 화면 배경에만 쓴다.") {
             var active by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) { while (true) { delay(1600); active = !active } }
             Box(Modifier.size(width = 40.dp, height = 64.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.background)
-                .glowBackground(if (active) SurfaceState.Active else SurfaceState.Idle)
+                .glowBackground(visible = active)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)))
         }
         SectionLabel("층위")
@@ -338,10 +337,10 @@ fun MotionPage() {
         }
 
         var launchKey by remember { mutableIntStateOf(0) }
-        SpecCard("실행", caption = "단계로 나눈 타임라인이 아니라 하나의 spring 제스처(약 650ms). 셀이 모두 이어지면 로고의 빛번짐이 켜진다. 셀은 팁에서 바깥으로 35ms씩 겹치며 제자리에서 점→셀로 자라고, 모서리가 겹치는 순간 저절로 이어진다. 밑줄은 뒤 끝이 나타나는 동안 앞 끝이 달려 나가 선으로 그려진다.") {
+        SpecCard("실행", caption = "단계로 나눈 타임라인이 아니라 하나의 spring 제스처(약 650ms). 셀은 팁에서 바깥으로 35ms씩 겹치며 제자리에서 점→셀로 자라고, 모서리가 겹치는 순간 저절로 이어진다. 밑줄은 뒤 끝이 나타나는 동안 앞 끝이 달려 나가 선으로 그려진다.") {
             Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(20.dp)).background(TermColors.IconBackground)
                 .clickable { launchKey++ }, contentAlignment = Alignment.Center) {
-                LaunchMark(Modifier.width(210.dp).aspectRatio(BloomAspect), launchKey)
+                LaunchMark(Modifier.width(150.dp).aspectRatio(TermCell.GlyphWidth / TermCell.GlyphHeight), launchKey)
             }
             FilledTonalButton(onClick = { launchKey++ }, shapes = ButtonDefaults.shapes()) { Text("다시 재생") }
             TokenRow("cell", "spring 0.7 / 260", "팁 → 바깥, 35ms 겹침")
@@ -465,40 +464,42 @@ fun ColorPage() {
         PaletteSections()
         SectionLabel("그라데이션 — 빛번짐")
         GlowSections()
-        SpecCard("채널 배지", caption = "배지 칩은 단색이다. 채널 색조만 남긴 차분한 그라데이션은 채널 아이콘 마크 자체에만 쓴다. 앱 정보·업데이트 화면에서만.") {
+        SpecCard("채널 배지", caption = "배지 칩은 단색이고, 그라데이션은 채널 마크에만 있다. 채널 고유 색조의 채도를 높이되(40~56) 두 정지점은 같은 계열로 색조 12°·톤 12 차이만 둬 화려하지 않게 했다.") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChannelBadge(TermGradient.Stable, "TERM")
-                ChannelBadge(TermGradient.Preview, "Preview")
-                ChannelBadge(TermGradient.Debug, "Debug · main")
-                ChannelBadge(TermGradient.Dev, "Debug · dev")
+                Channel.entries.forEach { ChannelBadge(it) }
             }
         }
         SectionLabel("브랜드 마크")
         GradientToken(TermGradient.Prompt)
         SpecCard("빛번짐 규칙", caption = "TERM의 그라데이션은 색의 혼합이 아니라 빛이다.") {
-            Rule("네 층으로 만든다: 옅은 코어, 가우시안으로 감쇠하는 헤일로, 가장자리에서 색조가 흐르는 프린지, 3% 그레인.")
-            Rule("직선 보간·단단한 가장자리를 쓰지 않는다. 감쇠는 exp(−3.4x²)로 끝이 보이지 않게 사라진다.")
-            Rule("광원은 1~2개, 모서리(시작 위 · 끝 아래)나 로고에 묶는다. 화면 한가운데 떠 있는 빛은 없다.")
+            Rule("하나의 연속된 빛이다. 안쪽 밝기·헤일로·프린지·그레인은 경계 있는 층이 아니라 촘촘히 섞인 함수로 그린다.")
+            Rule("모든 색은 하나의 메인 키에서 나온다. 프린지와 림 라이트는 메인 색조의 이웃(−22°, −35°)이라 어떤 메인 색과도 어우러진다.")
+            Rule("직선 보간·단단한 가장자리를 쓰지 않는다. 감쇠는 exp(−3x²)로 끝이 보이지 않게 사라진다.")
+            Rule("광원은 키 라이트와 그 림 라이트 둘. 모서리(시작 위 · 끝 아래)에 묶고 화면 한가운데 떠 있는 빛은 없다.")
             Rule("빛은 프롬프트의 흐름(135°)을 따라 1.45배 길게 번진다.")
-            Rule("화면 배경과 브랜드 마크에만. 컴포넌트의 채우기·배경·테두리에는 쓰지 않는다. 텍스트에도 쓰지 않는다.")
-            Rule("상태가 바뀔 때만 빛이 움직인다. 대기 중 반짝임(shimmer)은 쓰지 않는다.")
+            Rule("인상을 남겨야 하는 순간에만: 실행 화면, 설치·업데이트 완료, 첫 실행. 일반 화면·카드·진행 중·오류·빈 화면에는 쓰지 않는다.")
+            Rule("로고에는 빛번짐을 쓰지 않는다. 컴포넌트와 텍스트에도 쓰지 않는다.")
+            Rule("빛은 그 순간이 올 때 한 번, 천천히 떠오른다. 반복하거나 반짝이지(shimmer) 않는다.")
         }
         SpecCard("좋은 예 · 나쁜 예") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DoDont(Modifier.weight(1f), true, "화면 배경에 빛으로") {
-                    Column(Modifier.fillMaxWidth().glowBackground(SurfaceState.Active).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DoDont(Modifier.weight(1f), true, "실행·완료 같은 순간에만") {
+                    Column(Modifier.fillMaxWidth().glowBackground().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.fillMaxWidth(0.7f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(progress = { 0.5f }, modifier = Modifier.fillMaxWidth())
                         Box(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary))
                     }
                 }
-                DoDont(Modifier.weight(1f), false, "컴포넌트를 칠하기") {
+                DoDont(Modifier.weight(1f), false, "일반 카드·화면에 깔기") {
+                    val dark = LocalTermDark.current
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.fillMaxWidth(0.7f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).drawBehind { drawRect(Brush.horizontalGradient(listOf(TermColors.Violet, TermColors.Rose))) })
-                        Box(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(50)).drawBehind { drawRect(Brush.horizontalGradient(listOf(TermColors.Rose, TermColors.Ember))) })
+                        repeat(2) {
+                            Box(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .drawBehind { drawGlowField(GlowLights.Brand, dark) })
+                        }
+                        LinearProgressIndicator(progress = { 0.5f }, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -778,18 +779,18 @@ private fun SchemePreview(label: String, scheme: androidx.compose.material3.Colo
 private fun GlowSections() {
     val dark = LocalTermDark.current
     val cs = MaterialTheme.colorScheme
-    SpecCard("평범한 그라데이션과 비교", caption = "같은 파랑, 같은 최대 불투명도. 선형은 띠로, 일반 방사형은 원판으로 보이지만 빛번짐은 경계 없이 번지고 가장자리에서 아쿠아로 흐른다.") {
+    SpecCard("평범한 그라데이션과 비교", caption = "같은 파랑, 같은 최대 불투명도. 선형은 띠로, 일반 방사형은 원판으로 보이지만 빛번짐은 경계 없이 번지고 가장자리에서 이웃 색조로 흐른다.") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("선형", "방사형", "빛번짐").forEachIndexed { i, label ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp)).background(cs.background)
                         .border(1.dp, cs.outlineVariant, RoundedCornerShape(16.dp))
                         .drawBehind {
-                            val key = GlowTones.key(dark)
+                            val key = GlowLights.Brand
                             when (i) {
-                                0 -> drawRect(plainLinear(size, key))
-                                1 -> drawRect(plainRadial(size, key))
-                                else -> drawGlowField(key, GlowTones.rim(dark), dark = dark)
+                                0 -> drawRect(plainLinear(size, key, dark))
+                                1 -> drawRect(plainRadial(size, key, dark))
+                                else -> drawGlowField(key, dark)
                             }
                         })
                     Text(label, style = MaterialTheme.typography.labelMedium)
@@ -797,61 +798,65 @@ private fun GlowSections() {
             }
         }
     }
-    SpecCard("빛의 해부", caption = "한 광원은 네 층이다. 층을 하나씩 꺼 보면 각 층이 맡는 일이 보인다.") {
-        var core by remember { mutableStateOf(true) }
+    SpecCard("하나로 이어진 빛", caption = "안쪽 밝기·헤일로·프린지·그레인은 경계 있는 층이 아니라 촘촘히 섞인 함수다. 하나씩 꺼 보면 각자 맡은 일이 보이지만, 켜 두면 어디서 바뀌는지 보이지 않아야 한다.") {
+        var lift by remember { mutableStateOf(true) }
         var halo by remember { mutableStateOf(true) }
         var fringe by remember { mutableStateOf(true) }
         var grain by remember { mutableStateOf(true) }
-        val layers = GlowLayers(core, halo, fringe, grain)
+        val layers = GlowLayers(lift, halo, fringe, grain)
         Box(Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(20.dp)).background(cs.background)
             .border(1.dp, cs.outlineVariant, RoundedCornerShape(20.dp))
             .drawBehind {
-                drawLight(Offset(size.width * 0.38f, size.height * 0.45f), size.maxDimension * 0.75f, GlowTones.key(dark), layers, scale = 1.6f)
+                drawLight(Offset(size.width * 0.38f, size.height * 0.45f), size.maxDimension * 0.8f, GlowLights.Brand, dark, layers, scale = 1.5f)
                 if (layers.grain) drawGrain(if (dark) 0.035f else 0.025f)
             })
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(core, { core = !core }, label = { Text("코어") })
+            FilterChip(lift, { lift = !lift }, label = { Text("안쪽 밝기") })
             FilterChip(halo, { halo = !halo }, label = { Text("헤일로") })
             FilterChip(fringe, { fringe = !fringe }, label = { Text("프린지") })
             FilterChip(grain, { grain = !grain }, label = { Text("그레인") })
         }
-        TokenRow("코어", "다크 94 · 라이트 70", "광원 자체. 다크에선 거의 흰 빛, 라이트에선 진한 파랑")
-        TokenRow("헤일로", "exp(−3.4x²)", "빛의 몸통. 직선이 아닌 가우시안 감쇠")
-        TokenRow("프린지", "파랑 → 아쿠아", "가장자리 색조 이동(halation)")
-        TokenRow("그레인", "3% 필름 그레인", "저불투명도 감쇠의 밴딩 제거")
+        TokenRow("안쪽 밝기", "톤 74", "같은 색조가 넓게 스며드는 밝기. 따로 보이는 점이 아니다")
+        TokenRow("헤일로", "exp(−3x²)", "빛의 몸통. 가장자리 없는 가우시안 감쇠")
+        TokenRow("프린지", "색조 −22°", "가장자리로 갈수록 메인 색의 이웃 색조로 흐름")
+        TokenRow("그레인", "2.5~3.5%", "저불투명도 감쇠의 밴딩 제거")
     }
-    SpecCard("로고 블룸", caption = "로고의 빛이 가장자리를 넘어 번진다. 파랑은 위·시작으로, 아쿠아는 아래·끝으로 살짝 밀린 두 겹의 흐린 사본이 같은 프린지를 만든다. 실행 시퀀스에서는 셀이 모두 이어질 때 켜진다.") {
-        var intensity by remember { mutableFloatStateOf(1f) }
-        Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(20.dp)).background(TermColors.IconBackground), contentAlignment = Alignment.Center) {
-            BloomGlyph(Modifier.width(230.dp).aspectRatio(BloomAspect), GlyphState(), intensity = intensity)
+    SpecCard("프린지는 메인 색에서", caption = "프린지와 림 라이트의 색은 고정값이 아니다. 메인 키의 색조를 이웃으로 옮겨 만들기 때문에, 메인 색이 바뀌면 함께 바뀌고 언제나 같은 계열로 어우러진다.") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("브랜드" to GlowLights.Brand, "완료" to GlowLights.Complete, "예: 따뜻한 키" to GlowLight(TermKeys.Warning.hue, 56.0, 0.32f)).forEach { (label, light) ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(16.dp)).background(cs.background)
+                        .border(1.dp, cs.outlineVariant, RoundedCornerShape(16.dp))
+                        .drawBehind { drawGlowField(light, dark) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(light.halo(dark), light.fringe(dark), GlowLights.rimOf(light).halo(dark)).forEach { c ->
+                            Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(c))
+                        }
+                    }
+                    Text(label, style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
-        LabeledSlider("빛 세기", intensity, { intensity = it })
     }
-    SpecCard("상태의 빛", caption = "카드·행·버튼은 단색 그대로다. 화면 전체가 처한 상태만 배경의 키 라이트가 말한다: 대기는 옅은 파랑, 진행 중은 밝은 파랑, 오류는 빨강에서 호박색으로 흐르는 빛. 상태가 바뀔 때만 움직인다.") {
-        var state by remember { mutableStateOf(SurfaceState.Active) }
+    SpecCard("언제 쓰는가", caption = "빛번짐은 사용자에게 인상을 남겨야 하는 순간에만 켠다. 일상적인 화면과 카드는 단색이고, 진행 중이나 오류 같은 상태도 빛으로 표현하지 않는다.") {
+        var done by remember { mutableStateOf(false) }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.background)
-                .glowBackground(state).border(1.dp, cs.outlineVariant, RoundedCornerShape(20.dp)).padding(16.dp),
+                .glowBackground(GlowLights.Complete, visible = done).border(1.dp, cs.outlineVariant, RoundedCornerShape(20.dp)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Debian 13 설치", style = MaterialTheme.typography.titleMedium)
+            Text(if (done) "Debian 13 준비 완료" else "Debian 13 설치 중", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(40.dp))
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(state.label, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                LinearProgressIndicator(progress = { if (state == SurfaceState.Idle) 1f else 0.46f }, modifier = Modifier.fillMaxWidth())
+                Text(if (done) "완료 — 이 순간에만 빛이 천천히 떠오른다" else "진행 중 — 빛 없음", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                LinearProgressIndicator(progress = { if (done) 1f else 0.46f }, modifier = Modifier.fillMaxWidth())
             }
         }
-        SingleChoiceRow(SurfaceState.entries.map { it.label }, state.ordinal) { state = SurfaceState.entries[it] }
-        listOf("키 라이트" to GlowTones.key(dark), "림 라이트" to GlowTones.rim(dark), "경보" to GlowTones.alert(dark)).forEach { (name, tone) ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(tone.core, tone.halo, tone.fringe).forEach { c -> Box(Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(c)) }
-                Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Text("최대 ${(tone.intensity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalMonoFamily.current),
-                    color = cs.onSurfaceVariant)
-            }
-        }
+        FilledTonalButton(onClick = { done = !done }, shapes = ButtonDefaults.shapes()) { Text(if (done) "다시 진행 중으로" else "완료하기") }
+        Rule("쓴다: 실행 화면 · 설치/업데이트 완료 · 첫 실행 환영", true)
+        Rule("쓰지 않는다: 일반 화면 · 카드 · 빈 화면 · 진행 중 · 오류 · 로고", false)
     }
 }

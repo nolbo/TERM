@@ -71,9 +71,9 @@ import kotlinx.coroutines.delay
 
 private enum class Mock(val label: String, val note: String) {
     Launch("실행", "하나의 spring 제스처. 셀이 팁에서 바깥으로 겹치며 제자리에서 점→셀로 자라 저절로 이어지고, 밑줄은 앞 끝이 달려 나가 선으로 그려진다. 화면을 탭하면 다시 재생."),
-    Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊기고 커서는 점이 된다. 배경에는 옅은 빛번짐(키·림 라이트)만, 버튼은 M3 기본 그대로. 새 세션을 누르면 셀이 이어지고 커서가 선으로 늘어나며 연결을 시작한다."),
+    Empty("빈 화면", "열린 세션이 없으면 프롬프트는 끊기고 커서는 점이 된다. 일상 화면이라 빛번짐은 없고, 버튼은 M3 기본 그대로. 새 세션을 누르면 셀이 이어지고 커서가 선으로 늘어나며 연결을 시작한다."),
     Terminal("터미널", "커서는 셀이다. 명령이 실행되는 동안 점으로 접히고, 탭의 상태는 LinkIndicator와 ReadyIndicator로. 캔버스를 탭해 실행을 흉내 낸다."),
-    Install("설치", "진행 막대와 버튼은 M3 기본 그대로, 카드는 단색. 설치가 진행 중이라는 상태는 화면 배경의 키 라이트가 밝아지는 것으로 말하고, 끝나면 대기의 옅은 빛으로 돌아간다."),
+    Install("설치", "진행 막대와 버튼은 M3 기본 그대로, 카드는 단색. 진행 중에는 빛이 없고, 설치가 끝나는 순간에만 화면 배경에 완료의 빛이 천천히 떠오른다."),
     Settings("설정", "기존 설정 골격(큰 제목, 28dp 그룹)을 유지한다. 선택은 tonal 채우기와 체크, 실행 상태는 LinkIndicator와 설명 문구로. 그라데이션은 없다."),
 }
 
@@ -132,7 +132,7 @@ private fun LaunchMock() {
     Box(Modifier.fillMaxSize().background(TermColors.IconBackground).glowBackground(dark = true)
         .clickable { replay++ }, contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
-            LaunchMark(Modifier.width(220.dp).aspectRatio(BloomAspect), replay)
+            LaunchMark(Modifier.width(150.dp).aspectRatio(TermCell.GlyphWidth / TermCell.GlyphHeight), replay)
             Text("TERM", style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 6.sp, fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = word.value),
                 modifier = Modifier.graphicsLayer { translationY = (1f - word.value) * 8.dp.toPx() })
@@ -184,7 +184,7 @@ private fun EmptyMock() {
     var connecting by remember { mutableStateOf(false) }
     val link by animateFloatAsState(if (connecting) 1f else 0f, if (connecting) TermMotion.link() else TermMotion.breakApart(), label = "link")
     LaunchedEffect(connecting) { if (connecting) { delay(2600); connecting = false } }
-    Box(Modifier.fillMaxSize().glowBackground()) {
+    Box(Modifier.fillMaxSize()) {
         SessionArea {}
         Column(Modifier.align(Alignment.Center).padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -297,8 +297,8 @@ private fun InstallMock() {
     }
     val steps = listOf("다운로드", "검증", "압축 해제", "구성")
     val step = when { progress < 0.55f -> 0; progress < 0.65f -> 1; progress < 0.9f -> 2; progress < 1f -> 3; else -> 4 }
-    // The installing state brightens the screen's key light, never the card.
-    Column(Modifier.fillMaxSize().glowBackground(if (step >= 4) SurfaceState.Idle else SurfaceState.Active).padding(top = 36.dp)) {
+    // Only the moment of completion earns light; the installing screen itself stays plain.
+    Column(Modifier.fillMaxSize().glowBackground(GlowLights.Complete, visible = step >= 4).padding(top = 36.dp)) {
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 Ico(R.drawable.ic_material_symbol_arrow_back_24)

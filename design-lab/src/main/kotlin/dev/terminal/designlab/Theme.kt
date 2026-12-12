@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontLoadingStrategy
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import com.materialkolor.hct.Hct
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -99,27 +100,38 @@ object TermCell {
     val Chevron = listOf(0 to 0, 1 to 1, 2 to 2, 1 to 3, 0 to 4)
 }
 
-/** Brand-mark gradients (logo and channel marks). Screen light is Glow.kt; components stay solid. */
+/** Linear gradient along the prompt's flow: 135° (top-start to bottom-end) by default. */
+fun flowBrush(stops: List<Color>, size: Size, angleDegrees: Float = 135f, origin: Offset = Offset.Zero): Brush {
+    val radians = Math.toRadians((angleDegrees - 90f).toDouble())
+    val dx = cos(radians).toFloat(); val dy = sin(radians).toFloat()
+    val half = (kotlin.math.abs(dx * size.width) + kotlin.math.abs(dy * size.height)) / 2f
+    val center = origin + Offset(size.width / 2f, size.height / 2f)
+    return Brush.linearGradient(stops, center - Offset(dx * half, dy * half), center + Offset(dx * half, dy * half))
+}
+
+/** The logo's own gradient fill. Screen light is Glow.kt; components stay solid. */
 enum class TermGradient(val label: String, val stops: List<Color>, val role: String) {
     Prompt("Prompt", listOf(Color(0xFFF1F3F5), TermKeys.Primary.tone(86), TermKeys.Primary.tone(68)),
-        "브랜드 마크 전용 — 실행 화면과 아이콘"),
-    // Channel badges keep each channel's hue but drop its neon chroma: low-saturation,
-    // near-equal lightness stops so a badge reads as a tint, not a highlight.
-    Stable("Stable", listOf(Color(0xFFE3E4E8), Color(0xFFB4BAC3)), "정식 채널 아이콘 마크"),
-    Debug("Debug", listOf(Color(0xFFA9D8C4), Color(0xFF8DB7C2)), "main/debug 채널 아이콘 마크"),
-    Preview("Preview", listOf(Color(0xFFE6BE9C), Color(0xFFCB9E92)), "프리릴리즈 채널 아이콘 마크"),
-    Dev("Dev", listOf(Color(0xFFDDA3B4), Color(0xFFA9A0CC)), "dev/debug 채널 아이콘 마크");
+        "로고 채우기 전용 — 실행 화면과 아이콘");
 
-    /** Gradients run along the prompt's flow: 135° (top-start to bottom-end) by default. */
-    fun brush(size: Size, angleDegrees: Float = 135f, origin: Offset = Offset.Zero): Brush {
-        val radians = Math.toRadians((angleDegrees - 90f).toDouble())
-        val dx = cos(radians).toFloat(); val dy = sin(radians).toFloat()
-        val half = (kotlin.math.abs(dx * size.width) + kotlin.math.abs(dy * size.height)) / 2f
-        val center = origin + Offset(size.width / 2f, size.height / 2f)
-        return Brush.linearGradient(stops, center - Offset(dx * half, dy * half), center + Offset(dx * half, dy * half))
-    }
+    fun brush(size: Size, angleDegrees: Float = 135f, origin: Offset = Offset.Zero): Brush = flowBrush(stops, size, angleDegrees, origin)
+}
 
-    fun horizontal(): Brush = Brush.horizontalGradient(stops)
+/**
+ * Build-channel identity. Each channel keeps the hue of its launcher colour with chroma raised
+ * (40-56), and its gradient stays quiet: two stops of one family, only ~12° of hue and 12 tones
+ * apart, so it reads as a lit colour rather than a rainbow.
+ */
+enum class Channel(val label: String, val hue: Double, val chroma: Double, val hueShift: Double) {
+    Stable("TERM", TermKeys.Primary.hue, 40.0, -12.0),
+    Preview("Preview", 62.0, 56.0, -12.0),
+    DebugMain("Debug · main", 152.0, 50.0, 12.0),
+    DebugDev("Debug · dev", 8.0, 54.0, -12.0);
+
+    fun stops(dark: Boolean): List<Color> = listOf(
+        Color(Hct.from(hue, chroma, if (dark) 84.0 else 54.0).toInt()),
+        Color(Hct.from(hue + hueShift, chroma, if (dark) 72.0 else 42.0).toInt()),
+    )
 }
 
 /**

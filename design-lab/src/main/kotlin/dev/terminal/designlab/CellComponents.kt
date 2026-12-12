@@ -160,21 +160,23 @@ fun LinkIndicator(state: LinkState, modifier: Modifier = Modifier, size: Dp = 24
     }
 }
 
-/** States a screen can be in. Expressed only by the screen background light ([glowBackground]). */
-enum class SurfaceState(val label: String, val role: ((ColorScheme) -> Color)?) {
-    Idle("대기", null), Active("진행 중", { it.primary }), Error("오류", { it.error }),
-}
+/** Row states used by the status examples. State is shown by LinkIndicator and copy, never by gradient. */
+enum class SurfaceState(val label: String) { Idle("대기"), Active("진행 중"), Error("오류") }
 
-/** Channel badge: a solid chip; only the mark carries its channel's icon colours. */
+/** Channel badge: a solid chip; the channel's quiet two-stop gradient lives only in its mark. */
 @Composable
-fun ChannelBadge(gradient: TermGradient, label: String, modifier: Modifier = Modifier) {
+fun ChannelBadge(channel: Channel, modifier: Modifier = Modifier) {
+    val stops = channel.stops(LocalTermDark.current)
     Row(
         modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PromptMark(Modifier.size(22.dp), gradient = gradient)
-        Text(label, style = MaterialTheme.typography.labelLarge)
+        Canvas(Modifier.size(22.dp)) {
+            val layout = glyphLayout()
+            drawPromptGlyph(GlyphState(), flowBrush(stops, layout.size, origin = layout.origin), layout)
+        }
+        Text(channel.label, style = MaterialTheme.typography.labelLarge)
     }
 }
