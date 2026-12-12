@@ -70,7 +70,8 @@ internal object TermKeys {
 /**
  * The TERM dark scheme. sRGB blue tops out near chroma 35 at Material's usual dark accent tone 80,
  * so accents sit at tone 72-76 (chroma ~45-48) with tone-15 on-colours; containers at tone 30 hold
- * chroma ~53 with tone-92 text. Every text pair stays >= 4.5:1 (UiModelsTest).
+ * chroma ~53 with tone-92 text. Surfaces are deep (background tone 3, containers 6-17).
+ * Every text pair stays >= 4.5:1 (UiModelsTest).
  */
 internal fun termDarkColorScheme(): ColorScheme {
     val p = TermKeys.Primary; val s = TermKeys.Secondary; val t = TermKeys.Tertiary
@@ -81,13 +82,15 @@ internal fun termDarkColorScheme(): ColorScheme {
         secondary = s.tone(76), onSecondary = s.tone(15), secondaryContainer = s.tone(30), onSecondaryContainer = s.tone(92),
         tertiary = t.tone(80), onTertiary = t.tone(15), tertiaryContainer = t.tone(30), onTertiaryContainer = t.tone(92),
         error = e.tone(80), onError = e.tone(20), errorContainer = e.tone(30), onErrorContainer = e.tone(92),
-        background = n.tone(6), onBackground = n.tone(92),
-        surface = n.tone(6), onSurface = n.tone(92), surfaceVariant = nv.tone(30), onSurfaceVariant = nv.tone(82),
+        // Deep surfaces: the screen sits near black (tone 3) and containers step up in small tone
+        // increments, so the UI reads dark while each level stays distinguishable.
+        background = n.tone(3), onBackground = n.tone(92),
+        surface = n.tone(3), onSurface = n.tone(92), surfaceVariant = nv.tone(26), onSurfaceVariant = nv.tone(80),
         surfaceTint = p.tone(72), inverseSurface = n.tone(90), inverseOnSurface = n.tone(20),
-        surfaceDim = n.tone(6), surfaceBright = n.tone(24),
-        surfaceContainerLowest = n.tone(4), surfaceContainerLow = n.tone(10), surfaceContainer = n.tone(12),
-        surfaceContainerHigh = n.tone(17), surfaceContainerHighest = n.tone(22),
-        outline = nv.tone(62), outlineVariant = nv.tone(30), scrim = Color.Black,
+        surfaceDim = n.tone(3), surfaceBright = n.tone(20),
+        surfaceContainerLowest = n.tone(1), surfaceContainerLow = n.tone(6), surfaceContainer = n.tone(8),
+        surfaceContainerHigh = n.tone(12), surfaceContainerHighest = n.tone(17),
+        outline = nv.tone(60), outlineVariant = nv.tone(26), scrim = Color.Black,
     )
 }
 
@@ -160,8 +163,9 @@ internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, 
     val d = max(size.width, size.height)
     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
     fun x(f: Float) = if (rtl) size.width * (1f - f) else size.width * f
-    drawLight(Offset(x(0.12f), size.height * 0.02f), d * 1.05f * (0.45f + 0.55f * key), light, key)
-    drawLight(Offset(x(0.98f), size.height), d * 0.75f * (0.45f + 0.55f * rim), light.rim(), rim)
+    // The light stays near its corners: it marks the screen without washing over all of it.
+    drawLight(Offset(x(0.04f), 0f), d * 0.58f * (0.45f + 0.55f * key), light, key)
+    drawLight(Offset(x(1f), size.height), d * 0.4f * (0.45f + 0.55f * rim), light.rim(), rim)
     val grain = 0.035f * max(key, rim).coerceAtMost(1f)
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }

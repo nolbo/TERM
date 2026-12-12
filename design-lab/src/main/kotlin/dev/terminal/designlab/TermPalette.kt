@@ -67,13 +67,13 @@ val TermDarkScheme: ColorScheme = darkColorScheme(
     secondary = S.tone(76), onSecondary = S.tone(15), secondaryContainer = S.tone(30), onSecondaryContainer = S.tone(92),
     tertiary = T.tone(80), onTertiary = T.tone(15), tertiaryContainer = T.tone(30), onTertiaryContainer = T.tone(92),
     error = E.tone(80), onError = E.tone(20), errorContainer = E.tone(30), onErrorContainer = E.tone(92),
-    background = N.tone(6), onBackground = N.tone(92),
-    surface = N.tone(6), onSurface = N.tone(92), surfaceVariant = NV.tone(30), onSurfaceVariant = NV.tone(82),
+    background = N.tone(3), onBackground = N.tone(92),
+    surface = N.tone(3), onSurface = N.tone(92), surfaceVariant = NV.tone(26), onSurfaceVariant = NV.tone(80),
     surfaceTint = P.tone(72), inverseSurface = N.tone(90), inverseOnSurface = N.tone(20),
-    surfaceDim = N.tone(6), surfaceBright = N.tone(24),
-    surfaceContainerLowest = N.tone(4), surfaceContainerLow = N.tone(10), surfaceContainer = N.tone(12),
-    surfaceContainerHigh = N.tone(17), surfaceContainerHighest = N.tone(22),
-    outline = NV.tone(62), outlineVariant = NV.tone(30), scrim = Color.Black,
+    surfaceDim = N.tone(3), surfaceBright = N.tone(20),
+    surfaceContainerLowest = N.tone(1), surfaceContainerLow = N.tone(6), surfaceContainer = N.tone(8),
+    surfaceContainerHigh = N.tone(12), surfaceContainerHighest = N.tone(17),
+    outline = NV.tone(60), outlineVariant = NV.tone(26), scrim = Color.Black,
 )
 
 /**

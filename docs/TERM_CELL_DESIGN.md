@@ -82,9 +82,9 @@ TERM은 Material 3 Expressive(명시적 다크 색상표, Google Sans, `MotionSc
 | secondary / on, container / on | S76 / S15, S30 / S92 | S40 / S100, S82 / S15 |
 | tertiary / on, container / on | T80 / T15, T30 / T92 | T38 / T100, T86 / T15 |
 | error / on, container / on | E80 / E20, E30 / E92 | E40 / E100, E88 / E18 |
-| surface · containers (lowest → highest) | N6 · N4/10/12/17/22 | N98 · N100/96/94/92/90 |
-| onSurface / onSurfaceVariant | N92 / NV82 | N10 / NV30 |
-| outline / outlineVariant | NV62 / NV30 | NV48 / NV80 |
+| surface · containers (lowest → highest) | N3 · N1/6/8/12/17 (깊은 표면) | N98 · N100/96/94/92/90 |
+| onSurface / onSurfaceVariant | N92 / NV80 | N10 / NV30 |
+| outline / outlineVariant | NV60 / NV26 | NV48 / NV80 |
 
 측정값(TermPaletteTest): 다크 primary 채도 46.8(관례 톤 80이면 35.8), 라이트 primaryContainer 35.1(관례 톤 90이면 약 20),
 secondaryContainer 38/35. 대비는 텍스트 최소 5.3:1(라이트 primary on surfaceContainerHigh), on-color 최소 6.4:1.
@@ -121,7 +121,7 @@ secondaryContainer 38/35. 대비는 텍스트 최소 5.3:1(라이트 primary on 
 짝을 이루는 림 라이트는 색조 −35°·채도 85 %·세기 55 %다. 고정 프린지 색이 없으므로 메인 색이 바뀌면 함께 바뀌고
 언제나 같은 계열로 어우러진다. 정의된 키는 브랜드(Primary 268, chroma 64, 34 %)와 완료(Secondary 248, chroma 52, 32 %).
 
-광원은 키 라이트(시작 위 모서리 안쪽, 반경 1.05 × 긴 변)와 림 라이트(끝 아래, 0.72 ×) 둘이며 135°로 1.45배 늘인다.
+광원은 키 라이트(시작 위 모서리, 반경 0.58 × 긴 변)와 림 라이트(끝 아래 모서리, 0.4 ×) 둘이며 135°로 1.45배 늘인다. 화면 전체를 덮지 않고 모서리 가까이에만 머문다.
 
 **쓰는 때 — 인상을 남겨야 하는 순간에만.** 제품에서는 열린 세션이 없는 화면(생겨나는 애니메이션)과 온보딩 화면. 데모에서는 실행 화면·설치 완료도 예시로 보인다. 일반 화면·카드·빈 화면·
 진행 중·오류에는 쓰지 않는다(상태는 빛으로 표현하지 않는다). 로고에도 빛번짐(블룸)을 쓰지 않는다.

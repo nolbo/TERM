@@ -1,5 +1,5 @@
 <resources>
-    <color name="lab_background">#0F131C</color>
+    <color name="lab_background">#070B14</color>
     <style name="Theme.DesignLab" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/lab_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

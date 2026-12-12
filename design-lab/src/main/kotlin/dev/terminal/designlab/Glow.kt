@@ -110,8 +110,8 @@ fun DrawScope.drawGrain(alpha: Float) {
 fun DrawScope.drawGlowField(key: GlowLight, dark: Boolean, layers: GlowLayers = GlowLayers(), strength: Float = 1f) {
     if (strength <= 0.001f) return
     val d = max(size.width, size.height)
-    drawLight(Offset(size.width * 0.12f, size.height * 0.02f), d * 1.05f, key, dark, layers, scale = strength)
-    drawLight(Offset(size.width * 0.98f, size.height * 1.0f), d * 0.75f, GlowLights.rimOf(key), dark, layers, scale = strength)
+    drawLight(Offset(size.width * 0.04f, 0f), d * 0.58f, key, dark, layers, scale = strength)
+    drawLight(Offset(size.width, size.height), d * 0.4f, GlowLights.rimOf(key), dark, layers, scale = strength)
     if (layers.grain) drawGrain((if (dark) 0.035f else 0.025f) * strength.coerceAtMost(1f))
 }
 
