@@ -610,28 +610,24 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
 
 @Composable
 private fun SettingsOverviewRow(destination: LocalizedSettingsEntry, onOpen: (SettingsSearchTarget) -> Unit) {
+    // Rows show only the title: no per-item description and no container behind the icon. Search
+    // results keep their location path so same-named items stay distinguishable; the language row
+    // keeps its current choice as a trailing value.
+    val isCategory = destination.entry.path.isEmpty()
+    val value = destination.summary.takeIf { isCategory && destination.entry.target.screen == "language" && it.isNotEmpty() }
     ListItem(
         onClick = { onOpen(destination.entry.target) },
-        supportingContent = { Text(listOf(destination.path, destination.summary).filter { it.isNotEmpty() }.joinToString("\n")) },
-        leadingContent = {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(painterResource(destination.entry.icon), contentDescription = null, modifier = Modifier.size(24.dp))
-                }
-            }
-        },
-        trailingContent = if (destination.entry.path.isEmpty()) null else {
-            { Icon(painterResource(R.drawable.ic_term_chevron_right), null) }
+        supportingContent = destination.path.takeIf { it.isNotEmpty() }?.let { path -> { Text(path) } },
+        leadingContent = { Icon(painterResource(destination.entry.icon), contentDescription = null, modifier = Modifier.size(24.dp)) },
+        trailingContent = when {
+            !isCategory -> { { Icon(painterResource(R.drawable.ic_term_chevron_right), null) } }
+            value != null -> { { Text(value, style = MaterialTheme.typography.bodyMedium) } }
+            else -> null
         },
         verticalAlignment = Alignment.CenterVertically,
         shapes = terminalListItemShapes(),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
     ) { Text(destination.title) }
 }
 
