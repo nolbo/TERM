@@ -131,12 +131,14 @@ fun SetupScreen(onStart: () -> Unit) {
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) {
-                    // The chevron glyph fills ~60% of its box with similar empty space on both
-                    // sides: at 18dp it stands as tall as the label's capitals, and a 4dp spacer
-                    // leaves a visual gap of about 11dp, so the label and chevron centre as a pair.
+                    // Measured on device: the chevron glyph is ~61% of its box tall, so at 21dp it
+                    // matches the label's ink height (Hangul sits a little low in its line, hence
+                    // the 1dp drop to share the label's centre). The glyph's own side space plus a
+                    // 3dp spacer leaves a visual gap of about 11dp.
                     Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(painterResource(R.drawable.ic_term_chevron_right), null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Icon(painterResource(R.drawable.ic_term_chevron_right), null,
+                        modifier = Modifier.offset(y = 1.dp).size(21.dp))
                 }
             }
         }
