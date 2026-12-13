@@ -212,11 +212,38 @@ internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, 
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
 
-/** Static impression-moment background (onboarding). Draws behind the content of a screen root. */
-@Composable
-internal fun Modifier.termGlowBackground(light: TermGlowLight = TermGlowLight.Brand): Modifier {
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return drawBehind { drawTermGlow(light, dark = dark) }
+/** Centre of the cursor bar in the app mark, as a fraction of the mark's square box. */
+internal val TermMarkCursor = Offset(0.7006f, 0.7562f)
+
+/**
+ * Onboarding light: it comes from the cursor of the app mark at [cursor]. A light forms around the
+ * cursor and a second, flat light draws out from it along the cursor's line across the screen, as
+ * if the prompt lit its line; a faint cool reflection sits low at the end edge. [key] (0..1) forms
+ * the light and draws the line out; [breath] (-1..1) lets it pulse very gently like a live cursor.
+ */
+internal fun DrawScope.drawTermCursorLight(cursor: Offset, key: Float, breath: Float, dark: Boolean,
+    light: TermGlowLight = TermGlowLight.Brand) {
+    if (key <= 0.001f) return
+    val d = max(size.width, size.height)
+    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val pulse = 1f + 0.06f * breath
+    // Reflection first, so the key light stays on top where they meet.
+    drawLight(Offset(if (rtl) size.width * 0.1f else size.width * 0.9f, size.height * 0.98f), d * 0.5f,
+        TermGlowLight(TermKeys.Tertiary.hue, TermKeys.Tertiary.chroma, light.intensity * 0.55f, fringeShift = 24.0),
+        key * pulse, dark, stretch = 2.6f, angle = 0f)
+    // The cursor's own light, in the TERM 135° flow.
+    drawLight(cursor, d * 0.5f * (0.5f + 0.5f * key), light, key * pulse, dark)
+    // The lit line: grows out of the cursor towards the end edge as the light forms, a soft band
+    // with a narrower, brighter core, like the line the prompt is about to write on.
+    val draw = smooth(0.1f, 1f, key)
+    val ahead = if (rtl) -1f else 1f
+    val line = Offset(cursor.x + ahead * size.width * 0.32f * draw, cursor.y)
+    drawLight(line, size.width * (0.25f + 0.8f * draw), light, key * 0.8f * pulse, dark,
+        stretch = 1.4f + 4.6f * draw, angle = 0f)
+    drawLight(line, size.width * (0.2f + 0.7f * draw), light, key * 0.7f * pulse, dark,
+        stretch = 1.4f + 14f * draw, angle = 0f)
+    val grain = (if (dark) 0.035f else 0.025f) * key.coerceAtMost(1f)
+    drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
 
 /**
