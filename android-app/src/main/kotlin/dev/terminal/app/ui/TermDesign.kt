@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -378,6 +379,9 @@ internal fun DrawScope.drawTermUnderGlow(light: TermGlowLight, dark: Boolean, st
     drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
 
+/** Spring stiffness for the wave settling back into the still light and the colour moving with it (~3 s). */
+private const val SettleStiffness = 2f
+
 /**
  * Update-screen background: [target]'s light from the bottom. A new target cross-fades hue, chroma
  * and opacity (hue along the shorter way round); [moving] (downloading) changes the still light's
@@ -398,14 +402,19 @@ internal fun Modifier.termUpdateGlow(target: TermGlowLight, moving: Boolean): Mo
     val rise = remember { Animatable(0f) }
     // While downloading, the bottom light turns into the onboarding's wave light in the same colour.
     val wave = remember { Animatable(0f) }
-    val wavePhase = remember { Animatable(0f) }
+    val wavePhase = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val movingNow = androidx.compose.runtime.rememberUpdatedState(moving)
     LaunchedEffect(Unit) { if (animate) rise.animateTo(1f, spring(dampingRatio = 1f, stiffness = 40f)) else rise.snapTo(1f) }
     LaunchedEffect(target) {
         var h = target.hue.toFloat()
         while (h - hue.value > 180f) h -= 360f
         while (h - hue.value < -180f) h += 360f
         if (!animate) { hue.snapTo(h); chroma.snapTo(target.chroma.toFloat()); opacity.snapTo(target.intensity); return@LaunchedEffect }
-        val spec = tween<Float>(900, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+        // When the outcome changes while the light is changing shape (a finished download turns
+        // the wave back into the still light), the colour follows the same slow spring as the
+        // shape, so hue and form settle together instead of the colour jumping ahead.
+        val spec = if (moving || wave.value > 0.001f) spring<Float>(dampingRatio = 1f, stiffness = SettleStiffness)
+            else tween(900, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
         launch { hue.animateTo(h, spec) }
         launch { chroma.animateTo(target.chroma.toFloat(), spec) }
         launch { opacity.animateTo(target.intensity, spec) }
@@ -414,8 +423,24 @@ internal fun Modifier.termUpdateGlow(target: TermGlowLight, moving: Boolean): Mo
         if (!animate) { wave.snapTo(if (moving) 1f else 0f); return@LaunchedEffect }
         // A slow critically damped change, so the still light from below rolls into the wave (and
         // settles back) without a visible switch.
-        launch { wave.animateTo(if (moving) 1f else 0f, spring(dampingRatio = 1f, stiffness = 4f)) }
-        while (moving) wavePhase.animateTo(wavePhase.value + 1f, tween(14_000, easing = LinearEasing))
+        // Settling back (a download that finished or stopped) is a little slower than rising into
+        // the wave, so the change of outcome reads as the light calming down.
+        wave.animateTo(if (moving) 1f else 0f, spring(dampingRatio = 1f, stiffness = if (moving) 4f else SettleStiffness))
+    }
+    // The waves keep flowing for as long as any of the wave is showing, including while it settles
+    // back into the still light after the download ends; they stop only once it is fully still.
+    LaunchedEffect(animate) {
+        if (!animate) return@LaunchedEffect
+        val flowing = { movingNow.value || wave.value > 0.001f }
+        while (true) {
+            // Idle (still light): wait without requesting frames until a wave is showing again.
+            androidx.compose.runtime.snapshotFlow { flowing() }.first { it }
+            var last = 0L
+            while (flowing()) androidx.compose.runtime.withFrameNanos { now ->
+                if (last != 0L) wavePhase.floatValue += (now - last) / 14_000_000_000f
+                last = now
+            }
+        }
     }
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return drawBehind {
@@ -427,11 +452,11 @@ internal fun Modifier.termUpdateGlow(target: TermGlowLight, moving: Boolean): Mo
             // 0.001 it is exactly the still light, drawn the cheaper way.
             if (w < 0.001f) drawTermUnderGlow(light, dark, rise.value)
             // Wave strength matched to the still light's brightness at the edge.
-            else drawTermWaveLight(rise.value, wavePhase.value, dark, light, secondary, fromBottom = true,
+            else drawTermWaveLight(rise.value, wavePhase.floatValue, dark, light, secondary, fromBottom = true,
                 strength = 0.62f, morph = w, stillStrength = rise.value)
         } else {
             if (w < 0.999f) drawTermUnderGlow(light, dark, rise.value * (1f - w))
-            if (w > 0.001f) drawTermWaveLight(rise.value * w, wavePhase.value, dark, light, secondary,
+            if (w > 0.001f) drawTermWaveLight(rise.value * w, wavePhase.floatValue, dark, light, secondary,
                 fromBottom = true, strength = 0.62f)
         }
     }

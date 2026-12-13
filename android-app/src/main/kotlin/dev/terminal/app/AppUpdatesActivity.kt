@@ -196,8 +196,8 @@ class AppUpdatesActivity : TerminalActivity() {
     }
 
     /**
-     * A fixed state for the Debug settings preview. The download preview first shows the available
-     * state briefly, so the change into the downloading light can be seen, then advances on its own.
+     * A fixed state for the Debug settings preview. The download preview runs the whole sequence so
+     * both light changes can be seen: available for 1.5 s, a download of about 7 s, then ready.
      */
     @Composable
     private fun previewState(name: String): AppUpdateState {
@@ -208,17 +208,23 @@ class AppUpdatesActivity : TerminalActivity() {
         }
         var completed by remember { mutableLongStateOf(0L) }
         var started by remember { mutableStateOf(name != PREVIEW_DOWNLOADING) }
+        var finished by remember { mutableStateOf(false) }
         if (name == PREVIEW_DOWNLOADING) LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(1_500)
             started = true
-            while (true) { kotlinx.coroutines.delay(120); completed = (completed + manifest.size / 120) % manifest.size }
+            while (completed < manifest.size) { kotlinx.coroutines.delay(120); completed = minOf(manifest.size, completed + manifest.size / 60) }
+            finished = true
         }
         return when (name) {
             PREVIEW_CHECKING -> AppUpdateState.Checking
             PREVIEW_NO_RELEASE -> AppUpdateState.NoRelease
             PREVIEW_CURRENT -> AppUpdateState.Current
             PREVIEW_AVAILABLE -> AppUpdateState.Available(manifest)
-            PREVIEW_DOWNLOADING -> if (started) AppUpdateState.Downloading(manifest, completed) else AppUpdateState.Available(manifest)
+            PREVIEW_DOWNLOADING -> when {
+                finished -> AppUpdateState.Ready(manifest, java.io.File(cacheDir, "preview.apk"))
+                started -> AppUpdateState.Downloading(manifest, completed)
+                else -> AppUpdateState.Available(manifest)
+            }
             PREVIEW_READY -> AppUpdateState.Ready(manifest, java.io.File(cacheDir, "preview.apk"))
             PREVIEW_FAILED -> AppUpdateState.Failed(R.string.update_network_error)
             else -> AppUpdateState.Idle
