@@ -266,9 +266,13 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                             }
                         }
                     })
-                DropdownMenuPopup(expanded = menu && active, onDismissRequest = { menu = false }) { PrimarySelectionColors {
-                    DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1),
-                        modifier = Modifier.verticalScroll(rememberScrollState())) {
+                // The group scrolls inside a transparent inset so the scroll clip leaves its shadow intact.
+                val scopeMenuPosition = rememberGappedMenuPosition(
+                    MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below), shadowInset = MenuShadowInset)
+                DropdownMenuPopup(expanded = menu && active, onDismissRequest = { menu = false },
+                    popupPositionProvider = scopeMenuPosition) { PrimarySelectionColors {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(MenuShadowInset)) {
+                    DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
                         HistorySearchScope.entries.forEachIndexed { index, scope ->
                             SelectableDropdownMenuItem(selected = scope == searchScope,
                                 shapes = MenuDefaults.itemShape(index, HistorySearchScope.entries.size),
@@ -278,6 +282,7 @@ internal fun ToolbarHistoryTool(active: Boolean, onReturnToTerminal: () -> Unit,
                                     painterResource(R.drawable.ic_term_check), null,
                                     modifier = Modifier.size(MenuDefaults.TrailingIconSize)) })
                         }
+                    }
                     }
                 } }
             }

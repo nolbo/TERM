@@ -153,8 +153,12 @@ internal fun workspaceFilterName(state: WorkspaceRegistry.State): String {
 @Composable
 internal fun SessionWorkspaceMenu(expanded: Boolean, onRename: () -> Unit, onMove: () -> Unit, onDismiss: () -> Unit,
     onInfo: () -> Unit = {}, splitContent: (@Composable () -> Unit)? = null) {
-    DropdownMenuPopup(expanded, onDismiss) {
-        Column(Modifier.width(IntrinsicSize.Max).verticalScroll(rememberScrollState())) {
+    // The scroll container clips, so the groups sit inside [MenuShadowInset] to keep their shadows; the
+    // position compensates so the visible menu keeps Material's placement next to its anchor.
+    val menuPosition = rememberGappedMenuPosition(MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below),
+        shadowInset = MenuShadowInset)
+    DropdownMenuPopup(expanded, onDismiss, popupPositionProvider = menuPosition) {
+        Column(Modifier.width(IntrinsicSize.Max).verticalScroll(rememberScrollState()).padding(MenuShadowInset)) {
         DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, if (splitContent != null) 2 else 1),
             modifier = Modifier.fillMaxWidth()) {
             DropdownMenuItem(shape = MenuDefaults.leadingItemShape,
