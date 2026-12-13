@@ -25,6 +25,8 @@ import dev.terminal.app.ui.SettingsGroup
 import dev.terminal.app.ui.LocalSettingsGroup
 import dev.terminal.app.ui.SettingsItemSpacing
 import dev.terminal.app.ui.SettingsPageScaffold
+import dev.terminal.app.ui.LocalSettingsToolbarInset
+import dev.terminal.app.ui.scrollViewport
 import dev.terminal.app.ui.TerminalActivity
 import dev.terminal.app.ui.settingsItemSurface
 import dev.terminal.app.ui.terminalListItemShapes
@@ -55,8 +57,8 @@ class AppInfoActivity : TerminalActivity() {
     @Composable
     private fun AppInfo() {
         SettingsPageScaffold(stringResource(R.string.app_info), { finish() }) { padding ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current),
                 verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 item {
                     SettingsGroup {
@@ -107,8 +109,8 @@ class AppInfoActivity : TerminalActivity() {
         }
         SettingsPageScaffold(licenseTitle(path), { finish() }) { padding ->
             when (val content = page?.getOrNull()) {
-                is LicenseContent.Directory -> LazyColumn(Modifier.fillMaxSize().padding(padding),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                is LicenseContent.Directory -> LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current),
                     verticalArrangement = Arrangement.spacedBy(SettingsItemSpacing)) {
                     itemsIndexed(content.entries, key = { _, entry -> entry.path }) { index, entry ->
                         val outer = MaterialTheme.shapes.extraLarge
@@ -126,7 +128,8 @@ class AppInfoActivity : TerminalActivity() {
                     }
                 }
                 is LicenseContent.Text -> SelectionContainer {
-                    Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalSettingsToolbarInset.current)) {
                         SettingsGroup {
                             Text(content.value, style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.fillMaxWidth().settingsItemSurface().padding(16.dp))

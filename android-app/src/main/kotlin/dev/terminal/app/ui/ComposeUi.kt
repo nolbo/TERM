@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import android.app.Activity
+import android.os.Build
 import android.view.KeyEvent
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
@@ -33,6 +34,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -202,10 +204,10 @@ internal val LocalSettingsHeaderHeight = staticCompositionLocalOf { 0.dp }
 
 /**
  * Part of a [SettingsPageScaffold] page's bottom padding that a scrolling container moves inside
- * its scroll (see [scrollViewport]): the floating toolbar/FAB band and the navigation bar below it.
- * Rows then stay visible around and under the toolbar instead of stopping above a blank band. Zero
- * without a toolbar and while the keyboard is open, so a focused field is still brought into view
- * above the toolbar.
+ * its scroll (see [scrollViewport]): the floating toolbar/FAB band, if any, and the navigation bar.
+ * Rows then stay visible around and under the toolbar and the navigation bar's edge fade instead of
+ * stopping above a blank band. Zero while the keyboard is open, so a focused field is still brought
+ * into view above the toolbar.
  */
 internal val LocalSettingsToolbarInset = compositionLocalOf { 0.dp }
 
@@ -270,6 +272,8 @@ fun SettingsPageScaffold(
     // False for pages whose own content carries their identity (the update screen): only the back
     // button stays, and [title] is still announced to accessibility services as the pane title.
     showTitle: Boolean = true,
+    // False for pages with their own lighting at the bottom edge (the update screen's glow).
+    navigationBarFade: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val ownSnackbarHost = remember { SnackbarHostState() }
@@ -312,8 +316,9 @@ fun SettingsPageScaffold(
     val contentBottom = settingsContentBottom(systemBottom.value, imeBottom.value, fabTopFromBottom?.value,
         FloatingContentGap.value).dp
     val snackbarBottom = settingsContentBottom(systemBottom.value, imeBottom.value, fabTopFromBottom?.value, 0f).dp
-    // With the keyboard open the viewport keeps ending above the lifted toolbar for focused fields.
-    val toolbarInset = if (fabTopFromBottom == null || imeBottom > systemBottom) 0.dp else contentBottom
+    // Content scrolls behind the toolbar and the navigation bar. With the keyboard open the viewport
+    // keeps ending above the lifted toolbar for focused fields.
+    val toolbarInset = if (imeBottom > systemBottom) 0.dp else contentBottom
     CompositionLocalProvider(LocalPageSnackbar provides pageSnackbar, LocalSettingsHeaderHeight provides smallHeaderHeight,
         LocalSettingsToolbarInset provides toolbarInset) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -366,6 +371,9 @@ fun SettingsPageScaffold(
                         0.6f to MaterialTheme.colorScheme.background.copy(alpha = 0.38f),
                         1f to Color.Transparent,
                     )))
+                    // Content scrolling behind the navigation bar fades out the same way at the bottom.
+                    if (navigationBarFade && imeBottom <= systemBottom) NavigationBarEdgeFade(MaterialTheme.colorScheme.background, systemBottom,
+                        Modifier.align(Alignment.BottomCenter))
                 }
             },
         )
@@ -394,6 +402,30 @@ fun SettingsPageScaffold(
             .padding(bottom = snackbarBottom))
     }
     }
+}
+
+/**
+ * Fade over the navigation bar for edge-to-edge scrolling content: the settings header fade
+ * mirrored, opaque at the screen edge and clear at the bar's top. Draws nothing without a bar.
+ */
+@Composable
+internal fun NavigationBarEdgeFade(color: Color, height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    // The fade replaces the system's three-button navigation scrim, which would otherwise cover it.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+        onDispose {
+            if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = true
+        }
+    }
+    if (height <= 0.dp) return
+    Box(modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(
+        0f to color.copy(alpha = 0f),
+        0.4f to color.copy(alpha = 0.38f),
+        0.8f to color.copy(alpha = 0.9f),
+        1f to color,
+    )))
 }
 
 data class SessionUi(
@@ -602,8 +634,8 @@ internal fun SettingsOverview(onBack: () -> Unit, onOpen: (SettingsSearchTarget)
     // The scaffold padding ends above the keyboard, so the last result can still be scrolled into view.
     SettingsPageScaffold(stringResource(R.string.settings), onBack) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            Modifier.fillMaxSize().padding(padding.scrollViewport()),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(if (query.isBlank()) 16.dp else 8.dp),
         ) {
             item(key = "search") {

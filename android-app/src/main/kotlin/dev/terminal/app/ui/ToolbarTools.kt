@@ -29,7 +29,8 @@ internal fun ToolbarToolSettings(screen: String, preferences: SharedPreferences,
     }
     var pinned by remember { mutableStateOf(preferences.getBoolean(KEY_SESSION_AREA_PINNED, false)) }
     SettingsPageScaffold(stringResource(tool.title), onBack) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+        Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (tool.id == SESSIONS_TOOL) SettingsGroup {
                 ToolSwitchRow(pinned, R.string.session_area_pinned, R.string.session_area_pinned_summary) {

@@ -53,8 +53,8 @@ internal fun LocalServicesScreen(snapshot: LocalServicesSnapshot?, loading: Bool
         if (!opened) selectedId = null
     }
     SettingsPageScaffold(stringResource(R.string.local_services_title), onBack, snackbarHostState = snackbarHost) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()), state = listState,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current)) {
             item {
                 Text(stringResource(R.string.local_services_description), Modifier.padding(horizontal = 4.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -46,9 +46,9 @@ internal fun UserspaceLinuxSettingsScreen(screen: String, policy: RootlessDnsPol
             onErrorShown = onErrorShown, immediate = true) { Text(unknown, Modifier.padding(horizontal = 4.dp)) }
         else DnsEditor(policy, reverts, error, onBack, onApply, onErrorShown)
     } else SettingsPageScaffold(stringResource(R.string.settings_userspace_title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding),
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()),
             state = rememberLazyListState(initialFirstVisibleItemIndex = sectionIndex.coerceIn(0, 1)),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { Guidance(R.string.settings_rootless_description) }
             item {

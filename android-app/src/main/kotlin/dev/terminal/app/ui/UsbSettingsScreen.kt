@@ -57,7 +57,8 @@ internal fun UsbSettingsScreen(
     }
     SettingsPageScaffold(stringResource(R.string.usb_title), onBack,
         snackbarMessage = error.takeIf { it.isNotEmpty() }, onSnackbarMessageShown = onDismissError) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(16.dp),
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()), state = listState,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item(key = UsbSectionKeys.INTRO) { Text(stringResource(R.string.usb_screen_intro), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }

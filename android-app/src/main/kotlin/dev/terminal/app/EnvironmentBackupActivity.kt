@@ -173,8 +173,8 @@ class EnvironmentBackupActivity : TerminalActivity() {
             SettingsPageScaffold(stringResource(if (environmentId == null) R.string.backup_title else R.string.backup_create), { finish() },
                 snackbarMessage = error, onSnackbarMessageShown = { error = null }) { padding ->
                 // The scaffold's padding already includes the keyboard.
-                Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(R.string.backup_sensitive), Modifier.padding(horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (environmentId != null) {

@@ -36,7 +36,7 @@ internal val diagnosticMenuCategories = listOf(
 @Composable
 internal fun DiagnosticsMenuScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     SettingsPageScaffold(stringResource(R.string.settings_diagnostics_title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { Guidance(R.string.settings_diagnostics_description) }
             diagnosticMenuCategories.forEach { (category, entries) -> item(key = category) {
@@ -78,8 +78,8 @@ internal fun DiagnosticsRefreshRow(loading: Boolean, onRefresh: () -> Unit) {
 private fun DiagnosticPage(title: Int, description: Int, loading: Boolean, onBack: () -> Unit, onRefresh: () -> Unit,
     sections: List<DiagnosticSection>, onLogs: (() -> Unit)? = null) {
     SettingsPageScaffold(stringResource(title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()), state = rememberLazyListState(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { Guidance(description) }
             item { DiagnosticsRefreshRow(loading, onRefresh) }
             onLogs?.let { open -> item { SettingsGroup {
@@ -198,8 +198,8 @@ internal fun CrashReportsScreen(reports: List<CrashReport>, loading: Boolean, er
     onRefresh: () -> Unit, onOpen: (CrashReport) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     SettingsPageScaffold(stringResource(R.string.crash_reports_title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()), state = rememberLazyListState(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item { Guidance(R.string.crash_reports_summary) }
             item { DiagnosticsRefreshRow(loading, onRefresh) }
             item {

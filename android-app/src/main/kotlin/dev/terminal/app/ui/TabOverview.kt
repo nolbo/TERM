@@ -143,6 +143,8 @@ internal fun TabOverview(
                 0.6f to colors.background.copy(alpha = 0.38f),
                 1f to colors.background.copy(alpha = 0f),
             )))
+            NavigationBarEdgeFade(colors.background, with(density) { WindowInsets.navigationBars.getBottom(this).toDp() },
+                Modifier.align(Alignment.BottomCenter))
             TabOverviewTopBar(sessions, active, colors, workspaceState, workspaceSessionStateKnown,
                 onSelectWorkspace, onCreateWorkspace, onDeleteEmptyTemporaryWorkspace, onSettings, onClose,
                 Modifier.align(Alignment.TopCenter).windowInsetsPadding(topInsets).windowInsetsPadding(sideInsets))
@@ -177,8 +179,8 @@ private fun NewSessionPage(
         haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
         onBack()
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        Column(Modifier.fillMaxSize().padding(padding.scrollViewport()).verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
             if (workspace != null && launches.isNotEmpty()) Column {
                 SettingsSectionTitle(stringResource(R.string.workspace_new_session_group, workspace.name))

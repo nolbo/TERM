@@ -57,8 +57,8 @@ internal fun MemoryDiagnosticsScreen(snapshot: MemorySnapshot?, loading: Boolean
         R.string.memory_ui_process to snapshot?.ui, R.string.memory_runtime_process to snapshot?.runtime)
         .map { (section, process) -> section to process?.takeIf { it.optString("basis") == "pss" } }
     SettingsPageScaffold(stringResource(R.string.memory_diagnostics_title), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        LazyColumn(Modifier.fillMaxSize().padding(padding.scrollViewport()), state = rememberLazyListState(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp + LocalSettingsToolbarInset.current),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = "description") { SettingsDescription(stringResource(R.string.memory_diagnostics_description)) }
             item(key = "refresh") { DiagnosticsRefreshRow(loading, onRefresh) }

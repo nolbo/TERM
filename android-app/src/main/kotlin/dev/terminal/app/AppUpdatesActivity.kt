@@ -64,7 +64,7 @@ class AppUpdatesActivity : TerminalActivity() {
             val download: () -> Unit = if (preview != null) ({}) else updates::download
             val cancel: () -> Unit = if (preview != null) ({}) else updates::cancelDownload
             SettingsPageScaffold(stringResource(R.string.app_updates), { finish() },
-                snackbarMessage = message, onSnackbarMessageShown = { message = null }, showTitle = false) { padding ->
+                snackbarMessage = message, onSnackbarMessageShown = { message = null }, showTitle = false, navigationBarFade = false) { padding ->
                 val manifest = when (state) {
                     is AppUpdateState.Available -> state.manifest
                     is AppUpdateState.Downloading -> state.manifest
