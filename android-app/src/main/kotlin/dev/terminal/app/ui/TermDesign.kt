@@ -228,10 +228,10 @@ private object TermWaveShader {
             float c1 = reach * (0.66 + 0.15 * sin(TAU * (1.1 * u - flow * t)) + 0.06 * sin(TAU * (2.3 * u + flow * 0.6 * t) + 1.3));
             float c2 = reach * (0.52 + 0.17 * sin(TAU * (1.6 * u + flow * t) + 2.0) + 0.05 * sin(TAU * (3.1 * u - flow * 0.8 * t)));
             float d1 = p.y / c1; float d2 = p.y / c2;
-            float a1 = clamp(brandAlpha * (0.8 * fall(d1 * 0.92) + 0.85 * rim(d1, 0.86, 0.13)), 0.0, 1.0);
-            float a2 = clamp(coolAlpha * (0.7 * fall(d2 * 0.92) + 0.3 * rim(d2, 0.84, 0.13)), 0.0, 1.0);
-            float3 col1 = mix(mix(brandLift.rgb, brandHalo.rgb, smoothstep(0.0, 0.22, d1)), brandFringe.rgb, smoothstep(0.95, 1.25, d1));
-            float3 col2 = mix(coolHalo.rgb, coolFringe.rgb, smoothstep(0.3, 1.1, d2));
+            float a1 = clamp(brandAlpha * (0.9 * fall(d1 * 0.62) + 0.4 * rim(d1, 0.62, 0.3) * (1.0 - smoothstep(0.62, 1.5, d1))), 0.0, 1.0);
+            float a2 = clamp(coolAlpha * (0.8 * fall(d2 * 0.62) + 0.25 * rim(d2, 0.6, 0.3) * (1.0 - smoothstep(0.6, 1.5, d2))), 0.0, 1.0);
+            float3 col1 = mix(mix(brandLift.rgb, brandHalo.rgb, smoothstep(0.0, 0.22, d1)), brandFringe.rgb, smoothstep(0.8, 1.6, d1));
+            float3 col2 = mix(coolHalo.rgb, coolFringe.rgb, smoothstep(0.3, 1.6, d2));
             float a = a1 + a2 * (1.0 - a1);
             return half4(half3(col1 * a1 + col2 * a2 * (1.0 - a1)), half(a));
         }
@@ -253,7 +253,7 @@ private object TermWaveShader {
 internal fun DrawScope.drawTermWaveLight(key: Float, phase: Float, dark: Boolean,
     light: TermGlowLight = TermGlowLight.Brand) {
     if (key <= 0.001f) return
-    val reach = size.height * 0.34f * (0.45f + 0.55f * key)
+    val reach = size.height * 0.27f * (0.45f + 0.55f * key)
     val t = 2.0 * PI * phase
     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
     val flow = if (rtl) -1.0 else 1.0
@@ -274,7 +274,8 @@ internal fun DrawScope.drawTermWaveLight(key: Float, phase: Float, dark: Boolean
     val shader = TermWaveShader.shader
     if (shader != null) {
         // Per pixel: each layer's crest height is a sum of two travelling sines; below the edge a
-        // smooth falloff plus a soft bright rim just inside the crest makes the wave read as light.
+        // long smooth falloff (reaching past the crest) and a wide, faint lift above it keep the
+        // lower edge soft: the wave reads from the crest heights, not from a drawn line.
         fun rgb(name: String, c: Color) = shader.setColorUniform(name, c.toArgb())
         shader.setFloatUniform("size", size.width, size.height)
         shader.setFloatUniform("t", phase)
