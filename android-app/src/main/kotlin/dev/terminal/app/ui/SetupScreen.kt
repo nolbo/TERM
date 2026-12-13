@@ -116,7 +116,8 @@ fun SetupScreen(onStart: () -> Unit) {
                         Text(stringResource(R.string.setup_headline), style = MaterialTheme.typography.displaySmall,
                             color = MaterialTheme.colorScheme.onBackground)
                     }
-                    Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+                    // 40dp in all (with the button row's 16dp) separates the runtimes from the start button.
+                    Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
                         runtimes.forEachIndexed { index, runtime ->
                             SetupRuntimeSummary(runtime, Modifier.entrance(index + 1))
                         }
@@ -130,9 +131,12 @@ fun SetupScreen(onStart: () -> Unit) {
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) {
+                    // The chevron glyph fills ~60% of its box with similar empty space on both
+                    // sides: at 18dp it stands as tall as the label's capitals, and a 4dp spacer
+                    // leaves a visual gap of about 11dp, so the label and chevron centre as a pair.
                     Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.width(12.dp))
-                    Icon(painterResource(R.drawable.ic_term_chevron_right), null, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Icon(painterResource(R.drawable.ic_term_chevron_right), null, modifier = Modifier.size(18.dp))
                 }
             }
         }
