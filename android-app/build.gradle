@@ -131,7 +131,11 @@ android {
         versionName appVersionName
         buildConfigField 'String', 'UPDATE_REVISION', "\"${updateRevision}\""
         buildConfigField 'String', 'UPDATE_CHANNEL', "\"${updateChannel}\""
-        resValue 'color', 'app_icon_foreground', '#E3E4E8'
+        // Launcher mark lit along the TERM light's 135° flow: light tone at the top-start,
+        // channel colour in the middle, neighbouring hue at the end (docs/DESIGN_SYSTEM.md).
+        resValue 'color', 'app_icon_foreground_start', '#D8E5FF'
+        resValue 'color', 'app_icon_foreground_mid', '#9EBDFF'
+        resValue 'color', 'app_icon_foreground_end', '#33A7F3'
         resValue 'string', 'app_launcher_name', 'TERM'
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
@@ -151,7 +155,10 @@ android {
             applicationIdSuffix '.debug'
             versionNameSuffix '-debug'
             resValue 'string', 'app_launcher_name', 'TERM Debug'
-            resValue 'color', 'app_icon_foreground', updateChannel == 'main' ? '#00FFA1' : '#FF0062'
+            def debugIcon = updateChannel == 'main' ? ['#C0F3D4', '#58DA98', '#71B34F'] : ['#FFDADF', '#FF9DAF', '#ED65B7']
+            resValue 'color', 'app_icon_foreground_start', debugIcon[0]
+            resValue 'color', 'app_icon_foreground_mid', debugIcon[1]
+            resValue 'color', 'app_icon_foreground_end', debugIcon[2]
         }
         release {
             // AGP 9.3 enables code/resource optimization and Android's default
@@ -163,7 +170,9 @@ android {
             if (updateChannel == 'dev') {
                 applicationIdSuffix '.prerelease'
                 resValue 'string', 'app_launcher_name', 'TERM Preview'
-                resValue 'color', 'app_icon_foreground', '#FF8400'
+                resValue 'color', 'app_icon_foreground_start', '#FEDDC8'
+                resValue 'color', 'app_icon_foreground_mid', '#FFA666'
+                resValue 'color', 'app_icon_foreground_end', '#F57055'
             }
             signingConfig unsignedRelease ? null : signingConfigs.release
         }
