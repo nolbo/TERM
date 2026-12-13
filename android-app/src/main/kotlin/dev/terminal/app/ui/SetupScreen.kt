@@ -19,18 +19,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -48,8 +43,8 @@ private data class SetupRuntime(
 )
 
 /**
- * Onboarding. The light comes from the cursor of the app mark at the top: it forms around the
- * cursor and draws out along the cursor's line (see [drawTermCursorLight]). The headline sits under
+ * Onboarding. The light shines from the top-end corner through a field of lit cells shaped like
+ * the app mark's own (see [drawTermCellLight]). The headline sits under
  * the mark, the three runtimes and the start button gather at the bottom within reach, and the
  * blocks rise in one after another as the light forms.
  */
@@ -70,8 +65,8 @@ fun SetupScreen(onStart: () -> Unit) {
     }
     val key = remember { Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(Unit) { key.animateTo(1f, spring(dampingRatio = 1f, stiffness = 18f)) }
-    val breath = if (animate) rememberInfiniteTransition(label = "setupBreath").animateFloat(0f, 1f,
-        infiniteRepeatable(tween(5_200, easing = LinearEasing)), label = "setupBreathPhase") else null
+    val wave = if (animate) rememberInfiniteTransition(label = "setupWave").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(6_400, easing = LinearEasing)), label = "setupWavePhase") else null
     // Hero, runtimes and button enter in turn: 0, 1..3, 4.
     val entrances = remember { List(5) { Animatable(if (animate) 0f else 1f) } }
     LaunchedEffect(Unit) {
@@ -82,7 +77,6 @@ fun SetupScreen(onStart: () -> Unit) {
             }
         }
     }
-    var cursor by remember { mutableStateOf<Offset?>(null) }
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val density = LocalDensity.current
     val rise = with(density) { 24.dp.toPx() }
@@ -101,9 +95,9 @@ fun SetupScreen(onStart: () -> Unit) {
     }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).drawBehind {
-        val anchor = cursor ?: return@drawBehind
-        val phase = breath?.value ?: 0f
-        drawTermCursorLight(anchor, key.value, kotlin.math.sin(2.0 * Math.PI * phase).toFloat(), dark)
+        val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+        drawTermCellLight(Offset(if (rtl) size.width * 0.08f else size.width * 0.92f, size.height * 0.04f),
+            key.value, wave?.value, dark)
     }) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -114,14 +108,9 @@ fun SetupScreen(onStart: () -> Unit) {
                     verticalArrangement = Arrangement.SpaceBetween) {
                     // The hero sits about a sixth of the way down, leaving the light room around the mark.
                     Column(Modifier.padding(top = heroTop, bottom = 40.dp).entrance(0)) {
-                        // The mark is the light source; its cursor anchors the background light.
                         Icon(painterResource(R.drawable.ic_notification_terminal), null,
                             tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(56.dp).onGloballyPositioned {
-                                val origin = it.positionInRoot()
-                                cursor = Offset(origin.x + it.size.width * TermMarkCursor.x,
-                                    origin.y + it.size.height * TermMarkCursor.y)
-                            })
+                            modifier = Modifier.size(56.dp))
                         Spacer(Modifier.height(40.dp))
                         Text(stringResource(R.string.app_name).uppercase(), style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary)

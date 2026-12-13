@@ -212,36 +212,54 @@ internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, 
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
 
-/** Centre of the cursor bar in the app mark, as a fraction of the mark's square box. */
-internal val TermMarkCursor = Offset(0.7006f, 0.7562f)
-
 /**
- * Onboarding light: it comes from the cursor of the app mark at [cursor]. A light forms around the
- * cursor and a second, flat light draws out from it along the cursor's line across the screen, as
- * if the prompt lit its line; a faint cool reflection sits low at the end edge. [key] (0..1) forms
- * the light and draws the line out; [breath] (-1..1) lets it pulse very gently like a live cursor.
+ * Onboarding light: a field of lit cells. The screen is laid out as a grid of rounded-square cells,
+ * the geometry the app mark is built from, and a light at [source] shines through it: cells near the
+ * light glow brightest in the light's lifted tone and fade towards the fringe hue with the same
+ * smooth falloff as the TERM glow, stretched along the 135° flow. A soft continuous glow sits under
+ * the cells so it still reads as light rather than a pattern. Brightness is drawn as halftone:
+ * each cell's size follows the light, from full squares near it to dots at the rim. [key] (0..1) reveals the cells outward
+ * from the source; [wave] (0..1 phase) sends a slow ripple of brightness out through them.
  */
-internal fun DrawScope.drawTermCursorLight(cursor: Offset, key: Float, breath: Float, dark: Boolean,
+internal fun DrawScope.drawTermCellLight(source: Offset, key: Float, wave: Float?, dark: Boolean,
     light: TermGlowLight = TermGlowLight.Brand) {
     if (key <= 0.001f) return
     val d = max(size.width, size.height)
-    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-    val pulse = 1f + 0.06f * breath
-    // Reflection first, so the key light stays on top where they meet.
-    drawLight(Offset(if (rtl) size.width * 0.1f else size.width * 0.9f, size.height * 0.98f), d * 0.5f,
-        TermGlowLight(TermKeys.Tertiary.hue, TermKeys.Tertiary.chroma, light.intensity * 0.55f, fringeShift = 24.0),
-        key * pulse, dark, stretch = 2.6f, angle = 0f)
-    // The cursor's own light, in the TERM 135° flow.
-    drawLight(cursor, d * 0.5f * (0.5f + 0.5f * key), light, key * pulse, dark)
-    // The lit line: grows out of the cursor towards the end edge as the light forms, a soft band
-    // with a narrower, brighter core, like the line the prompt is about to write on.
-    val draw = smooth(0.1f, 1f, key)
-    val ahead = if (rtl) -1f else 1f
-    val line = Offset(cursor.x + ahead * size.width * 0.32f * draw, cursor.y)
-    drawLight(line, size.width * (0.25f + 0.8f * draw), light, key * 0.8f * pulse, dark,
-        stretch = 1.4f + 4.6f * draw, angle = 0f)
-    drawLight(line, size.width * (0.2f + 0.7f * draw), light, key * 0.7f * pulse, dark,
-        stretch = 1.4f + 14f * draw, angle = 0f)
+    val radius = d * 0.5f
+    drawLight(source, radius * 1.15f, light, key * 0.7f, dark)
+    val pitch = 22.dp.toPx()
+    val cell = pitch * 0.62f
+    val halo = light.halo(dark); val lift = light.lift(dark); val fringe = light.fringe(dark)
+    val peak = light.opacity(dark) * 0.95f
+    // Elliptical distance along the 135° flow (1.45:1, as drawLight stretches the glow).
+    val ax = 0.70710677f; val ay = 0.70710677f
+    val columns = (size.width / pitch).toInt() + 2
+    val rows = (size.height / pitch).toInt() + 2
+    val offsetX = (size.width - (columns - 1) * pitch) / 2f
+    for (row in 0 until rows) for (column in 0 until columns) {
+        val cx = offsetX + column * pitch
+        val cy = row * pitch + pitch / 2f
+        val dx = cx - source.x; val dy = cy - source.y
+        val along = (dx * ax + dy * ay) / 1.45f
+        val across = -dx * ay + dy * ax
+        val x = kotlin.math.sqrt(along * along + across * across) / radius
+        if (x >= 1f) continue
+        // Cells appear outward from the light as it forms.
+        val reveal = smooth(x - 0.12f, x + 0.04f, key * 1.12f)
+        if (reveal <= 0.001f) continue
+        val falloff = (1f - x * x) * (1f - x * x) * exp(-1.5f * x * x)
+        val ripple = if (wave == null) 1f else 1f + 0.22f * cos(2.0 * PI * (x * 2.2 - wave)).toFloat() * smooth(0f, 0.25f, x)
+        val level = (falloff * ripple * reveal).coerceIn(0f, 1f)
+        val alpha = (peak * (0.2f + 0.8f * level) * reveal).coerceIn(0f, 1f)
+        if (level < 0.02f) continue
+        val inner = exp(-x * x / 0.09f)
+        val color = lerp(lerp(halo, lift, inner * 0.8f), fringe, smooth(0.2f, 1f, x))
+        // Halftone: brightness sets the cell's size, so cells near the light are full rounded
+        // squares and towards the rim they shrink to dots, like the loading indicator's cells.
+        val s = cell * kotlin.math.sqrt(level)
+        drawRoundRect(color.copy(alpha = alpha), Offset(cx - s / 2f, cy - s / 2f),
+            androidx.compose.ui.geometry.Size(s, s), CornerRadius(s * (CellCorner + 0.3f * (1f - level))))
+    }
     val grain = (if (dark) 0.035f else 0.025f) * key.coerceAtMost(1f)
     drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
