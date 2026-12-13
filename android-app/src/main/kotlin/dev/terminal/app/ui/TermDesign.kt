@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
@@ -212,53 +213,82 @@ internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, 
     if (grain > 0.001f) drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)
 }
 
+/** The wave light as an AGSL shader (API 33+); older releases overlap soft lights instead. */
+private object TermWaveShader {
+    private const val SOURCE = """
+        uniform float2 size; uniform float t; uniform float reach; uniform float flow;
+        layout(color) uniform half4 brandLift; layout(color) uniform half4 brandHalo; layout(color) uniform half4 brandFringe;
+        layout(color) uniform half4 coolHalo; layout(color) uniform half4 coolFringe;
+        uniform float brandAlpha; uniform float coolAlpha;
+        const float TAU = 6.2831853;
+        float fall(float x) { if (x >= 1.0) return 0.0; float q = 1.0 - x * x; return q * q * exp(-1.5 * x * x); }
+        float rim(float d, float at, float soft) { float z = (d - at) / soft; return exp(-z * z); }
+        half4 main(float2 p) {
+            float u = p.x / size.x;
+            float c1 = reach * (0.66 + 0.15 * sin(TAU * (1.1 * u - flow * t)) + 0.06 * sin(TAU * (2.3 * u + flow * 0.6 * t) + 1.3));
+            float c2 = reach * (0.52 + 0.17 * sin(TAU * (1.6 * u + flow * t) + 2.0) + 0.05 * sin(TAU * (3.1 * u - flow * 0.8 * t)));
+            float d1 = p.y / c1; float d2 = p.y / c2;
+            float a1 = clamp(brandAlpha * (0.8 * fall(d1 * 0.92) + 0.85 * rim(d1, 0.86, 0.13)), 0.0, 1.0);
+            float a2 = clamp(coolAlpha * (0.7 * fall(d2 * 0.92) + 0.3 * rim(d2, 0.84, 0.13)), 0.0, 1.0);
+            float3 col1 = mix(mix(brandLift.rgb, brandHalo.rgb, smoothstep(0.0, 0.22, d1)), brandFringe.rgb, smoothstep(0.95, 1.25, d1));
+            float3 col2 = mix(coolHalo.rgb, coolFringe.rgb, smoothstep(0.3, 1.1, d2));
+            float a = a1 + a2 * (1.0 - a1);
+            return half4(half3(col1 * a1 + col2 * a2 * (1.0 - a1)), half(a));
+        }
+    """
+    val shader: android.graphics.RuntimeShader? by lazy {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
+            android.graphics.RuntimeShader(SOURCE) else null
+    }
+}
+
 /**
- * Onboarding light: a field of lit cells. The screen is laid out as a grid of rounded-square cells,
- * the geometry the app mark is built from, and a light at [source] shines through it: cells near the
- * light glow brightest in the light's lifted tone and fade towards the fringe hue with the same
- * smooth falloff as the TERM glow, stretched along the 135° flow. A soft continuous glow sits under
- * the cells so it still reads as light rather than a pattern. Brightness is drawn as halftone:
- * each cell's size follows the light, from full squares near it to dots at the rim. [key] (0..1) reveals the cells outward
- * from the source; [wave] (0..1 phase) sends a slow ripple of brightness out through them.
+ * Onboarding light: a band of light along the top edge whose lower edge rolls like a wave. It is
+ * one continuous field: soft lights overlap closely along the edge, each reaching down by an amount
+ * that follows a travelling wave, so the crest undulates and drifts sideways without any visible
+ * shape. A second, cooler layer runs a different wave in the opposite direction, and where the two
+ * crests meet the light swells. [key] (0..1) lets the band descend as the light forms; [phase]
+ * (0..1, looping) moves the waves.
  */
-internal fun DrawScope.drawTermCellLight(source: Offset, key: Float, wave: Float?, dark: Boolean,
+internal fun DrawScope.drawTermWaveLight(key: Float, phase: Float, dark: Boolean,
     light: TermGlowLight = TermGlowLight.Brand) {
     if (key <= 0.001f) return
-    val d = max(size.width, size.height)
-    val radius = d * 0.5f
-    drawLight(source, radius * 1.15f, light, key * 0.7f, dark)
-    val pitch = 22.dp.toPx()
-    val cell = pitch * 0.62f
-    val halo = light.halo(dark); val lift = light.lift(dark); val fringe = light.fringe(dark)
-    val peak = light.opacity(dark) * 0.95f
-    // Elliptical distance along the 135° flow (1.45:1, as drawLight stretches the glow).
-    val ax = 0.70710677f; val ay = 0.70710677f
-    val columns = (size.width / pitch).toInt() + 2
-    val rows = (size.height / pitch).toInt() + 2
-    val offsetX = (size.width - (columns - 1) * pitch) / 2f
-    for (row in 0 until rows) for (column in 0 until columns) {
-        val cx = offsetX + column * pitch
-        val cy = row * pitch + pitch / 2f
-        val dx = cx - source.x; val dy = cy - source.y
-        val along = (dx * ax + dy * ay) / 1.45f
-        val across = -dx * ay + dy * ax
-        val x = kotlin.math.sqrt(along * along + across * across) / radius
-        if (x >= 1f) continue
-        // Cells appear outward from the light as it forms.
-        val reveal = smooth(x - 0.12f, x + 0.04f, key * 1.12f)
-        if (reveal <= 0.001f) continue
-        val falloff = (1f - x * x) * (1f - x * x) * exp(-1.5f * x * x)
-        val ripple = if (wave == null) 1f else 1f + 0.22f * cos(2.0 * PI * (x * 2.2 - wave)).toFloat() * smooth(0f, 0.25f, x)
-        val level = (falloff * ripple * reveal).coerceIn(0f, 1f)
-        val alpha = (peak * (0.2f + 0.8f * level) * reveal).coerceIn(0f, 1f)
-        if (level < 0.02f) continue
-        val inner = exp(-x * x / 0.09f)
-        val color = lerp(lerp(halo, lift, inner * 0.8f), fringe, smooth(0.2f, 1f, x))
-        // Halftone: brightness sets the cell's size, so cells near the light are full rounded
-        // squares and towards the rim they shrink to dots, like the loading indicator's cells.
-        val s = cell * kotlin.math.sqrt(level)
-        drawRoundRect(color.copy(alpha = alpha), Offset(cx - s / 2f, cy - s / 2f),
-            androidx.compose.ui.geometry.Size(s, s), CornerRadius(s * (CellCorner + 0.3f * (1f - level))))
+    val reach = size.height * 0.34f * (0.45f + 0.55f * key)
+    val t = 2.0 * PI * phase
+    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val flow = if (rtl) -1.0 else 1.0
+    val cool = TermGlowLight(TermKeys.Tertiary.hue + 14.0, TermKeys.Tertiary.chroma, light.intensity, fringeShift = 30.0)
+    fun layer(source: TermGlowLight, count: Int, depth: Float, swing: Float, waves: Double, speed: Double, strength: Float) {
+        // Lights beyond both edges keep the band full width; spacing well under a radius keeps
+        // the overlaps seamless.
+        val spacing = size.width / (count - 1)
+        for (i in -1..count) {
+            val x = i * spacing
+            val u = x / size.width
+            val wave = kotlin.math.sin(2.0 * PI * waves * u - flow * speed * t).toFloat()
+            val r = reach * depth * (1f + swing * wave)
+            drawLight(Offset(x, -r * 0.18f), r, source, key * strength * (0.85f + 0.15f * wave), dark,
+                stretch = 1.05f, angle = 0f)
+        }
+    }
+    val shader = TermWaveShader.shader
+    if (shader != null) {
+        // Per pixel: each layer's crest height is a sum of two travelling sines; below the edge a
+        // smooth falloff plus a soft bright rim just inside the crest makes the wave read as light.
+        fun rgb(name: String, c: Color) = shader.setColorUniform(name, c.toArgb())
+        shader.setFloatUniform("size", size.width, size.height)
+        shader.setFloatUniform("t", phase)
+        shader.setFloatUniform("reach", reach)
+        shader.setFloatUniform("flow", flow.toFloat())
+        rgb("brandLift", light.lift(dark)); rgb("brandHalo", light.halo(dark)); rgb("brandFringe", light.fringe(dark))
+        rgb("coolHalo", cool.halo(dark)); rgb("coolFringe", cool.fringe(dark))
+        // Light mode's opacity is already raised for the near-white canvas; the dense rim needs less.
+        shader.setFloatUniform("brandAlpha", (light.opacity(dark) * (if (dark) 1.9f else 1.1f) * key).coerceAtMost(1f))
+        shader.setFloatUniform("coolAlpha", (cool.opacity(dark) * (if (dark) 0.6f else 0.4f) * key).coerceAtMost(1f))
+        drawRect(ShaderBrush(shader))
+    } else {
+        layer(cool, 5, 0.8f, 0.55f, 1.6, -1.0, 0.55f)
+        layer(light, 5, 1f, 0.5f, 1.1, 1.0, 0.8f)
     }
     val grain = (if (dark) 0.035f else 0.025f) * key.coerceAtMost(1f)
     drawRect(ShaderBrush(ImageShader(TermGrain.bitmap, TileMode.Repeated, TileMode.Repeated)), alpha = grain)

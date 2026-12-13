@@ -43,8 +43,8 @@ private data class SetupRuntime(
 )
 
 /**
- * Onboarding. The light shines from the top-end corner through a field of lit cells shaped like
- * the app mark's own (see [drawTermCellLight]). The headline sits under
+ * Onboarding. A band of light along the top edge rolls like a wave (see [drawTermWaveLight]).
+ * The headline sits under
  * the mark, the three runtimes and the start button gather at the bottom within reach, and the
  * blocks rise in one after another as the light forms.
  */
@@ -66,7 +66,7 @@ fun SetupScreen(onStart: () -> Unit) {
     val key = remember { Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(Unit) { key.animateTo(1f, spring(dampingRatio = 1f, stiffness = 18f)) }
     val wave = if (animate) rememberInfiniteTransition(label = "setupWave").animateFloat(0f, 1f,
-        infiniteRepeatable(tween(6_400, easing = LinearEasing)), label = "setupWavePhase") else null
+        infiniteRepeatable(tween(14_000, easing = LinearEasing)), label = "setupWavePhase") else null
     // Hero, runtimes and button enter in turn: 0, 1..3, 4.
     val entrances = remember { List(5) { Animatable(if (animate) 0f else 1f) } }
     LaunchedEffect(Unit) {
@@ -95,9 +95,7 @@ fun SetupScreen(onStart: () -> Unit) {
     }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).drawBehind {
-        val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-        drawTermCellLight(Offset(if (rtl) size.width * 0.08f else size.width * 0.92f, size.height * 0.04f),
-            key.value, wave?.value, dark)
+        drawTermWaveLight(key.value, wave?.value ?: 0f, dark)
     }) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
             horizontalAlignment = Alignment.CenterHorizontally) {
