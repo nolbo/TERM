@@ -450,7 +450,7 @@ internal fun FloatingSessionBar(
                         IconButton(onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                             onRunWorkspaceStartups()
-                        }, enabled = active && workspaceSessionStateKnown && runStartups, shapes = IconButtonDefaults.shapes()) {
+                        }, enabled = active && workspaceSessionStateKnown && runStartups, shapes = chromeIconButtonShapes()) {
                             Icon(painterResource(R.drawable.ic_term_play_arrow),
                                 stringResource(R.string.workspace_run_default_sessions), tint = colors.appBarIcon)
                         }
@@ -459,7 +459,7 @@ internal fun FloatingSessionBar(
                         IconButton(onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                             if (onPrepareNewSessionMenu()) newSessionMenu = true
-                        }, enabled = active, shapes = IconButtonDefaults.shapes()) {
+                        }, enabled = active, shapes = chromeIconButtonShapes()) {
                             Icon(painterResource(R.drawable.ic_term_add),
                                 stringResource(R.string.new_session), tint = colors.appBarIcon)
                         }
@@ -534,15 +534,34 @@ internal fun FloatingSessionSurface(colors: TerminalChromeColors, shape: android
     modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(modifier.heightIn(min = 48.dp), shape = shape, color = colors.sheetBackground,
         contentColor = colors.foreground, shadowElevation = FloatingSessionShadow) {
-        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { content() }
+        CompositionLocalProvider(LocalFloatingChrome provides true) {
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { content() }
+        }
     }
 }
+
+/** True inside a [FloatingSessionSurface]: its buttons keep the surface's round outline. */
+internal val LocalFloatingChrome = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * Icon button shapes for header chrome. On a round floating surface the pressed state stays a
+ * circle, so hover and press highlights never turn into the default squarer pressed shape.
+ */
+@Composable
+internal fun chromeIconButtonShapes(): IconButtonShapes =
+    if (LocalFloatingChrome.current) IconButtonShapes(CircleShape, CircleShape) else IconButtonDefaults.shapes()
+
+/** Button shapes for header chrome; on floating surfaces they match the 24dp surface corners in every state. */
+@Composable
+internal fun chromeButtonShapes(): ButtonShapes =
+    if (LocalFloatingChrome.current) ButtonShapes(RoundedCornerShape(24.dp), RoundedCornerShape(24.dp))
+    else ButtonDefaults.shapes()
 
 /** Chrome-style tab switcher button: the open tab count inside a rounded square. */
 @Composable
 internal fun TabSwitcherButton(count: Int, enabled: Boolean, tint: Color, onClick: () -> Unit) {
     val label = androidx.compose.ui.res.pluralStringResource(R.plurals.session_tab_switcher_open, count, count)
-    IconButton(onClick = onClick, enabled = enabled, shapes = IconButtonDefaults.shapes(),
+    IconButton(onClick = onClick, enabled = enabled, shapes = chromeIconButtonShapes(),
         modifier = Modifier.semantics { contentDescription = label }) {
         val color = if (enabled) tint else tint.copy(alpha = 0.38f)
         Box(Modifier.size(22.dp).border(2.dp, color, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {

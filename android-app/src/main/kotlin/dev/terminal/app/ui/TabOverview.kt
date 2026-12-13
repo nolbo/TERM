@@ -249,7 +249,7 @@ private fun TabOverviewTopBar(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FloatingSessionSurface(colors, CircleShape) {
             IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onClose() },
-                enabled = active, shapes = IconButtonDefaults.shapes()) {
+                enabled = active, shapes = chromeIconButtonShapes()) {
                 Icon(painterResource(R.drawable.ic_term_arrow_back),
                     stringResource(R.string.session_tab_switcher_close), tint = colors.appBarIcon)
             }
@@ -264,7 +264,7 @@ private fun TabOverviewTopBar(
                 if (emptyTemporary != null) IconButton(onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                     onDeleteEmptyTemporaryWorkspace(emptyTemporary.id)
-                }, enabled = active, shapes = IconButtonDefaults.shapes()) {
+                }, enabled = active, shapes = chromeIconButtonShapes()) {
                     Icon(painterResource(R.drawable.ic_term_delete),
                         stringResource(R.string.workspace_delete_temporary_description, emptyTemporary.name),
                         tint = colors.appBarIcon)

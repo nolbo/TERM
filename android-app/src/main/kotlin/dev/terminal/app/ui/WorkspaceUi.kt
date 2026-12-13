@@ -81,14 +81,14 @@ internal fun WorkspaceSelector(state: WorkspaceRegistry.State, enabled: Boolean,
     Box(modifier) {
         Box {
             if (showName && selected != null) TextButton(onClick = { expanded = true }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shapes = chromeButtonShapes(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 colors = ButtonDefaults.textButtonColors(contentColor = tint)) {
                 Icon(painterResource(selectedIcon),
                     stringResource(R.string.workspace_selector, title))
                 Spacer(Modifier.width(8.dp))
                 Text(title, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            } else IconButton(onClick = { expanded = true }, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
+            } else IconButton(onClick = { expanded = true }, enabled = enabled, shapes = chromeIconButtonShapes()) {
                 Icon(painterResource(selectedIcon),
                     stringResource(R.string.workspace_selector, title), tint = tint)
             }

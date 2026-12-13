@@ -20,7 +20,7 @@ internal fun TerminalSettingsButton(onSettings: () -> Unit, modifier: Modifier =
         IconButton(onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
             onSettings()
-        }, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
+        }, enabled = enabled, shapes = chromeIconButtonShapes()) {
             Icon(painterResource(R.drawable.ic_term_settings), stringResource(R.string.settings), tint = tint)
         }
     }
