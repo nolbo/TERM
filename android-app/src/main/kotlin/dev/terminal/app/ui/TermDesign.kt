@@ -216,14 +216,15 @@ internal fun DrawScope.drawTermGlow(light: TermGlowLight = TermGlowLight.Brand, 
 /** The wave light as an AGSL shader (API 33+); older releases overlap soft lights instead. */
 private object TermWaveShader {
     private const val SOURCE = """
-        uniform float2 size; uniform float t; uniform float reach; uniform float flow;
+        uniform float2 size; uniform float t; uniform float reach; uniform float flow; uniform float flip;
         layout(color) uniform half4 brandLift; layout(color) uniform half4 brandHalo; layout(color) uniform half4 brandFringe;
         layout(color) uniform half4 coolHalo; layout(color) uniform half4 coolFringe;
         uniform float brandAlpha; uniform float coolAlpha;
         const float TAU = 6.2831853;
         float fall(float x) { if (x >= 1.0) return 0.0; float q = 1.0 - x * x; return q * q * exp(-1.5 * x * x); }
         float rim(float d, float at, float soft) { float z = (d - at) / soft; return exp(-z * z); }
-        half4 main(float2 p) {
+        half4 main(float2 q) {
+            float2 p = float2(q.x, flip > 0.5 ? size.y - q.y : q.y);
             float u = p.x / size.x;
             float c1 = reach * (0.66 + 0.15 * sin(TAU * (1.1 * u - flow * t)) + 0.06 * sin(TAU * (2.3 * u + flow * 0.6 * t) + 1.3));
             float c2 = reach * (0.52 + 0.17 * sin(TAU * (1.6 * u + flow * t) + 2.0) + 0.05 * sin(TAU * (3.1 * u - flow * 0.8 * t)));
@@ -248,17 +249,19 @@ private object TermWaveShader {
  * that follows a travelling wave, so the crest undulates and drifts sideways without any visible
  * shape. A second, cooler layer runs a different wave in the opposite direction, and where the two
  * crests meet the light swells. [key] (0..1) lets the band descend as the light forms; [phase]
- * (0..1, looping) moves the waves.
+ * (0..1, looping) moves the waves. [secondary] replaces the cool tertiary layer, and [fromBottom]
+ * mirrors the band to the bottom edge (the update screen while it downloads); [strength] scales it.
  */
 internal fun DrawScope.drawTermWaveLight(key: Float, phase: Float, dark: Boolean,
-    light: TermGlowLight = TermGlowLight.Brand) {
+    light: TermGlowLight = TermGlowLight.Brand, secondary: TermGlowLight? = null, fromBottom: Boolean = false,
+    strength: Float = 1f) {
     if (key <= 0.001f) return
     val reach = size.height * 0.27f * (0.45f + 0.55f * key)
     val t = 2.0 * PI * phase
     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
     val flow = if (rtl) -1.0 else 1.0
-    val cool = TermGlowLight(TermKeys.Tertiary.hue + 14.0, TermKeys.Tertiary.chroma, light.intensity, fringeShift = 30.0)
-    fun layer(source: TermGlowLight, count: Int, depth: Float, swing: Float, waves: Double, speed: Double, strength: Float) {
+    val cool = secondary ?: TermGlowLight(TermKeys.Tertiary.hue + 14.0, TermKeys.Tertiary.chroma, light.intensity, fringeShift = 30.0)
+    fun layer(source: TermGlowLight, count: Int, depth: Float, swing: Float, waves: Double, speed: Double, layerStrength: Float) {
         // Lights beyond both edges keep the band full width; spacing well under a radius keeps
         // the overlaps seamless.
         val spacing = size.width / (count - 1)
@@ -267,7 +270,8 @@ internal fun DrawScope.drawTermWaveLight(key: Float, phase: Float, dark: Boolean
             val u = x / size.width
             val wave = kotlin.math.sin(2.0 * PI * waves * u - flow * speed * t).toFloat()
             val r = reach * depth * (1f + swing * wave)
-            drawLight(Offset(x, -r * 0.18f), r, source, key * strength * (0.85f + 0.15f * wave), dark,
+            drawLight(Offset(x, if (fromBottom) size.height + r * 0.18f else -r * 0.18f), r, source,
+                key * layerStrength * strength * (0.85f + 0.15f * wave), dark,
                 stretch = 1.05f, angle = 0f)
         }
     }
@@ -281,11 +285,12 @@ internal fun DrawScope.drawTermWaveLight(key: Float, phase: Float, dark: Boolean
         shader.setFloatUniform("t", phase)
         shader.setFloatUniform("reach", reach)
         shader.setFloatUniform("flow", flow.toFloat())
+        shader.setFloatUniform("flip", if (fromBottom) 1f else 0f)
         rgb("brandLift", light.lift(dark)); rgb("brandHalo", light.halo(dark)); rgb("brandFringe", light.fringe(dark))
         rgb("coolHalo", cool.halo(dark)); rgb("coolFringe", cool.fringe(dark))
         // Light mode's opacity is already raised for the near-white canvas; the dense rim needs less.
-        shader.setFloatUniform("brandAlpha", (light.opacity(dark) * (if (dark) 1.9f else 1.1f) * key).coerceAtMost(1f))
-        shader.setFloatUniform("coolAlpha", (cool.opacity(dark) * (if (dark) 0.6f else 0.4f) * key).coerceAtMost(1f))
+        shader.setFloatUniform("brandAlpha", (light.opacity(dark) * (if (dark) 1.9f else 1.1f) * key * strength).coerceAtMost(1f))
+        shader.setFloatUniform("coolAlpha", (cool.opacity(dark) * (if (dark) 0.6f else 0.4f) * key * strength).coerceAtMost(1f))
         drawRect(ShaderBrush(shader))
     } else {
         layer(cool, 5, 0.8f, 0.55f, 1.6, -1.0, 0.55f)
@@ -356,7 +361,8 @@ internal fun DrawScope.drawTermUnderGlow(light: TermGlowLight, dark: Boolean, st
 
 /**
  * Update-screen background: [target]'s light from the bottom. A new target cross-fades hue, chroma
- * and opacity (hue along the shorter way round); [moving] starts a slow sway that eases in and out.
+ * and opacity (hue along the shorter way round); [moving] (downloading) cross-fades the still light
+ * into the onboarding's wave light mirrored to the bottom edge, in the same colour, and back.
  * With animations removed in system settings the light changes colour at once and stays still.
  */
 @Composable
@@ -370,8 +376,9 @@ internal fun Modifier.termUpdateGlow(target: TermGlowLight, moving: Boolean): Mo
     val chroma = remember { Animatable(target.chroma.toFloat()) }
     val opacity = remember { Animatable(target.intensity) }
     val rise = remember { Animatable(0f) }
-    val sway = remember { Animatable(0f) }
-    val amount = remember { Animatable(0f) }
+    // While downloading, the bottom light turns into the onboarding's wave light in the same colour.
+    val wave = remember { Animatable(0f) }
+    val wavePhase = remember { Animatable(0f) }
     LaunchedEffect(Unit) { if (animate) rise.animateTo(1f, spring(dampingRatio = 1f, stiffness = 40f)) else rise.snapTo(1f) }
     LaunchedEffect(target) {
         var h = target.hue.toFloat()
@@ -384,14 +391,21 @@ internal fun Modifier.termUpdateGlow(target: TermGlowLight, moving: Boolean): Mo
         launch { opacity.animateTo(target.intensity, spec) }
     }
     LaunchedEffect(moving, animate) {
-        if (!animate) return@LaunchedEffect
-        launch { amount.animateTo(if (moving) 1f else 0f, spring(dampingRatio = 1f, stiffness = 30f)) }
-        while (moving) sway.animateTo(sway.value + 1f, tween(7_000, easing = LinearEasing))
+        if (!animate) { wave.snapTo(if (moving) 1f else 0f); return@LaunchedEffect }
+        // A slow critically damped change, so the still light from below rolls into the wave (and
+        // settles back) without a visible switch.
+        launch { wave.animateTo(if (moving) 1f else 0f, spring(dampingRatio = 1f, stiffness = 4f)) }
+        while (moving) wavePhase.animateTo(wavePhase.value + 1f, tween(14_000, easing = LinearEasing))
     }
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return drawBehind {
         val light = TermGlowLight(hue.value.toDouble(), chroma.value.toDouble(), opacity.value)
-        drawTermUnderGlow(light, dark, rise.value, sway.value, amount.value)
+        val w = wave.value
+        if (w < 0.999f) drawTermUnderGlow(light, dark, rise.value * (1f - w))
+        if (w > 0.001f) drawTermWaveLight(rise.value * w, wavePhase.value, dark, light,
+            secondary = TermGlowLight(light.hue + light.fringeShift * 1.3, light.chroma, light.intensity),
+            // Matched to the still light's brightness at the bottom edge, so the change is in form only.
+            fromBottom = true, strength = 0.62f)
     }
 }
 

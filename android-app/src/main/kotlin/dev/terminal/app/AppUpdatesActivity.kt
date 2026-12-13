@@ -195,7 +195,10 @@ class AppUpdatesActivity : TerminalActivity() {
         is AppUpdateState.Failed -> UpdateGlow.Failed
     }
 
-    /** A fixed state for the Debug settings preview; the download preview advances on its own. */
+    /**
+     * A fixed state for the Debug settings preview. The download preview first shows the available
+     * state briefly, so the change into the downloading light can be seen, then advances on its own.
+     */
     @Composable
     private fun previewState(name: String): AppUpdateState {
         val manifest = remember {
@@ -204,7 +207,10 @@ class AppUpdatesActivity : TerminalActivity() {
                 releaseNotes = "## Preview\n\n- Release notes appear in this card.\n- 업데이트 화면 미리보기입니다.")
         }
         var completed by remember { mutableLongStateOf(0L) }
+        var started by remember { mutableStateOf(name != PREVIEW_DOWNLOADING) }
         if (name == PREVIEW_DOWNLOADING) LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(1_500)
+            started = true
             while (true) { kotlinx.coroutines.delay(120); completed = (completed + manifest.size / 120) % manifest.size }
         }
         return when (name) {
@@ -212,7 +218,7 @@ class AppUpdatesActivity : TerminalActivity() {
             PREVIEW_NO_RELEASE -> AppUpdateState.NoRelease
             PREVIEW_CURRENT -> AppUpdateState.Current
             PREVIEW_AVAILABLE -> AppUpdateState.Available(manifest)
-            PREVIEW_DOWNLOADING -> AppUpdateState.Downloading(manifest, completed)
+            PREVIEW_DOWNLOADING -> if (started) AppUpdateState.Downloading(manifest, completed) else AppUpdateState.Available(manifest)
             PREVIEW_READY -> AppUpdateState.Ready(manifest, java.io.File(cacheDir, "preview.apk"))
             PREVIEW_FAILED -> AppUpdateState.Failed(R.string.update_network_error)
             else -> AppUpdateState.Idle
